@@ -1,0 +1,513 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace StaticVoid.Authoring
+{
+    /// One record of a game, by where it stands. It stays good until something changes.
+    public sealed class ResourceRecord
+    {
+        public ResourceType Type;
+        public string File;
+        public string[] Path;
+        public JsonNode Node;
+        /// What others call it by, and what people do.
+        public string Key, Title;
+        public string Name => Title == "" || Title == Key ? Key == "" ? Type.Label : Key : Title + " (" + Key + ")";
+        public bool Is(ResourceRecord o) => o != null && o.Type == Type && o.File == File && o.Path.SequenceEqual(Path);
+    }
+
+    /// Something the engine would refuse or nobody would want, at one field.
+    public sealed class Problem
+    {
+        public ResourceRecord Record;
+        /// The field, from the record.
+        public string[] Path;
+        public string Text;
+    }
+
+    /// What was changed about one record since the files were last saved.
+    public sealed class RecordChange
+    {
+        public ResourceType Type;
+        public string File, Name;
+        /// "new", "gone", or which of its fields are other than they were.
+        public string What;
+    }
+
+    /// A game open in the editor: its data as text that keeps what nobody
+    /// touched, the records in it, and what was done to them. It reads and
+    /// writes no files; whoever has the game's directory does (project/open.cjs).
+    public sealed class ProjectData
+    {
+        sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved; }
+        sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); public ResourceRecord Record; }
+
+        public string Name { get; }
+        public IReadOnlyList<ResourceType> Types { get; }
+        readonly Dictionary<string, DocumentType> documents = new Dictionary<string, DocumentType>();
+        readonly List<OpenFile> files = new List<OpenFile>();
+        readonly List<Generated> generated = new List<Generated>();
+        readonly HashSet<string> authored = new HashSet<string>();
+        readonly string manifest;
+        readonly List<Step> done = new List<Step>(), undone = new List<Step>();
+        /// Raised by one with every change, undone ones as well.
+        public int Version { get; private set; }
+
+        /// description: what openProject says of the directory, as JSON.
+        /// read: the text of one of its files, by the name it has there.
+        public ProjectData(string description, Func<string, string> read)
+        {
+            var d = new JsonText(description).Root;
+            Name = FieldType.Text(d, "name");
+            manifest = FieldType.Text(d, "manifest");
+            if (d["authored"] != null) authored.UnionWith(FieldType.Texts(d["authored"]));
+            var types = d["types"];
+            foreach (var m in types["documents"].Members)
+                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly") };
+            Types = types["types"].Members.ConvertAll(m => ResourceType.Read(m.Value));
+            foreach (var m in d["documents"].Members)
+            {
+                string file = FieldType.Text(m.Value, "file"), text = read(file);
+                try { files.Add(new OpenFile { Name = file, Document = documents[FieldType.Text(m.Value, "document")], Json = new JsonText(text), Saved = text }); }
+                catch (FormatException e) { throw new FormatException(file + ": " + e.Message); }
+            }
+            if (d["generated"] != null)
+                foreach (var m in d["generated"].Members)
+                    generated.Add(new Generated
+                    {
+                        File = FieldType.Text(m.Value, "file"), Type = FieldType.Text(m.Value, "type"), By = FieldType.Text(m.Value, "by"), From = FieldType.Text(m.Value, "from"),
+                        Keys = m.Value["keys"] == null ? null : new HashSet<string>(FieldType.Texts(m.Value["keys"])),
+                        Fields = m.Value["fields"] == null ? null : new HashSet<string>(FieldType.Texts(m.Value["fields"])),
+                    });
+        }
+
+        public string TextOf(string file) => files.Find(f => f.Name == file)?.Json.Text;
+        public ResourceType TypeOf(string id) => Types.FirstOrDefault(t => t.Id == id);
+
+        // ---- records
+
+        int listed = -1;
+        readonly Dictionary<ResourceType, List<ResourceRecord>> records = new Dictionary<ResourceType, List<ResourceRecord>>();
+        /// Every record of a kind, in the order of its files.
+        public IReadOnlyList<ResourceRecord> Records(ResourceType type)
+        {
+            if (listed != Version) { records.Clear(); listed = Version; }
+            if (records.TryGetValue(type, out var list)) return list;
+            list = new List<ResourceRecord>();
+            foreach (var f in files) if (f.Document.Id == type.Document) Collect(type, f.Name, f.Json.Root, list);
+            records[type] = list;
+            return list;
+        }
+        static void Collect(ResourceType type, string file, JsonNode root, List<ResourceRecord> into)
+        {
+            var at = new List<(JsonNode node, string[] path)> { (root, new string[0]) };
+            foreach (var step in type.At)
+            {
+                var next = new List<(JsonNode, string[])>();
+                foreach (var a in at)
+                    if (step == "*") next.AddRange(Entries(a.node).Select(e => (e.node, a.path.Append(e.step).ToArray())));
+                    else if (a.node.Kind == JsonKind.Object && a.node[step] != null) next.Add((a.node[step], a.path.Append(step).ToArray()));
+                at = next;
+            }
+            foreach (var a in at)
+            {
+                var node = a.node;
+                var path = a.path;
+                if (type.Shape == "record") { if (node.Kind == JsonKind.Object && type.Keys.Any(k => node[k] != null)) into.Add(Make(type, file, path, node, "")); }
+                else if (node.Kind == (type.Shape == "map" ? JsonKind.Object : JsonKind.Array))
+                    foreach (var e in Entries(node))
+                        into.Add(Make(type, file, path.Append(e.step).ToArray(), e.node, type.Shape == "map" ? e.step : type.Key != "" ? e.node[type.Key]?.Text ?? "" : e.step));
+            }
+        }
+        static ResourceRecord Make(ResourceType type, string file, string[] path, JsonNode node, string key) =>
+            new ResourceRecord { Type = type, File = file, Path = path, Node = node, Key = key, Title = type.Title != "" && node.Kind == JsonKind.Object ? node[type.Title]?.Text ?? "" : "" };
+        internal static IEnumerable<(string step, JsonNode node)> Entries(JsonNode node)
+        {
+            if (!node.Holds) yield break;
+            for (int i = 0; i < node.Members.Count; i++)
+                yield return (node.Kind == JsonKind.Object ? node.Members[i].Key : i.ToString(CultureInfo.InvariantCulture), node.Members[i].Value);
+        }
+        /// The record as it is now, after changes, or null once it is gone.
+        public ResourceRecord Again(ResourceRecord r) => r == null ? null : Records(r.Type).FirstOrDefault(o => o.Is(r));
+        public ResourceRecord Find(string type, string key)
+        {
+            var t = TypeOf(type);
+            return t == null ? null : Records(t).FirstOrDefault(r => r.Key == key);
+        }
+
+        /// Records that have all the words: by key first, then by name, then by what is in them.
+        public List<ResourceRecord> Search(string words, ResourceType only = null)
+        {
+            var all = words.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var exact = new List<ResourceRecord>();
+            var named = new List<ResourceRecord>();
+            var inside = new List<ResourceRecord>();
+            foreach (var type in only == null ? Types : new[] { only })
+                foreach (var r in Records(type))
+                {
+                    string name = r.Key + " " + r.Title + " " + type.Label;
+                    if (all.All(w => Has(name, w))) (all.Contains(r.Key) ? exact : named).Add(r);
+                    else if (all.All(w => Has(name, w) || Has(File(r).Json.Text, w, r.Node.Start, r.Node.End))) inside.Add(r);
+                }
+            exact.AddRange(named);
+            exact.AddRange(inside);
+            return exact;
+        }
+        static bool Has(string text, string word) => text.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
+        static bool Has(string text, string word, int from, int to) => text.IndexOf(word, from, to - from, StringComparison.OrdinalIgnoreCase) >= 0;
+        OpenFile File(ResourceRecord r) => files.Find(f => f.Name == r.File);
+
+        // ---- what may be changed
+
+        /// Why a field of a record can't be changed here, or null. Without a
+        /// path: why the record can't be taken away or another made of it.
+        /// By what the game says of its data, as project/ownership.cjs has it:
+        /// what it says nothing of can only be looked at.
+        public string Locked(ResourceRecord r, string[] path = null)
+        {
+            var document = File(r).Document;
+            if (document.ReadOnly != "") return document.ReadOnly;
+            foreach (var g in generated)
+                if (g.File == r.File && (g.Type == "" || g.Type == r.Type.Id) && (g.Keys == null || g.Keys.Contains(r.Key)) &&
+                    (g.Fields == null || path == null || path.Length == 0 || g.Fields.Contains(path[0])))
+                    return "Made by " + g.By + (g.From == "" ? "" : " from " + g.From) + ", which would write over a change here.";
+            if (!authored.Contains(r.File))
+                return Name + " doesn't say whether this is made by hand or by a script, so it can only be looked at. Its " + manifest + " can say so (\"authored\", \"generated\").";
+            return null;
+        }
+
+        // ---- changes
+
+        /// Puts a value, as JSON, at a field that is there or not yet. merge:
+        /// one name for changes that are one to a person, like a drag.
+        public void Set(ResourceRecord r, string[] path, string raw, string merge = null)
+        {
+            Free(r, path);
+            var json = File(r).Json;
+            var node = r.Node.At(path);
+            if (node != null) { if (json.Raw(node) != raw) Do(r, "Change " + Words(path), json.Replace(node, raw), merge == null ? null : merge + "|" + r.File + "|" + string.Join("/", r.Path.Concat(path))); return; }
+            var holder = r.Node.At(path.Take(path.Length - 1));
+            if (holder == null || holder.Kind != JsonKind.Object) throw new InvalidOperationException("There is nowhere to put " + Words(path) + ".");
+            var fields = FieldsAt(r.Type, path.Take(path.Length - 1).ToArray());
+            Do(r, "Add " + Words(path), json.Add(holder, path[path.Length - 1], raw, fields?.Select(f => f.Key).ToList()), null);
+        }
+        public void Remove(ResourceRecord r, string[] path)
+        {
+            Free(r, path);
+            var holder = r.Node.At(path.Take(path.Length - 1));
+            int i = holder == null ? -1 : holder.IndexOf(path[path.Length - 1]);
+            if (i >= 0) Do(r, "Remove " + Words(path), File(r).Json.Remove(holder, i), null);
+        }
+        /// Another entry at the end of a list in a record: raw, or one like the last.
+        public void AddTo(ResourceRecord r, string[] list, string raw = null)
+        {
+            Free(r, list);
+            var node = r.Node.At(list);
+            if (raw == null) raw = File(r).Json.Raw(node.Members[node.Members.Count - 1].Value);
+            Do(r, "Add to " + Words(list), File(r).Json.Insert(node, node.Members.Count, raw), null);
+        }
+
+        /// Another record like this one, under a key nobody has. Gives the new one.
+        public ResourceRecord Duplicate(ResourceRecord r)
+        {
+            Free(r, null);
+            if (r.Type.Shape == "record") throw new InvalidOperationException("There is one of these.");
+            var json = File(r).Json;
+            var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
+            int at = holder.IndexOf(r.Path[r.Path.Length - 1]);
+            string raw = json.Raw(r.Node), key = FreeKey(r);
+            var path = r.Path.ToArray();
+            if (r.Type.Shape == "map")
+            {
+                Do(r, "Copy " + r.Name, json.Add(holder, key, raw), null);
+                path[path.Length - 1] = key;
+            }
+            else
+            {
+                var own = r.Type.Key == "" ? null : r.Node[r.Type.Key];
+                if (own != null && !r.Type.Many)
+                    raw = raw.Substring(0, own.Start - r.Node.Start) + (own.Kind == JsonKind.Number ? key : JsonText.Quote(key)) + raw.Substring(own.End - r.Node.Start);
+                Do(r, "Copy " + r.Name, json.Insert(holder, at + 1, raw), null);
+                path[path.Length - 1] = (at + 1).ToString(CultureInfo.InvariantCulture);
+            }
+            return Records(r.Type).First(o => o.File == r.File && o.Path.SequenceEqual(path));
+        }
+        public void Delete(ResourceRecord r)
+        {
+            Free(r, null);
+            if (r.Type.Shape == "record") throw new InvalidOperationException("The game needs these.");
+            var used = UsedBy(r);
+            if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
+            var json = File(r).Json;
+            var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
+            Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[r.Path.Length - 1])), null);
+        }
+        string FreeKey(ResourceRecord r)
+        {
+            var taken = new HashSet<string>(Records(r.Type).Select(o => o.Key));
+            bool number = r.Type.Shape != "map" && r.Type.Key != "" && r.Node[r.Type.Key]?.Kind == JsonKind.Number;
+            if (number && long.TryParse(r.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
+            {
+                do n++; while (taken.Contains(n.ToString(CultureInfo.InvariantCulture)));
+                return n.ToString(CultureInfo.InvariantCulture);
+            }
+            string stem = r.Key + "-copy", key = stem;
+            for (int i = 2; taken.Contains(key); i++) key = stem + i;
+            return key;
+        }
+        void Free(ResourceRecord r, string[] path) { var why = Locked(r, path); if (why != null) throw new InvalidOperationException(why); }
+        static string Words(string[] path) => string.Join(" ", path.Select(p => p.All(char.IsDigit) ? "#" + (int.Parse(p, CultureInfo.InvariantCulture) + 1) : Form.Spoken(p).ToLowerInvariant()));
+        static string Few(IEnumerable<string> names)
+        {
+            var all = names.Distinct().ToList();
+            return string.Join(", ", all.Take(3)) + (all.Count > 3 ? " and " + (all.Count - 3) + " more" : "");
+        }
+
+        void Do(ResourceRecord r, string label, TextChange change, string merge)
+        {
+            var file = File(r);
+            file.Json.Apply(change);
+            undone.Clear();
+            var last = done.Count > 0 ? done[done.Count - 1] : null;
+            if (merge == null || last == null || last.Merge != merge) done.Add(last = new Step { Label = label, Merge = merge, Record = r });
+            last.Changes.Add((file, change));
+            Version++;
+        }
+        /// Ends a drag: the next change is one of its own.
+        public void Settle() { if (done.Count > 0) done[done.Count - 1].Merge = null; }
+
+        /// What Undo and Redo would do, or null.
+        public string CanUndo => done.Count > 0 ? done[done.Count - 1].Label : null;
+        public string CanRedo => undone.Count > 0 ? undone[undone.Count - 1].Label : null;
+        /// The record that was changed, to show it.
+        public ResourceRecord Undo()
+        {
+            if (done.Count == 0) return null;
+            var s = done[done.Count - 1];
+            done.RemoveAt(done.Count - 1);
+            for (int i = s.Changes.Count - 1; i >= 0; i--) s.Changes[i].file.Json.Apply(s.Changes[i].change.Back);
+            s.Merge = null;
+            undone.Add(s);
+            Version++;
+            return Again(s.Record);
+        }
+        public ResourceRecord Redo()
+        {
+            if (undone.Count == 0) return null;
+            var s = undone[undone.Count - 1];
+            undone.RemoveAt(undone.Count - 1);
+            foreach (var c in s.Changes) c.file.Json.Apply(c.change);
+            done.Add(s);
+            Version++;
+            return Again(s.Record);
+        }
+
+        // ---- references
+
+        /// The type a field holds the key of, or null, and what else it may say.
+        public ResourceType RefersTo(ResourceRecord r, string[] path, out string[] others)
+        {
+            var f = FieldAt(r.Type, path);
+            others = f == null ? new string[0] : f.Other;
+            if (f != null && f.Kind == "ref") return TypeOf(f.To);
+            foreach (var x in r.Type.References)
+                if (x.At.Length == path.Length && !x.At.Contains("#") && x.At.Zip(path, (a, b) => a == "*" || a == b).All(same => same)) { others = x.Other; return TypeOf(x.To); }
+            return null;
+        }
+        /// Records that hold this one's key where a key of its kind belongs.
+        public List<ResourceRecord> UsedBy(ResourceRecord r)
+        {
+            var all = new List<ResourceRecord>();
+            if (r.Key == "") return all;
+            foreach (var type in Types)
+                foreach (var o in Records(type))
+                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == r.Key))) all.Add(o);
+            return all;
+        }
+        IEnumerable<(string to, string key, string[] path)> KeysIn(ResourceRecord r)
+        {
+            foreach (var x in r.Type.References)
+                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path);
+            if (r.Type.Fields != null)
+                foreach (var k in KeysIn(r.Node, r.Type.Fields, new string[0])) yield return k;
+        }
+        static IEnumerable<(string to, string key, string[] path)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
+        {
+            if (fields == null || node.Kind != JsonKind.Object) yield break;
+            foreach (var f in fields)
+                if (node[f.Key] != null)
+                    foreach (var k in KeysIn(node[f.Key], f, path.Append(f.Key).ToArray())) yield return k;
+        }
+        static IEnumerable<(string to, string key, string[] path)> KeysIn(JsonNode node, FieldType f, string[] path)
+        {
+            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) yield return (f.To, node.Text, path); }
+            else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
+            else if (f.Kind == "list" && f.Of != null)
+                foreach (var e in Entries(node))
+                    foreach (var k in KeysIn(e.node, f.Of, path.Append(e.step).ToArray())) yield return k;
+        }
+        static IEnumerable<(string key, string[] path)> Follow(JsonNode node, string[] at, int from, string[] path)
+        {
+            if (from == at.Length) { if (!node.Holds) yield return (node.Text, path); yield break; }
+            foreach (var e in Entries(node))
+                if (at[from] == "#") yield return (e.step, path.Append(e.step).ToArray());
+                else if (at[from] == "*" || at[from] == e.step)
+                    foreach (var k in Follow(e.node, at, from + 1, path.Append(e.step).ToArray())) yield return k;
+        }
+
+        // ---- fields
+
+        /// How a field at a path of a record is described, or null.
+        public static FieldType FieldAt(ResourceType type, string[] path)
+        {
+            FieldType f = null;
+            var fields = type.Fields;
+            foreach (var step in path)
+            {
+                f = f != null && f.Kind == "list" ? f.Of : fields?.FirstOrDefault(x => x.Key == step);
+                if (f == null) return null;
+                fields = f.Fields;
+            }
+            return f;
+        }
+        static FieldType[] FieldsAt(ResourceType type, string[] path) => path.Length == 0 ? type.Fields : FieldAt(type, path)?.Fields;
+
+        /// What is wrong with a record, as far as its description tells. The
+        /// engine's own check of the whole game is the last word (project/check.cjs).
+        public List<Problem> Problems(ResourceRecord r)
+        {
+            var all = new List<Problem>();
+            Action<string[], string> say = (path, text) => all.Add(new Problem { Record = r, Path = path, Text = text });
+            if (r.Type.Fields != null) Look(r.Node, r.Type.Fields, new string[0], say);
+            if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
+                say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
+            foreach (var k in KeysIn(r))
+            {
+                var to = TypeOf(k.to);
+                // An empty one says "any" or "none".
+                if (to != null && !string.IsNullOrEmpty(k.key) && Find(k.to, k.key) == null) say(k.path, "There is no " + to.Label.ToLowerInvariant() + " " + k.key + ".");
+            }
+            foreach (var rule in Rules) if (rule.Type == r.Type.Id) rule.Look(this, r, say);
+            return all;
+        }
+        /// Every problem in the files.
+        public List<Problem> Problems() => Types.SelectMany(t => Records(t)).SelectMany(r => Problems(r)).ToList();
+
+        /// What a kind needs beyond what its description can say, by whoever knows it.
+        public sealed class Rule { public string Type; public Action<ProjectData, ResourceRecord, Action<string[], string>> Look; }
+        public readonly List<Rule> Rules = new List<Rule>();
+
+        static void Look(JsonNode node, FieldType[] fields, string[] path, Action<string[], string> say)
+        {
+            if (node.Kind != JsonKind.Object) { say(path, "This must have fields."); return; }
+            foreach (var f in fields)
+            {
+                var at = path.Append(f.Key).ToArray();
+                var value = node[f.Key];
+                if (value == null) { if (f.Required) say(at, "This is needed."); }
+                else
+                {
+                    if (!Applies(f, node)) say(at, "This is only for " + Form.Spoken(f.WhenKey).ToLowerInvariant() + " " + string.Join(" or ", f.WhenValues) + ".");
+                    Look(value, f, at, say);
+                }
+            }
+        }
+        static void Look(JsonNode value, FieldType f, string[] at, Action<string[], string> say)
+        {
+            var what = WrongIn(f, value);
+            if (what != null) { say(at, what); return; }
+            if (f.Kind == "record") Look(value, f.Fields, at, say);
+            else if (f.Kind == "list")
+            {
+                if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
+                if (f.Max != null && value.Members.Count > f.Max) say(at, "There can be at most " + Said(f.Max) + ".");
+                if (f.Of != null) foreach (var e in Entries(value)) Look(e.node, f.Of, at.Append(e.step).ToArray(), say);
+            }
+        }
+        internal static bool Applies(FieldType f, JsonNode holder) => f.WhenKey == null || f.WhenValues.Contains(holder[f.WhenKey]?.Text ?? "");
+        static string Said(double? n) => n.Value.ToString(CultureInfo.InvariantCulture);
+        /// What is wrong with one value for a field, or null.
+        public static string WrongIn(FieldType f, JsonNode value)
+        {
+            switch (f.Kind)
+            {
+                case "int":
+                case "number":
+                case "colour":
+                    if (!value.TryNumber(out double n)) return "This must be a number.";
+                    if (f.Kind != "number" && n != Math.Floor(n)) return "This must be a whole number.";
+                    if (f.Kind == "colour") return n < 0 || n > 0xffffff ? "This isn't a colour." : null;
+                    if (f.Min != null && n < f.Min) return "This must be " + Said(f.Min) + " or more.";
+                    if (f.Above != null && n <= f.Above) return "This must be more than " + Said(f.Above) + ".";
+                    return f.Max != null && n > f.Max ? "This must be " + Said(f.Max) + " or less." : null;
+                case "choice": return value.Kind == JsonKind.String && f.Options.Contains(value.Text) ? null : "This must be " + string.Join(", ", f.Options) + ".";
+                case "text":
+                case "asset": return value.Kind == JsonKind.String ? null : "This must be text.";
+                case "bool": return value.Kind == JsonKind.Bool ? null : "This must be yes or no.";
+                case "list": return value.Kind == JsonKind.Array ? null : "This must be a list.";
+                case "record": return value.Kind == JsonKind.Object ? null : "This must have fields.";
+                default: return null;
+            }
+        }
+
+        // ---- saving
+
+        public bool Changed => files.Any(f => f.Json.Text != f.Saved);
+        /// The files that are other than they were opened: as they were, for
+        /// whoever writes them to see that nobody else has, and as they are to be.
+        public List<(string file, string was, string text)> Unsaved() =>
+            files.Where(f => f.Json.Text != f.Saved).Select(f => (f.Name, f.Saved, f.Json.Text)).ToList();
+        public void MarkSaved() { foreach (var f in files) f.Saved = f.Json.Text; Settle(); }
+
+        /// What has been changed, record by record, for people to look over.
+        public List<RecordChange> Changes()
+        {
+            var all = new List<RecordChange>();
+            foreach (var f in files)
+            {
+                if (f.Json.Text == f.Saved) continue;
+                var was = new JsonText(f.Saved);
+                foreach (var type in Types)
+                {
+                    if (type.Document != f.Document.Id) continue;
+                    var before = new List<ResourceRecord>();
+                    Collect(type, f.Name, was.Root, before);
+                    var after = Records(type).Where(r => r.File == f.Name).ToList();
+                    var old = Numbered(before);
+                    var now = Numbered(after);
+                    foreach (var r in now)
+                        if (!old.TryGetValue(r.Key, out var o)) all.Add(new RecordChange { Type = type, File = f.Name, Name = r.Value.Name, What = "new" });
+                        else if (was.Raw(o.Node) != f.Json.Raw(r.Value.Node))
+                        {
+                            var fields = Differ(was, o.Node, f.Json, r.Value.Node, type.Shape == "record" ? type.Keys : null);
+                            if (fields.Count > 0) all.Add(new RecordChange { Type = type, File = f.Name, Name = r.Value.Name, What = string.Join(", ", fields.Select(k => type.Fields?.FirstOrDefault(x => x.Key == k)?.Label ?? Form.Spoken(k))) });
+                        }
+                    foreach (var o in old) if (!now.ContainsKey(o.Key)) all.Add(new RecordChange { Type = type, File = f.Name, Name = o.Value.Name, What = "gone" });
+                }
+            }
+            return all;
+        }
+        // By what they hang under and their key, and by which it is where several have one.
+        static Dictionary<string, ResourceRecord> Numbered(List<ResourceRecord> list)
+        {
+            var all = new Dictionary<string, ResourceRecord>();
+            foreach (var r in list)
+            {
+                string under = string.Join("/", r.Path.Take(r.Type.Shape == "record" ? r.Path.Length : r.Path.Length - 1)) + "/" + r.Key;
+                int n = 0;
+                while (all.ContainsKey(under + "#" + n)) n++;
+                all.Add(under + "#" + n, r);
+            }
+            return all;
+        }
+        static List<string> Differ(JsonText was, JsonNode a, JsonText now, JsonNode b, string[] only)
+        {
+            if (a.Kind != JsonKind.Object || b.Kind != JsonKind.Object) return new List<string> { "value" };
+            var keys = a.Members.Concat(b.Members).Select(m => m.Key).Distinct().Where(k => only == null || only.Contains(k));
+            return keys.Where(k => a[k] == null || b[k] == null || was.Raw(a[k]) != now.Raw(b[k])).ToList();
+        }
+    }
+}

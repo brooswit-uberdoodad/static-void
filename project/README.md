@@ -86,7 +86,11 @@ have a picture as well (`view`), which will be code in the editor.
 
 A type is a `list` of records, a `map` of them by name, or one `record` with
 the `keys` that are its own. `at` is the path to it, where `*` is every
-entry. [RESOURCES.md](RESOURCES.md) is where each stands.
+entry. `refs` says where in a record there are keys of other records: for
+pickers, for what uses a record, and for references to nothing. Where something
+else may stand there as well, `other` lists it. `many` is for a list whose
+`key` is only what its records are listed by, so that several may have the
+same. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.
@@ -110,6 +114,14 @@ listing its data and the list of recent games never run any of it.
 
 It is not a build. It doesn't check the types of `rules.ts`, and it doesn't
 look at what only the game's client reads, such as sounds and character art.
+
+## Working copies and saving
+
+`save.cjs` copies an opened game to a new folder, without its history or what
+tools make again, and saves what the editor changed in one. It writes only files
+of data the game has, refuses a file that something else changed since it was
+read, puts the game with the changes through the check first, and saves all of
+the files or none. [EDITOR.md](EDITOR.md) is about the editor itself.
 
 ## Recent games
 

@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace StaticVoid.Authoring
+{
+    /// One line of a record's form.
+    public sealed class FormRow
+    {
+        public string[] Path;
+        /// How it is described, or as much as can be told from what is there. Never null.
+        public FieldType Field;
+        public string Label;
+        /// Null where the record hasn't got it: it could be added.
+        public JsonNode Value;
+        /// Whose key it is, for a picker.
+        public ResourceType To;
+        /// What else it may say, beside such a key.
+        public string[] Others = { };
+        public string Problem, Locked;
+        public bool CanRemove, CanAdd;
+        /// Rows under this one.
+        public List<FormRow> Rows = new List<FormRow>();
+    }
+
+    /// The form of a record: the fields that are described, in their order,
+    /// then whatever else the record has, so that nothing in it goes unseen.
+    public static class Form
+    {
+        public static List<FormRow> Of(ProjectData project, ResourceRecord record)
+        {
+            var problems = project.Problems(record);
+            return Fields(project, record, record.Node, record.Type.Fields, new string[0], problems, record.Type.Shape == "record" ? record.Type.Keys : null);
+        }
+
+        static List<FormRow> Fields(ProjectData project, ResourceRecord record, JsonNode node, FieldType[] fields, string[] path, List<Problem> problems, string[] only)
+        {
+            var rows = new List<FormRow>();
+            if (node.Kind != JsonKind.Object) return rows;
+            foreach (var f in fields ?? new FieldType[0])
+                if (node[f.Key] != null || ProjectData.Applies(f, node))
+                    rows.Add(Row(project, record, f, f.Label == "" ? Spoken(f.Key) : f.Label, node[f.Key], path.Append(f.Key).ToArray(), problems, !f.Required));
+            foreach (var m in node.Members)
+                if ((fields == null || fields.All(f => f.Key != m.Key)) && (only == null || only.Contains(m.Key)) && node[m.Key] == m.Value)
+                    rows.Add(Row(project, record, Guess(m.Key, m.Value), Spoken(m.Key), m.Value, path.Append(m.Key).ToArray(), problems, true));
+            return rows;
+        }
+
+        static FormRow Row(ProjectData project, ResourceRecord record, FieldType f, string label, JsonNode value, string[] path, List<Problem> problems, bool optional)
+        {
+            var row = new FormRow { Path = path, Field = f, Label = label, Value = value, Locked = project.Locked(record, path) };
+            if (value == null || !value.Holds) row.To = project.RefersTo(record, path, out row.Others);
+            row.Problem = problems.FirstOrDefault(p => p.Path.SequenceEqual(path))?.Text;
+            row.CanRemove = row.Locked == null && value != null && optional;
+            if (value == null) return row;
+            if (value.Kind == JsonKind.Object) row.Rows = Fields(project, record, value, f.Kind == "record" ? f.Fields : null, path, problems, null);
+            else if (value.Kind == JsonKind.Array)
+            {
+                row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max) && (Fresh(project, f, value) != null || (f.Of == null && value.Members.Count > 0));
+                foreach (var e in ProjectData.Entries(value))
+                {
+                    var of = f.Kind == "list" && f.Of != null ? f.Of : Guess("", e.node);
+                    row.Rows.Add(Row(project, record, of, "#" + (int.Parse(e.step, CultureInfo.InvariantCulture) + 1), e.node, path.Append(e.step).ToArray(), problems, true));
+                }
+            }
+            return row;
+        }
+
+        static FieldType Guess(string key, JsonNode value)
+        {
+            string kind = value.Kind == JsonKind.Object ? "record" : value.Kind == JsonKind.Array ? "list" : value.Kind == JsonKind.String ? "text"
+                : value.Kind == JsonKind.Bool ? "bool" : value.Kind == JsonKind.Null ? "null" : "number";
+            // Every colour in the engine's data is a number under such a key.
+            if (kind == "number" && key.EndsWith("rgb", StringComparison.OrdinalIgnoreCase)) kind = "colour";
+            return new FieldType { Key = key, Kind = kind };
+        }
+
+        /// "solidHeight" as "Solid height".
+        public static string Spoken(string key)
+        {
+            var s = new StringBuilder();
+            foreach (char c in key)
+            {
+                if (char.IsUpper(c) && s.Length > 0 && !char.IsUpper(s[s.Length - 1]) && s[s.Length - 1] != ' ') s.Append(' ').Append(char.ToLowerInvariant(c));
+                else if (c == '_' || c == '-') s.Append(' ');
+                else s.Append(s.Length == 0 ? char.ToUpperInvariant(c) : c);
+            }
+            return s.ToString();
+        }
+
+        /// A record's key as JSON, to put where another refers to it. was: what
+        /// stands there now, which may write as text what its own file has as a number.
+        public static string KeyOf(ResourceRecord r, JsonNode was)
+        {
+            var own = r.Type.Shape == "list" && r.Node.Kind == JsonKind.Object ? r.Node[r.Type.Key] : null;
+            bool number = was != null && !was.Holds && was.Text != "" ? was.Kind == JsonKind.Number : own != null && own.Kind == JsonKind.Number;
+            return number ? r.Key : JsonText.Quote(r.Key);
+        }
+
+        /// What a person typed as JSON for a field, or what is wrong with it.
+        public static string Parse(FieldType f, JsonNode was, string typed, out string problem)
+        {
+            string raw;
+            problem = null;
+            bool number = f.Kind == "int" || f.Kind == "number" || f.Kind == "colour" || (f.Kind == "ref" && was != null && was.Kind == JsonKind.Number);
+            if (f.Kind == "colour" && typed.Trim().StartsWith("#") && typed.Trim().Length == 7 &&
+                int.TryParse(typed.Trim().Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)) raw = rgb.ToString(CultureInfo.InvariantCulture);
+            else if (number)
+            {
+                raw = typed.Trim().Replace(',', '.');
+                // As people write them: .5, +2, 3.
+                if (raw.StartsWith("+")) raw = raw.Substring(1);
+                if (raw.StartsWith(".")) raw = "0" + raw;
+                if (raw.StartsWith("-.")) raw = "-0" + raw.Substring(1);
+                if (raw.EndsWith(".")) raw = raw.Substring(0, raw.Length - 1);
+                if (!JsonText.IsNumber(raw)) { problem = f.Kind == "colour" ? "Type a colour like #a0c040." : "Type a number."; return null; }
+            }
+            else if (f.Kind == "bool" || f.Kind == "null") raw = typed;
+            else raw = JsonText.Quote(typed);
+            problem = ProjectData.WrongIn(f, new JsonText(raw).Root);
+            return problem == null ? raw : null;
+        }
+
+        /// A first value for a field that a record hasn't got, or for one more
+        /// entry of a list. Null when nothing says what it would look like, or
+        /// when it would be like the last one there.
+        public static string Fresh(ProjectData project, FieldType f, JsonNode list = null)
+        {
+            if (list != null)
+            {
+                if (f.Of != null)
+                {
+                    // The first choice that isn't there yet.
+                    if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
+                    return Fresh(project, f.Of);
+                }
+                return null;
+            }
+            switch (f.Kind)
+            {
+                case "int":
+                case "number":
+                    double n = f.Min ?? (f.Above != null ? f.Above.Value + 1 : 0);
+                    return (f.Kind == "int" ? Math.Ceiling(n) : n).ToString(CultureInfo.InvariantCulture);
+                case "colour": return "8421504";
+                case "choice": return f.Options.Length > 0 ? JsonText.Quote(f.Options[0]) : null;
+                case "text":
+                case "asset": return "\"\"";
+                case "bool": return "true";
+                case "list": return "[]";
+                case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
+                case "ref":
+                    var to = project.TypeOf(f.To);
+                    var first = to == null ? null : project.Records(to).FirstOrDefault();
+                    return first == null ? null : KeyOf(first, null);
+                default: return null;
+            }
+        }
+    }
+}

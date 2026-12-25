@@ -15,6 +15,7 @@ const {recents} = require('./recents.cjs')
 const {inventory} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
+const {copyProject, readDocument, saveProject} = require('./save.cjs')
 const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
@@ -242,6 +243,66 @@ test('the engine takes the small game, and says what is wrong with a spoiled one
   fs.writeFileSync(next, JSON.stringify({format: 2, definitions: [{id: 1, halfX: 0, halfZ: 0, solidHeight: 1, shape: 'beam'}]}))
   assert.equal(checked(dir, {tiles: next}).ok, false)
   assert.equal(print(dir), before)
+})
+
+test('a copy to work on is whole and apart from the game', () => {
+  const dir = copy(d => {
+    for (const f of ['.git/HEAD', 'Library/cache', 'Assets/Library/cache', '.gitignore', 'Assets/art.bin']) {
+      fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true})
+      fs.writeFileSync(path.join(d, f), f)
+    }
+  }), before = print(dir), game = openProject(dir), to = path.join(scratch, 'copies/one'), other = copyProject(game, to)
+  assert.equal(print(other.root), before.split('\n').filter(l => !/cache|HEAD/.test(l)).join('\n'))
+  assert.equal(print(dir), before)
+  const no = (to, code) => assert.throws(() => copyProject(game, to), {code})
+  no(to, 'not-empty'); no(path.join(dir, 'copy'), 'inside'); no(path.join(dir, 'rules.ts'), 'not-empty')
+  assert.equal(print(dir), before)
+  // A link back to the game would write into it.
+  const linked = copy(d => { fs.renameSync(path.join(d, 'data/tiles.json'), path.join(d, 'real.json')); fs.symlinkSync(path.join(d, 'real.json'), path.join(d, 'data/tiles.json')) })
+  assert.throws(() => copyProject(openProject(linked), path.join(scratch, 'copies/two')), {code: 'outside'})
+})
+
+test('saving: what was changed and no more, all of it or nothing', () => {
+  const dir = copy(d => fs.chmodSync(path.join(d, 'data/world.json'), 0o640)), before = print(dir), p = openProject(dir), backup = path.join(scratch, 'kept'), trust = rulesOf(p).hash
+  const tiles = readDocument(p, 'data/tiles.json'), world = readDocument(p, 'data/world.json')
+  const change = (file, was, a, b) => { assert(was.includes(a)); return {file, was, text: was.replace(a, b)} }
+  const rgb = /"rgb": \d+/.exec(tiles)[0], better = change('data/tiles.json', tiles, rgb, '"rgb": 16711935')
+  const spaced = {file: 'data/world.json', was: world, text: world + '\n'}
+  const refused = (changes, code) => { assert.throws(() => saveProject(p, changes, {trust}), {code}); assert.equal(print(dir), before) }
+  refused([{...better, was: tiles + ' '}], 'changed')
+  refused([spaced, {...better, text: '{'}], 'bad-json')
+  refused([better, better], 'twice')
+  refused([{file: 'static-void.json', was: '', text: '{}'}], 'not-data')
+  refused([{file: '../kept', was: '', text: '{}'}], 'not-data')
+  const wrong = saveProject(p, [spaced, change('data/tiles.json', tiles, '"format": 2', '"format": 3')], {trust})
+  assert.throws(() => saveProject(p, [spaced, better]), {code: 'untrusted'})
+  assert.equal(wrong.ok, false)
+  assert(wrong.problem)
+  assert.equal(print(dir), before)
+  const saved = saveProject(p, [spaced, better], {trust, backup})
+  assert.equal(saved.problem, undefined)
+  assert.equal(saved.hash, createHash('sha256').update(better.text).digest('hex'))
+  assert.equal(readDocument(p, 'data/tiles.json'), better.text)
+  assert.equal(readDocument(p, 'data/world.json'), spaced.text)
+  assert.equal(fs.statSync(path.join(dir, 'data/world.json')).mode & 0o777, 0o640)
+  assert.equal(fs.readFileSync(path.join(backup, 'data/tiles.json'), 'utf8'), tiles)
+  const differ = (a, b) => a.split('\n').filter(l => !b.split('\n').includes(l)).map(l => l.split(' ')[0])
+  assert.deepEqual(differ(print(dir), before), ['data/tiles.json', 'data/world.json'])
+  fs.writeFileSync(path.join(dir, 'data/tiles.json'), Buffer.from([0x7b, 0xff, 0x7d]))
+  assert.throws(() => readDocument(p, 'data/tiles.json'), {code: 'not-text'})
+})
+
+test('saving leaves alone what a script makes and what nobody says is made by hand', () => {
+  const game = m => { const dir = copy(d => edit(path.join(d, 'static-void.json'), x => { Object.assign(x, m) })); return [dir, openProject(dir), print(dir)] }
+  const save = ([, p], change) => { const was = readDocument(p, 'data/tiles.json'), data = JSON.parse(was); change(data.definitions); return saveProject(p, [{file: 'data/tiles.json', was, text: JSON.stringify(data)}], {trust: rulesOf(p).hash}) }
+  const no = (g, change, code, words) => { assert.throws(() => save(g, change), e => { assert.equal(e.code, code); assert.match(e.message, words); return true }); assert.equal(print(g[0]), g[2]) }
+  no(game({authored: undefined}), t => { t[0].name = 'x' }, 'unknown-owner', /doesn't say/)
+  const some = game({generated: [{file: 'data/tiles.json', type: 'tile', keys: [1], by: 'tools/tiles.py'}, {file: 'data/tiles.json', type: 'tile', keys: [2], fields: ['boxes'], by: 'tools/boxes.py'}]})
+  no(some, t => { t.find(x => x.id === 1).name = 'x' }, 'generated', /tools\/tiles.py/)
+  no(some, t => { t.splice(t.findIndex(x => x.id === 1), 1) }, 'generated', /tools\/tiles.py/)
+  no(some, t => { t.find(x => x.id === 2).boxes = [{x: 0, y: 0, z: 0, width: 1, height: 1, depth: 1, rgb: 1}] }, 'generated', /tools\/boxes.py/)
+  assert.equal(save(some, t => { t.find(x => x.id === 2).name = 'Mine'; t.find(x => x.id === 3).name = 'Mine too' }).problem, undefined)
+  no(game({generated: [{file: 'data/tiles.json', by: 'tools/all.py'}]}), t => { t[0].name = 'x' }, 'read-only', /tools\/all.py/)
 })
 
 const trusted = process.argv.includes('--trust-rules')
