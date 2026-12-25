@@ -88,6 +88,7 @@ namespace StaticVoid
         // The new picture takes the old one's place in the same frame.
         void Build(string key, StaticVoidFarWork work)
         {
+            long began = Probes.Begin();
             if (!works.TryGetValue(key, out var drawn))
             {
                 drawn = new Drawn { Object = new GameObject("Distant work " + key) };
@@ -108,6 +109,7 @@ namespace StaticVoid
             drawn.Mesh = mesh;
             drawn.Seed = work.seed;
             drawn.Object.transform.localPosition = new Vector3(work.x, 0, work.z);
+            Probes.End(Probe.WorldFarMesh, began);
         }
 
         static void Drop(Drawn drawn)

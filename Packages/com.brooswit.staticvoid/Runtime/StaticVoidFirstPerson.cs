@@ -59,7 +59,7 @@ namespace StaticVoid
         // truth; between rows the client predicts with the same steps.
         // walked: sent as walkIntent (upright, on a surface, no act), else as
         // stepIntent. The server runs the same tick for both.
-        private struct Sent { public uint sequence; public int mx, mz, act; public bool walked, asked; }
+        private struct Sent { public uint sequence; public int mx, mz, act; public bool walked, asked; public long at; }
         private readonly List<Sent> pending = new List<Sent>();
         // Everybody else near enough to be in the way, where the server last
         // had them (Gather).
@@ -202,13 +202,17 @@ namespace StaticVoid
             if (!session.TryLocalMotion(out row)) { walking = false; pending.Clear(); return; }
             if (!walking || row.jump != jump || row.sequence < acked) { Snap(row); return; }
             acked = row.sequence;
+            if (Probes.On) foreach (var sent in pending) if (sent.sequence <= row.sequence) Probes.End(Probe.NetAck, sent.at);
             pending.RemoveAll(sent => sent.sequence <= row.sequence);
             double rx = row.x, rz = row.z, ry = row.y, rvy = row.vy;
             var rc = row.crouch;
             int rg = row.grip, rw = row.wallran, rk = row.kick, rr = Ride(row), rf = row.feathered, rp = row.pace, ra = row.way, rs = row.speed, ro = row.course;
+            long began = pending.Count > 0 ? Probes.Begin() : 0;
             if (pending.Count > 0) Gather(rx, rz);
             foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, ref rw, ref rk, ref rr, ref rf, ref rp, ref ra, ref rs, ref ro, sent);
+            Probes.End(Probe.PredictionReplay, began);
             double dx = rx - x, dz = rz - z, dy = ry - Reframe(x, z, rx, rz, y);
+            if (Probes.On) Probes.Record(Probe.PredictionError, 100 * Math.Sqrt(dx * dx + dz * dz + dy * dy));
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
             Correct(rx, rz, ry, rg);
             vy = rvy; crouch = rc; wallran = rw; kick = rk; ride = rr; feathered = rf; pace = rp; way = ra; speed = rs; course = ro;
@@ -336,7 +340,7 @@ namespace StaticVoid
                 var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || (up ? duck : session.Ways.Low(act)) != crouch || pace != 0 || speed != 0 || Slipping();
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
-                    walked = act == 0 && !crouch && vy == 0 && !clinging && moving, asked = session.AsksToLoad };
+                    walked = act == 0 && !crouch && vy == 0 && !clinging && moving, asked = session.AsksToLoad, at = Probes.Begin() };
                 int held = grip, ran = wallran;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, ref pace, ref way, ref speed, ref course, sent);
                 cornering += 90 * StaticVoidWalk.Corner(held, grip);

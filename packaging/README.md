@@ -36,8 +36,11 @@ It downloads SpacetimeDB 2.8.3 and Electron 45.8.2. The Mac build is signed
 ad hoc only. Each game version keeps its own local world: a new module starts a
 fresh one, and older ones stay on disk under the app's data folder.
 
-`node packaging/desktop/test.cjs` checks the server runner and the join
-addresses without Electron or SpacetimeDB.
+The game's page can reach its server and nothing else. Started with
+[telemetry](../telemetry/README.md) turned on, it can also reach that one address.
+
+`node packaging/desktop/test.cjs` checks the server runner, the join addresses
+and what the page may reach, without Electron or SpacetimeDB.
 
 ## Stand-alone server
 

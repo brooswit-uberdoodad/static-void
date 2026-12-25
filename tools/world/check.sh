@@ -247,6 +247,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt" "$out/ways-cases.txt" "$out/rising-cases.txt" "$out/low-cases.txt"
+# Performance telemetry: off, its rules, cleaning and limits, the engine's side of them, and the editor's timings on a real game.
+node telemetry/check.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node telemetry/editor.cjs --rounds 2 --trust-rules project/examples/pocket-yard
 # What a stroke of gathering is for: the client's pick is the server's, on the rule's own cases and on strokes in a real room.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/AimCheck.exe" \
   tools/world/AimCheck.cs "$rt/StaticVoidAim.cs" "$rt/StaticVoidWalk.cs"

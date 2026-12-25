@@ -5,7 +5,10 @@ const {app, BrowserWindow, Menu, ipcMain, protocol, dialog} = require('electron'
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const {localServer, lanAddresses} = require('./server.cjs')
-const {DEFAULT_PORT, parseServer, gamePage} = require('./address.cjs')
+const {DEFAULT_PORT, parseServer, gamePage, mayReach, contentPolicy} = require('./address.cjs')
+// Off unless whoever starts the app asks for it (telemetry/README.md; build.sh copies it here).
+const telemetry = require('./telemetry.cjs').forPage()
+if (telemetry.refused && telemetry.refused !== 'off') console.warn(`Telemetry stays off: ${telemetry.refused}.`)
 
 const DATABASE = 'game' // the local database name for solo and LAN games
 const web = path.join(__dirname, 'web') // the web build's game/ folder
@@ -27,11 +30,10 @@ async function serve(request) {
   const full = path.resolve(base, file)
   if (!full.startsWith(path.resolve(base) + path.sep)) return new Response(null, {status: 404})
   try {
-    const connect = allowed ? ` ws://${allowed} http://${allowed}` : ''
     return new Response(await fs.readFile(full), {headers: {
       'Content-Type': types[path.extname(full).toLowerCase()] ?? 'application/octet-stream',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': `default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' blob: data:${connect}`}})
+      'Content-Security-Policy': contentPolicy(allowed, telemetry.to)}})
   } catch { return new Response(null, {status: 404}) }
 }
 
@@ -71,15 +73,15 @@ else app.whenReady().then(() => {
       {type: 'separator'}, {role: 'togglefullscreen'}, {role: 'quit'}]}
   ]))
   win = new BrowserWindow({width: 1280, height: 800, title: app.getName(),
-    webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false}})
+    webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      additionalArguments: telemetry.to ? ['--static-void-telemetry=' + encodeURIComponent(telemetry.text)] : []}})
   const contents = win.webContents
   contents.setWindowOpenHandler(() => ({action: 'deny'}))
-  // Pages stay inside the app; the game page reaches only the server the menu picked.
+  // Pages stay inside the app; the game page reaches only the server the menu picked,
+  // and the telemetry address if there is one.
   contents.on('will-navigate', (event, target) => { if (!target.startsWith('staticvoid://app/')) event.preventDefault() })
   contents.session.webRequest.onBeforeRequest({urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']}, (details, reply) => {
-    let ok = false
-    try { const u = new URL(details.url); ok = (u.protocol === 'ws:' || u.protocol === 'http:') && u.host === allowed } catch {}
-    reply({cancel: !ok})
+    reply({cancel: !mayReach(details.url, allowed, telemetry.to)})
   })
   contents.session.setPermissionRequestHandler((_c, _p, reply) => reply(false))
   toMenu()
