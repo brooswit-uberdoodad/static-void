@@ -7,17 +7,20 @@
 //   hands   Its workers fall below what it needs: whoever is free does their work first.
 //   saved   A room kept from before that, everybody with a job and every bed taken: nobody loses their job, nobody is raised
 //           without a bed, and the first two to come after that are kept for the outpost.
-//   node network/world/towns-held.test.cjs [waits|off|hands|saved]
+//   pilot   Its pilot falls. Where the engine stands there still, or once the town has built another, somebody kept for the
+//           outpost takes that place, and nobody else fights for the town meanwhile.
+//   node network/world/towns-held.test.cjs [waits|off|hands|saved|pilot]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), RAID = 2
-const {towns, check, open} = homes({gather: true, coast: true, outposts: true, change: p => {
+const change = p => {
   const t = p.towns, job = (n, role, gold) => ({creature: n + '-' + role, role, at: 'hall', cost: {gold}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8})
   t.raid = {size: RAID, first: 36_000, for: 60}; t.outposts.most = 1; Object.assign(t.folk, {start: 14})
   for (const b of Object.values(t.buildings)) if (b.homes) b.homes += 2
   Object.assign(t.start, {gold: 3000, wood: 6000, food: 900, metal: 100, built: 12})
   for (const o of t.towns) { o.units.push(job(o.name, 'fence', 30), job(o.name, 'custodian', 20)); t.outposts.jobs = {[o.name + '-custodian']: 1, [o.name + '-fence']: 1, ...t.outposts.jobs} }
-}})
+}
+const opts = {gather: true, coast: true, outposts: true, change}, {towns, check, open} = homes(opts)
 check(towns)
 const BEDS = towns.order.reduce((n, b) => n + (towns.buildings[b]?.homes ?? 0), 0), only = process.argv[2], OUT = /\/\d{4,}$/
 const count = (w, n, role) => w.people(n, role).length, posts = (w, n) => [...w.db.outpost.iter()].filter(o => o.town === w.room + '/' + n), hallOf = (w, n) => w.works(n, 'outpost')[0]
@@ -30,13 +33,13 @@ const pays = (w, n) => Object.entries(w.unit(n, n + '-fighter').cost).every(([wh
 const look = (w, n) => () => { w.books(); assert.ok(w.people(n).length <= BEDS, 'nobody without a bed') }
 let begun
 /** A room with its outpost begun, enough for a raid, and every bed taken. */
-function waiting() {
-  if (begun) return begun
-  const w = open('alpha'), n = w.sites[0].name
+const waiting = () => begun ??= begin(open('alpha'))
+function begin(w) {
+  const n = w.sites[0].name
   w.until('an outpost is begun', 600, () => posts(w, n).length > 0, look(w, n))
   w.until('enough for a raid, and nobody more to come', 600, () => count(w, n, 'soldier') >= RAID && w.people(n).length === BEDS && !going(w, n).length, look(w, n))
   assert.ok(!hallOf(w, n).finished, 'long before the outpost stands')
-  return begun = {w, n}
+  return {w, n}
 }
 const again = () => { const {w, n} = waiting(); return {w: open('alpha', {from: w}), n} }
 const parts = {
@@ -86,6 +89,26 @@ const parts = {
     w.until('the outpost has its two', 1500, () => outThere(w, n, 'fence') && outThere(w, n, 'custodian'), () => { look(w, n)(); assert.ok(fighters(w, n) <= left || hallOf(w, n).finished) })
     assert.equal(same(), BEDS - 2, 'and everybody else has theirs still')
     return 'nobody sent away; the next two were kept'
+  },
+  pilot() {
+    const cost = {gold: 60, wood: 30, metal: 10}, rides = homes({...opts, change: p => {
+      change(p)
+      p.ridables = {kinds: {engine: {pace: 0.75, seat: 1.2, tall: 2.8, health: 20, rider: 5, weapon: 'sword', braced: true}}}
+      for (const o of p.towns.towns) o.units.push({creature: o.name + '-pilot', role: 'pilot', at: 'barracks', cost: {gold: 40, metal: 5}, seconds: 8, equipment: 'sword', health: 5, rest: 1, places: 1, rides: {ridable: 'engine', cost, seconds: 30}})
+    }})
+    rides.check(rides.towns)
+    const before = begin(rides.open('alpha')), n = before.n, engines = w => [...w.db.ridable.iter()].filter(r => r.health && r.home.startsWith(w.room + '/' + n + '/'))
+    before.w.until('its pilot, with an engine, and somebody free', 300, () => count(before.w, n, 'pilot') === 1 && !!engines(before.w)[0]?.keeper && free(before.w, n).length > 0)
+    // The pilot falls, and what they rode is home, or is lost as well: then the town builds another, as it always has.
+    const own = engines(before.w)[0]; before.w.kill(before.w.people(n, 'pilot')[0])
+    const as = left => { const w = rides.open('alpha', {from: before.w}); w.lose(() => { w.db.ridable.key.delete(own.key); if (left) w.db.ridable.insert({...own, keeper: '', rider: '', parked: true}) }); return w }
+    for (const left of [true, false]) {
+      const w = as(left), was = fighters(w, n), took = () => going(w, n).some(r => r.unit === n + '-pilot'), kept = () => assert.equal(fighters(w, n), was, 'nobody else to fight')
+      w.until('somebody on their way to be the pilot, with the engine ' + (left ? 'there' : 'lost'), left ? 30 : 60, took, () => { kept(); assert.ok(!took() || engines(w).length === 1, 'not before it stands there') })
+      assert.ok(!hallOf(w, n).finished, 'before the outpost stands')
+      w.until('and on it', 60, () => engines(w)[0].keeper === 'npc:' + w.people(n, 'pilot')[0]?.key, () => { if (!hallOf(w, n).finished) kept() }); assert.equal(engines(w).length, 1)
+    }
+    return 'one of those kept takes the place as soon as an engine stands there, and nobody else fights'
   },
 }
 for (const name of only ? [only] : Object.keys(parts)) console.log('PASS towns-held ' + name + ': ' + parts[name]())
