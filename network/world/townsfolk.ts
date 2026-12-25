@@ -2974,8 +2974,23 @@ export function townsfolk(h: Hooks) {
    * Prefetch only one carry-load of each material it really uses. The work
    * remains unopened and none of its blocks become eligible to place. */
   const beforeWork = new WeakMap<object, Stock>();
-  function nextSupplies(town: Town, here: TownHere): Stock {
-    if (here.natural) return stock(); // no future lot has been allocated yet
+  const tookBefore = new WeakMap<Fabric, Stock>();
+  function nextSupplies(ctx: Context, town: Town, here: TownHere, works: Work[]): Stock {
+    // On land left as it is no lot is taken for it yet, so what will stand there isn't known: a load of whatever the last
+    // building took that lies in deposits, while there is another to come and room for it. Gold and wood they go for anyway.
+    if (here.natural) {
+      const last = hallExhausted(ctx, town, here) || !leftToBuild(here).length ? undefined :
+        works.reduce<Work | undefined>((l, w) => towns!.buildings[w.name] && w.name !== 'ring' && (!l || w.index > l.index) ? w : l, undefined);
+      const fabric = last && fabricOf(ctx, last.key);
+      if (!fabric) return stock();
+      let took = tookBefore.get(fabric);
+      if (!took) {
+        took = stock();
+        for (const b of fabric.blocks) { const p = blockOf(towns!, town.index, b.id); for (const what of OTHERS) took[what] = Math.min(towns!.load, took[what] + p[what]); }
+        tookBefore.set(fabric, took);
+      }
+      return took;
+    }
     const work = here.plan.works[town.next];
     if (!work) return stock();
     let cost = beforeWork.get(work);
@@ -4288,8 +4303,10 @@ export function townsfolk(h: Hooks) {
   const layerKey = (w: Work, y: number) => w.key + '@layer:' + y;
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
-   * yet is not to do at all until something does. todo: how many are, up to AHEAD. */
-  function wanted(m: Me, w: Work): {fabric: Fabric, blocks: number[], cost: Stock, todo: number} | undefined {
+   * yet is not to do at all until something does. todo: how many are, up to AHEAD.
+   * left: what all of it that isn't there yet takes, to the last layer, for one
+   * that is still being built. */
+  function wanted(m: Me, w: Work): {fabric: Fabric, blocks: number[], cost: Stock, left: Stock, todo: number} | undefined {
     const fabric = fabricOf(m.t.ctx, w.key), town = m.t.ctx.db.town.key.find(m.town.key)!;
     if (!fabric) return undefined;
     const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
@@ -4330,15 +4347,15 @@ export function townsfolk(h: Hooks) {
     // Construction order governs placement, not gathering. Keep at most one
     // carry-load of each material still needed by this work on hand, including
     // later layers, so the last stone is not spent before anybody fetches more.
+    const left = stock();
     if (!w.finished) {
-      const ahead = stock(), limit = towns!.load;
       for (const i of fabric.todo(Infinity)) {
         const p = blockOf(towns!, town.index, fabric.blocks[i].id);
-        for (const what of RESOURCES) ahead[what] = Math.min(limit, ahead[what] + p[what]);
+        for (const what of RESOURCES) left[what] += p[what];
       }
-      for (const what of RESOURCES) cost[what] = Math.max(cost[what], ahead[what]);
+      for (const what of RESOURCES) cost[what] = Math.max(cost[what], Math.min(towns!.load, left[what]));
     }
-    return {fabric, blocks, cost, todo: Math.min(AHEAD,todo.length)};
+    return {fabric, blocks, cost, left, todo: Math.min(AHEAD,todo.length)};
   }
 
   function toil(m: Me) {
@@ -4455,6 +4472,31 @@ export function townsfolk(h: Hooks) {
       if (r === 'later') later();
       return true;
     };
+    /** Off to a tree, the shortest trip first; false if there is none, or no way to any. */
+    const fell = () => {
+      const offered=claims.flatMap(o=>{
+        if(o.job!=='tree'||!offerAt('tree',o.target)||shut(o.target))return [];
+        const [x,z]=o.target.split(',').map(Number);
+        return here.trees.some(t=>t.x===x&&t.z===z)&&scene.tree(x,z)?[{x,z}]:[];
+      }).sort((p,q)=>far(p,c)-far(q,c)).slice(0,3);
+      for(const q of offered){const take=offerAt('tree',q.x+','+q.z);if(!take)continue;
+        const r=handoff(m,take,{...q,y:0},{},n=>far(n,q)<=1&&gettable(ctx,c,{...b,...n},{on:'tree',x:q.x,z:q.z},scene),claims);
+        if(r==='found')return true;if(r==='later'){later();return true;}
+      }
+      const freeTrees:{x:number,z:number}[]=[];
+      for(const tree of byTrip(here.trees,'wood')){
+        if(freeTrees.length>=6)break;
+        if(!spoken.has('tree '+tree.x+','+tree.z)&&!shut(tree.x+','+tree.z)&&scene.tree(tree.x,tree.z))freeTrees.push(tree);
+      }
+      if(!freeTrees.length)return false;
+      const beside = (n: Node) => freeTrees.find(q => far(n, q) <= 1);
+      const r = route(m, freeTrees.map(q => ({...q, y: 0})), {done: n => !!beside(n) && !places.has(placeOf(n))}, 'tree',
+        end => { const q = beside(end)!; return claim(q.x + ',' + q.z, placeOf(end)); }, freeTrees[0].x + ',' + freeTrees[0].z);
+      if (r === 'later') { later(); return true; }
+      if (r === 'found') return true;
+      miss(freeTrees.map(q => q.x + ',' + q.z));
+      return false;
+    };
     // Something to eat comes first, while another could be raised for it: what grows nearest, one to each place.
     if (def.folk && (!post || works.some(w => def.buildings[w.name]?.grows && mine(w))) && hungry(m, has.town.food, claims) && !(load.food && shut('store'))) {
       if (load.food) { fetchOrCarry(m, places); return; }
@@ -4523,10 +4565,27 @@ export function townsfolk(h: Hooks) {
     const general = !post && core.length && outer.length ? t.folk.filter(o => o.town === town.key && unitOf(town, o.unit)?.role === 'worker' && !postOf(ctx, here, o.key)).length : 0;
     const coreFirst = !post && (!outer.length || general > 0 && core.reduce((n, w) => n + busy('block', w.key), 0) < Math.ceil(general / 2));
     const list = [...works.filter(w => broken(w) && mine(w)), ...(coreFirst ? [...core, ...outer] : [...outer, ...core])];
+    // What all that is being built takes besides, further on than `needs` looks.
+    const further = stock();
+    // One where nothing can be laid until somebody is back with what they went for.
+    let awaits: Work | undefined;
     for (const w of list) {
       const want = wanted(m, w);
       if (!want) continue;
-      for (const what of RESOURCES) needs[what] += want.cost[what];
+      for (const what of RESOURCES) { needs[what] += want.cost[what]; further[what] += Math.max(0, want.left[what] - want.cost[what]); }
+      // It is a long walk to a deposit or a tree, and one load is laid in no time. So while others lay what there is, a few fetch
+      // what this one still takes in all, or everybody would stand there without, time after time, until somebody is back.
+      if (!w.finished && !post && carrying < def.load && busy('block', w.key)) {
+        if (busy('deposit') < Math.max(1, crew >> 2)) for (const what of OTHERS) if (want.left[what] && carrying === load[what]) {
+          const {at, carried} = fetched(what);
+          if (needs[what] + further[what] > has.town[what] + carried + at * def.load && go(deposits(what).slice(0, 6))) return;
+        }
+        if (want.left.wood && carrying === load.wood && !busy('tree')) {
+          const carried = t.folk.reduce((n, o) => n + (o.town === town.key && o.key !== f.key ? o.wood : 0), 0);
+          if (needs.wood + further.wood > has.town.wood + carried && fell()) return;
+        }
+      }
+      if (!w.finished && !want.blocks.length) awaits ??= OTHERS.some(what => { if (!want.left[what] || has.town[what]) return false; const {at, carried} = fetched(what); return at + carried > 0; }) ? w : undefined;
       // Enough in stock to be worth the walk, or to finish it; and somebody
       // always fetches more.
       const worth = want.blocks.length > 0;
@@ -4594,7 +4653,7 @@ export function townsfolk(h: Hooks) {
     // Fetch what is shorter, counting who is at it already.
     const war = chest(ctx, town);
     if (def.folk) {
-      for (const p of [owed(ctx, town, 'town'), groundOf(town, here, works) ?? {}, nextSupplies(town, here), makesOf(t, town).wants]) for (const [what, n] of parts(p)) needs[what] += n;
+      for (const p of [owed(ctx, town, 'town'), groundOf(town, here, works) ?? {}, nextSupplies(ctx, town, here, works), makesOf(t, town).wants]) for (const [what, n] of parts(p)) needs[what] += n;
       // What goes into what is made, for as much of that as is wanting: no more than two loads ahead.
       const makers = new Set(works.filter(w => inUse(w) && def.buildings[w.name]?.makes).map(w => w.name));
       const short = makers.size ? wanting(ctx, town, works, needs, has) : stock();
@@ -4607,9 +4666,11 @@ export function townsfolk(h: Hooks) {
     const short = (what: Resource, job: string) => lack(needs[what] + war[what], has.town[what] + Math.min(war[what], has.war[what]), busy(job));
     const digs = short('gold', 'mine'), cuts = short('wood', 'tree');
     // Whatever else is wanting, and shorter than either: all else it needs lies in deposits, or there is none to be had.
+    // With gold and wood enough, all that what is being built still takes: nobody goes for more of those two while it waits for stone.
+    const enough = digs >= 1 && cuts >= 1;
     const others = (def.deposits ?? []).map(d => d.resource).filter((what, i, all) => what !== 'food' && all.indexOf(what) === i).flatMap(what => {
       const {at, carried} = fetched(what);
-      const need = needs[what] + war[what], have = has.town[what] + Math.min(war[what], has.war[what]) + carried;
+      const need = needs[what] + war[what] + (enough ? further[what] : 0), have = has.town[what] + Math.min(war[what], has.war[what]) + carried;
       return need > have + at * def.load ? [{what, lack: lack(need, have, at)}] : [];
     }).sort((p, q) => p.lack - q.lack);
     for (const {what, lack} of others) {
@@ -4633,12 +4694,14 @@ export function townsfolk(h: Hooks) {
       }
       if (OTHERS.some(what => shop[what] && load[what]) && home()) return;
     }
-    // If others are still laying an unfinished work and all actual material
-    // and equipment demands are covered, stay nearby for the next available
-    // cell rather than making a long trip for surplus. Do not wait when all
-    // builders found no route or a resource is genuinely short.
-    const working = unbuilt.find(w => busy('block', w.key) > 0);
-    if (working && !carrying && digs >= 1 && cuts >= 1 && !others.length) { rest(m, working); return; }
+    // If others are still laying an unfinished work and there is gold and wood
+    // enough for all that is wanted, stay nearby for the next available cell
+    // rather than making a long trip for surplus. So too if all that is missing
+    // is on its way, or is something nobody here could go for just now: more
+    // wood is no help with that. Do not wait when all builders found no route
+    // or either of the two is genuinely short.
+    const working = unbuilt.find(w => busy('block', w.key) > 0) ?? awaits;
+    if (working && !carrying && digs >= 1 && cuts >= 1) { rest(m, working); return; }
     // Through a gate on the way to one of them they go on with that.
     // Who works at an outpost digs only where that is the nearest place to bring it.
     const pit = here.site.mine, about = post && storesOf(ctx, town, here, {gold: 1}).sort((p, q) => Math.hypot(p.x - pit.x, p.z - pit.z) - Math.hypot(q.x - pit.x, q.z - pit.z)).slice(0, 1).some(s => centreOf(here, s.work) === post);
@@ -4653,27 +4716,7 @@ export function townsfolk(h: Hooks) {
         miss('mine');
         continue;
       }
-      const offered=claims.flatMap(o=>{
-        if(o.job!=='tree'||!offerAt('tree',o.target)||shut(o.target))return [];
-        const [x,z]=o.target.split(',').map(Number);
-        return here.trees.some(t=>t.x===x&&t.z===z)&&scene.tree(x,z)?[{x,z}]:[];
-      }).sort((p,q)=>far(p,c)-far(q,c)).slice(0,3);
-      for(const q of offered){const take=offerAt('tree',q.x+','+q.z);if(!take)continue;
-        const r=handoff(m,take,{...q,y:0},{},n=>far(n,q)<=1&&gettable(ctx,c,{...b,...n},{on:'tree',x:q.x,z:q.z},scene),claims);
-        if(r==='found')return;if(r==='later'){later();return;}
-      }
-      const freeTrees:{x:number,z:number}[]=[];
-      for(const tree of byTrip(here.trees,'wood')){
-        if(freeTrees.length>=6)break;
-        if(!spoken.has('tree '+tree.x+','+tree.z)&&!shut(tree.x+','+tree.z)&&scene.tree(tree.x,tree.z))freeTrees.push(tree);
-      }
-      if(!freeTrees.length)continue;
-      const beside = (n: Node) => freeTrees.find(q => far(n, q) <= 1);
-      const r = route(m, freeTrees.map(q => ({...q, y: 0})), {done: n => !!beside(n) && !places.has(placeOf(n))}, 'tree',
-        end => { const q = beside(end)!; return claim(q.x + ',' + q.z, placeOf(end)); }, freeTrees[0].x + ',' + freeTrees[0].z);
-      if (r === 'later') { later(); return; }
-      if (r === 'found') return;
-      miss(freeTrees.map(q => q.x + ',' + q.z));
+      if (fell()) return;
     }
     if (carrying) { fetchOrCarry(m, places); return; }
     if (missed) giveUp(m); else rest(m);
