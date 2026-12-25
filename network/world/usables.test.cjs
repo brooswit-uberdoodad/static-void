@@ -8,6 +8,7 @@
 //   3. a use is of the one item it began with: moved, swapped (for another of the
 //      same kind too), dropped or gone meanwhile, it is broken, costs nothing, and
 //      what is in the slot by then is neither used nor shown;
+//      (3b) nobody else is told the name of what goes between the backpack and a quick slot;
 //   4. charges come back by the server's clock, whatever is done with the item:
 //      dropped, picked up, moved, another of its kind, leaving, coming back, and the
 //      module published anew over what it saved;
@@ -357,6 +358,22 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   // Whatever takes the row away without a word: it is looked at once more as the cast ends.
   began(); db.item.id.update({...db.item.id.find(potion),slot:free}); wait(S); assert.deepEqual([A.health(),seen(A).phase],[10,'broken']); db.item.id.update({...db.item.id.find(potion),slot:'quick:0'})
   notes.push('a use is of the one item it began with')
+}
+
+// 3b. What goes between the backpack and the quick slots, either way, or is swapped there, is told to nobody else by
+// name (gear_in_my_room); what is taken in hand or put away out of it is, to both.
+{
+  later(60n*S); A.set(start); const told=()=>['A','B'].map(n=>{ const g=api.gearInMyRoom(tabs[n]).find(g=>g.key===A.key); return [g.seq,g.item,g.other] })
+  const goes=(what,item,slot,name,other,open)=>{ const n=told()[0][0]; A.move(item,slot); assert.deepEqual(told(),[[n+1,name,other],open?[n+1,name,other]:[n+1,'','']],what) }
+  const at=slot=>itemAt(A.owner,slot)?.id, place=()=>[...Array(8)].map((_,i)=>'pack:'+i).find(p=>!at(p)), free=place()
+  goes('out of a quick slot',potion,free,'healing_draught',''); goes('into one',potion,'quick:0','healing_draught','')
+  goes('from one to the other',potion,'quick:1','healing_draught','ember_dart'); goes('and back',potion,'quick:0','healing_draught','ember_dart')
+  A.move(potion,free); A.move(dart,'quick:0'); goes('for what lies there',potion,'quick:0','healing_draught','ember_dart'); goes('back to its own',dart,'quick:1','ember_dart','')
+  emptyKit(A); wait(S); const kit='kit'+db.stance.identity.find(A.who).activeKit+'.mainHand', [dirk,glaive]=['dirk','glaive'].map(def=>{ spare(def); return A.take(def) })
+  goes('in hand',dirk,kit,'dirk','',true); wait(S); goes('for what is in hand',glaive,kit,'glaive','dirk',true); wait(S)
+  goes('put away',glaive,place(),'glaive','',true); wait(S); goes('within the backpack',dirk,place(),'dirk','')
+  for (const itemId of [dirk,glaive]) api.dropItem(tabs.A,{itemId}); wait(S)
+  assert.deepEqual([at('quick:0'),at('quick:1')],[potion,dart]); notes.push('what is only in the backpack and the quick slots stays unnamed to others')
 }
 
 // 4. Charges come back by the clock and by nothing else.
