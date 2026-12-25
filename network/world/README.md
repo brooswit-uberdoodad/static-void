@@ -3560,7 +3560,9 @@ of the town's gates, and nothing after that asks which it was.
     the town, so another goes up.
   - Nobody is raised for it. People come for the jobs there are, each to a real bed, so the beds over that stay free (and can be bought, `towns.sales`).
   - They go up once the town's own plan is done, or there is no more ground for it, before anything else of `order`, round the hall first and then at the
-    outposts. They go over `most` and `hall` but count for them. With no ground for one, none goes up and the rest goes on.
+    outposts. They go over `most` and `hall` but count for them.
+  - Where there is room for one at no root, neither at the hall nor at any outpost that stands, none goes up and the town goes on with what is left of its plan
+    and with `order`. After `again` seconds (`outposts.again`), or as long as the looking took if that was longer, once it can pay for one and isn't halfway looking for a place for something else, it looks for a home again; a new outpost is tried at once.
   - `before`, on natural land alone, names buildings of the town's plan that wait for these homes. Whatever comes earlier in the plan goes up first as it did, and the homes take
     the place of the houses the plan names later. `building` must be only a home, with beds in its rooms where beds have places. `towns-houses.test.cjs` checks it.
 - **Where.** At the end of a path, off a road that leads from that outpost or hall, by the way that costs least (`streets.ts`, below).

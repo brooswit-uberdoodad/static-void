@@ -1739,7 +1739,7 @@ export function townsfolk(h: Hooks) {
       t.works.delete(town.key);
     };
     if (!hallOf(here)) {
-      rooms.delete(town.key); fulls.delete(town.key); // of a room that was there before
+      rooms.delete(town.key); fulls.delete(town.key); homeless.delete(town.key); // of a room that was there before
       const hall = hallFor(roomId, seed, here);
       if (!hall) return true; // no ground for it anywhere: there will be no such town
       ctx.db.lot.insert({key: town.key + '/' + hallAt(hall.n), roomId, town: town.key, ...hall});
@@ -1928,6 +1928,8 @@ export function townsfolk(h: Hooks) {
   const rooms = new Map<string, {seeking: Seeking<LotRow[][]>, kept?: LotRow[][]}>();
   /** What there was no room left for inside its wall, by town. Only in here too, as what it saves is another long look. */
   const fulls = new Map<string, Set<string>>();
+  /** By town: the roots there was no room for one of its homes at (homesDue), since when it has looked, and once that is all of them until when it leaves it at that. */
+  const homeless = new Map<string, {at: Set<string>, since: bigint, until?: bigint}>();
   /** Of each town on its first day on land left as it is, the line its wall is to have. */
   const lines = new Map<string, {seeking: Seeking<LotRow[]>, done: boolean}>();
   /** What has been begun outside their walls so near a place, by whichever town, and all that the one there has begun. */
@@ -2082,23 +2084,35 @@ export function townsfolk(h: Hooks) {
     const fallback = townwide(here) && hallExhausted(ctx,town,here) && todo.length > 0;
     const hallDone = here.natural ? own.length-leftToBuild(here,false).length : 0;
     const more = ahead(ctx, town, here, grows.after + grows.each * (lots - (own.length - todo.length)));
+    const many = (post?: Outpost) => plotsOf(here, post).filter(o => o !== post).length, half = here.site.size / 2;
+    const stands = (post?: Outpost) => !post || works.some(w => w.index === hallAt(post.n) && upright(w)), none = (post?: Outpost) => ctx.db.training.key.find(plotKey(town, post))?.unit === SCOUT + 'none';
     // Homes for the jobs it has come before all it needn't have, and after all of its plan there is room for, or sooner if they come before what is next in that.
     const next = todo.find(name => (towns!.buildings[name].needs ?? []).every(met)), sooner = next !== undefined && !!grows.homes?.before?.includes(next) && homesDue(ctx, town, here, works, met);
-    const housing = !sooner && (!todo.length || !fallback && hallExhausted(ctx, town, here)) && (here.natural || town.next >= here.plan.works.length) && homesDue(ctx, town, here, works, met);
+    const planOver = here.natural ? !todo.length || none() && (!fallback || outpostsOf(here).every(post => !stands(post) || many(post) >= grows.most || none(post))) : town.next >= here.plan.works.length;
+    const short = !sooner && planOver && homesDue(ctx, town, here, works, met);
+    // Where there is room for none at any root it goes on with the rest, and looks again after a while, as that may have changed.
+    // It doesn't put by for one there may be no place for, nor leave off looking for a place for something else halfway.
+    const over = now >= (homeless.get(town.key)?.until ?? now + 1n), home = towns!.buildings[grows.homes?.building ?? '']?.structure, tight = here.natural && home ? towns!.compactStructures?.[home] : undefined;
+    if (over && home && (pays(grows.homes!.building, home) || tight && pays(grows.homes!.building, tight)) && !rootsOf(town, here).some(post => { const look = plots.get(plotKey(town, post)); return look && (look.at >= 0 || look.seeking && !look.lots); })) homeless.delete(town.key);
+    if (short && !homeless.has(town.key)) homeless.set(town.key, {at: new Set(), since: now});
+    const nowhere = homeless.get(town.key), housing = short && rootsOf(town, here).some(post => stands(post) && !nowhere?.at.has(plotKey(town, post)));
+    // The rest has at least as long as that took.
+    if (short && !housing) nowhere!.until ??= now + (now - nowhere!.since > micros(out.again) ? now - nowhere!.since : micros(out.again));
+    else if (!short && nowhere?.until === undefined) homeless.delete(town.key);
     if (!more && !todo.length && !housing) return town;
     const hallFirst = !!todo.length || housing;
-    const many = (post?: Outpost) => plotsOf(here, post).filter(o => o !== post).length, half = here.site.size / 2;
     for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post) - (post ? 0 : hallDone)})).sort((a, b) => Number(!b.post && hallFirst) - Number(!a.post && hallFirst) || a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
       const key = plotKey(town, post);
       const planned = !housing && !!todo.length && (!post || fallback);
       if (planned && !todo.some(name => (towns!.buildings[name].needs ?? []).every(met))) continue; // it is being built
-      if (!planned && !housing && (!more || n >= (post ? grows.most : grows.hall ?? 0)) || post && (n >= grows.most && !housing || !works.some(w => w.index === hallAt(post.n) && upright(w)))) continue;
+      if (!planned && !housing && (!more || n >= (post ? grows.most : grows.hall ?? 0)) || post && n >= grows.most && !housing || !stands(post)) continue;
+      if (housing && nowhere?.at.has(key)) continue;
       const row = ctx.db.training.key.find(key);
       let look = plots.get(key);
-      if (!look && (!between && !planned || row && now < row.until)) continue;
+      if (!look && (!between && !planned || !housing && row && now < row.until)) continue;
       if (!look) {
         const root = rootAt(roomId, seed, here, post);
-        if (!root) continue;
+        if (!root) { if (housing) nowhere!.at.add(key); continue; }
         plots.set(key, look = {root, at: 0, tried: 0, names: '', out: ''});
       }
       if (look.at >= 0) look.at = surveyed(roomId, seed, look.root.box, look.at, 24);
@@ -2130,7 +2144,7 @@ export function townsfolk(h: Hooks) {
         if (look.out !== begun) { look.out = begun; look.lots = undefined; look.seeking = seekingLot(roomId, seed, here, t.here, inside ? withinLine(look.root, line!) : look.root, name, kept.filter(rows => rows[rows.length - 1].name !== name).flat(), fullPays ? undefined : 0, compactPays ? undefined : 0); }
         const sought = look.lots ? {value: look.lots} : some(look.seeking!, town.born ? SOUGHT : FOUNDING), laid = sought?.value;
         if (!sought) return town;
-        if (!laid) { if (inside && fullPays) fulls.set(town.key, full.add(name)); look.tried++; return town; }
+        if (!laid) { if (inside && fullPays) fulls.set(town.key, full.add(name)); look.tried++; look.out = ''; look.seeking = undefined; return town; }
         look.lots = laid;
         if (!between) return town;
         const picked = structureAt(laid[laid.length - 1]);
@@ -2140,8 +2154,12 @@ export function townsfolk(h: Hooks) {
         frames.delete(town.key);
       }
       plots.delete(key);
-      const value = {key, roomId, town: town.key, unit: SCOUT + (name === undefined ? 'none' : 'site'), until: now + (name === undefined ? micros(out.again) : 0n)};
-      if (row) ctx.db.training.key.update(value); else ctx.db.training.insert(value);
+      // What it found for those homes says nothing of what its plan and its order have room for, so that is left as it was.
+      if (housing) { if (name === undefined) nowhere!.at.add(key); }
+      else {
+        const value = {key, roomId, town: town.key, unit: SCOUT + (name === undefined ? 'none' : 'site'), until: now + (name === undefined ? micros(out.again) : 0n)};
+        if (row) ctx.db.training.key.update(value); else ctx.db.training.insert(value);
+      }
       if (name !== undefined) return town;
     }
     return town;

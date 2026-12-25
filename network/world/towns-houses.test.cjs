@@ -4,9 +4,11 @@
 //            there are jobs. One that is broken is mended and nothing built in its place. One somebody has bought has no bed for the town, so it
 //            builds another.
 //   wild     The same on land left as it is, where its own plan goes up along those roads first, or only what the homes are not to come before.
+//   cramped  Where there is no room for one of those homes at any root it puts up what its order names there instead, on level ground and on land left
+//            as it is. It begins no such home without a place for it and raises nobody more. Once one does fit it finds that out by itself.
 //   saved    A room saved by a game without this built none, keeps all it has and everybody, and what is missing goes up.
 //   rule     What a game may say.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-houses.test.cjs [town|wild|saved|rule]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-houses.test.cjs [town|wild|cramped|saved|rule]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2]
@@ -14,22 +16,28 @@ const PERCENT = 125, WILD = 126, HALL = 4, HOUSE = 3, ROOM = 'alpha'
 // Eight jobs, so ten beds and two houses on level ground, all there is room for with one more that is somebody's, and on wild land eleven and three.
 // On level ground: three who work, a militia, a guard and a soldier at the barracks, and two at the outpost. On wild land the town has no
 // barracks: six who work, and two at the outpost.
-const pack = ({wild, percent, before}) => p => {
+const SIDE = 16; // tiles of a manor, a home there is no room for
+const pack = ({wild, percent, before, home = 'house'}) => p => {
   const t = p.towns
   t.raid = {size: 2, first: 36_000, for: 60}
   t.order = ['hall', 'farm', 'house', ...wild ? [] : ['barracks']]
   t.start = {...t.start, gold: 9000, wood: 9000, metal: 400, food: 4000, stone: 9000, ...!wild && {built: 8}}
+  if (home === 'manor') {
+    t.structures.manor = {...t.structures.farm, width: SIDE, depth: SIDE}; t.buildings.manor = {structure: 'manor', homes: HOUSE}
+    t.start = {...t.start, gold: 90_000, wood: 90_000, stone: 90_000}
+    if (wild) t.grades.deep = 1
+  }
   delete t.ring; t.workers = wild ? 6 : 3; Object.assign(t.folk, {start: 4, hands: 2})
-  Object.assign(t.outposts, {most: 1, apart: 80, after: wild ? 200 : 4, grows: {...t.outposts.grows, order: ['farm'], most: 1, hall: 1, near: 40, gap: 1, after: 1, each: 0, ...percent && {homes: {building: 'house', percent, ...before && {before}}}}})
+  Object.assign(t.outposts, {most: 1, apart: 80, after: wild ? 200 : 4, grows: {...t.outposts.grows, order: ['farm'], most: 1, hall: 1, near: 40, gap: 1, after: 1, each: 0, ...percent && {homes: {building: home, percent, ...before && {before}}}}})
   for (const town of t.towns) for (const u of town.units) if (['militia', 'guard', 'soldier'].includes(u.role)) { u.places = 1; delete u.also }
   delete t.buildings.hall.jobs
   for (const b of Object.values(t.buildings)) if (b.structure === 'farm') b.homes ??= 0
   const cells = [[2, 4], [2, 3], [3, 2]], rooms = {council: ['desk', 'bed', 'bed'], granary: ['bed', 'bed', 'bed']}
   for (const o of t.tilesets.town.tiles) if (rooms[o.room]) o.stations = rooms[o.room].map((kind, i) => ({kind, x: cells[i][0], z: cells[i][1]}))
 }
-const stages = new Map(), stage = (percent, wild = false, before) => {
-  const key = [percent, wild, before].join('/')
-  if (!stages.has(key)) stages.set(key, homes({coast: true, gather: true, metal: 400, stations: true, outposts: true, grows: true, grades: true, ...wild && {natural: true}, change: pack({wild, percent, before})}))
+const stages = new Map(), stage = (percent, wild = false, before, more = {}) => {
+  const key = [percent, wild, before, JSON.stringify(more)].join('/')
+  if (!stages.has(key)) stages.set(key, homes({coast: true, gather: true, metal: 400, stations: true, outposts: true, grows: true, grades: true, ...wild && {natural: true}, change: pack({wild, percent, before, ...more})}))
   return stages.get(key)
 }
 const built = (w, n) => w.works(n).filter(k => !['road', 'path'].includes(k.name)).map(k => k.name + (k.finished ? '' : '*')).join()
@@ -83,6 +91,23 @@ const parts = {
       for (const w of [plan, sooner]) assert.equal(houses(w, n).length, want, n + ' houses')
     }
     return `${want} houses for ${JOBS} jobs, after the plan or before its farm`
+  },
+  cramped() {
+    const JOBS = 8, manor = {home: 'manor'}, laid = (w, n) => w.works(n, 'manor').length + [...w.db.lot.iter()].filter(l => l.town === T(n) && l.name === 'manor').length
+    const level = stage(PERCENT, false, undefined, manor).open(ROOM), wild = stage(WILD, true, undefined, manor).open(ROOM), farms = w => names(w).map(n => w.works(n, 'farm').length)
+    assert.ok(wild.natural && !level.natural)
+    for (const w of [level, wild]) {
+      const look = watched(w, JOBS), quiet = () => { look(); for (const n of names(w)) assert.equal(laid(w, n), 0, n + ' has no room for a manor') }
+      // The one farm of its plan, and one its order names. No more than one of those to a root.
+      w.until('the farm there is room for', 2400, () => farms(w).every(k => k > 1) && names(w).every(n => w.works(n, 'farm').every(k => k.finished)), quiet)
+      for (const n of names(w)) assert.ok(beds(w, n) < enough(JOBS, w === wild ? WILD : PERCENT), n + ' is still short of homes')
+      w.run(200, quiet); assert.ok(farms(w).every(k => k <= (w === wild ? 3 : 2)), 'not more than `most` and `hall`: ' + farms(w))
+    }
+    // From here on a manor is no bigger than a house. The town finds that out by itself.
+    level.survey.towns.buildings.manor.structure = 'farm'; BEDS.manor = HOUSE
+    level.until('a manor each', 1200, () => names(level).every(n => beds(level, n) >= enough(JOBS) && level.works(n, 'manor').every(k => k.finished)), watched(level, JOBS))
+    delete BEDS.manor
+    return 'a farm where no manor fits, and manors once they do'
   },
   saved() {
     const JOBS = 8, w = stage(0).open(ROOM); w.run(900)
