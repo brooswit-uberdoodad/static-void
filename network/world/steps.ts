@@ -35,6 +35,9 @@ export interface Step {
 export const advanced = (s: Pick<Step, 'from'>, folk: string): boolean => !!s.from?.length && !s.from.includes(folk);
 /** The units somebody can come to it from. */
 export const sources = (s: Pick<Step, 'from'>, folk: string): readonly string[] => s.from?.length ? s.from : [folk];
+/** Whether somebody comes to a job by way of one of these: by what it is taken from, or what that is. */
+export const comesFrom = <T extends {creature: string} & Step>(units: readonly T[], u: T, which: (o: T) => boolean, been: readonly T[] = []): boolean =>
+  units.some(o => o !== u && !been.includes(o) && !!u.from?.includes(o.creature) && (which(o) || comesFrom(units, o, which, [...been, u])));
 
 /** Somebody who might take it. been: the kinds of building they have already gone further at. */
 export interface Hopeful {creature: string; been: readonly string[]}

@@ -3060,11 +3060,18 @@ becomes the one master of a job in a building. `traders.test.cjs` checks the rul
 `towns-traders.test.cjs` lives with them. With `from` a shopkeeper is taken from the workers, who
 walks to the counter and learns it there like any other step; the shopkeeper a saved town has stays.
 
-A shopkeeper has a bed for good, and a town may have as many as it has shops. So they are taken on last, and out of the
-beds that are over (`jobs.ts` `bedsKept`): over one for each worker, for each place to hold the town, for its fence and
-custodian, for as many as go on a raid, and for whoever its outposts have places for. A fence and a custodian don't wait
-for that, and a town with no more homes to build has no beds to wait for: its shops get their shopkeepers all the
-same. `towns-shops-last.test.cjs` lives with it.
+Whoever has a job has a bed for good, and only fighters go on a raid. So while a town still has homes to build it takes
+the others on out of the beds that are over (`jobs.ts` `bedsKept`), and always keeps enough for whoever holds it and for
+as many as go on a raid:
+
+- A worker past its `hands` waits for those, once a building that trains fighters is among what it means to build. Those
+  taken `from` its workers don't count: they have a worker's bed already.
+- A fence and a custodian wait for those, and for its workers.
+- A shopkeeper waits for all of them, for its fence and custodian, and for whoever its outposts have places for.
+
+The first two wait only for a raid that is due before one that set out now would be over. It sends nobody away, so
+whoever a town starts with stays at work. With no more homes to build there are no beds to wait for, and all of them
+come all the same. `towns-shops-last.test.cjs` and `towns-raid-beds.test.cjs` live with it.
 
 **Its masters.** A unit of its own with `master`, the unit it is the master of, and with the same
 role and `at`, taken `from` that very unit:
