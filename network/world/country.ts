@@ -23,7 +23,7 @@ import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, see
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
-import {apron, climbs, doorway, intricate, isTownGate, raise, roadWide, seekingStands, surfaceOf, turned, type Raised, type Work} from './towns';
+import {apron, climbs, doorway, intricate, isTownGate, raise, roadWide, seekingRaise, seekingStands, surfaceOf, turned, type Raised, type Work} from './towns';
 import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
@@ -283,6 +283,11 @@ export function raiseLot(roomId: string, seed: number, here: TownHere, row: LotR
   if (steps && (bed?.steps !== steps || bed.base !== row.base)) return undefined;
   return hallOn(height, here.index, row, half, front, row.base, layoutOf(seed, row), row.name, bed?.cells, structure);
 }
+/** Whether a lot has a layout, a little at a time: raiseLot() then has it at once. One kept before anybody asked may have none. */
+export function* seekingLaid(seed: number, here: TownHere, row: LotRow): Seeking<boolean> {
+  const front = frontOf(row), structure = pieceOf(row) ? undefined : structureAt(row);
+  return !structure || !!(yield* seekingRaise(towns!, here.index, workOn(plotOf(front, structure), front, layoutOf(seed, row), row.name, structure), shapeOf, true));
+}
 /** The road to one from before there were pieces, a cell wide, from its door on: over ground that is as good as level
  * with a whole height, and not where two such meet, nor where one lies already. None where there is no such ground. */
 export function roadOn(roomId: string, seed: number, here: TownHere, row: OutpostRow): Raised | undefined {
@@ -306,12 +311,23 @@ const meets = (here: TownHere, {x, z}: Cell, y: number) => [-1, 0, 1].some(i => 
 export const hallOf = (here: TownHere): Outpost | undefined => here.natural && here.outposts?.find(o => o.name === towns!.hall);
 /** The work its hall is, of whichever town. */
 export const hallWork = (here: TownHere): number => { const o = hallOf(here); return o ? hallAt(o.n) : 0; };
-const halls = new Map<string, LotRow | undefined>();
+const halls = new Map<string, LotRow | undefined>(), likely = new Map<string, LotRow | undefined>();
+const keep = <T>(of: Map<string, T>, key: string, value: T): T => { if (of.size >= 64) of.delete(of.keys().next().value!); of.set(key, value); return value; };
 /** Where the hall of one goes, as it will be kept: in the middle of its square, or as near to that as it stands on little footing and has
- * room for a road before its door, the way its main gate would look if it can. undefined: nowhere. */
-export function hallFor(roomId: string, seed: number, here: TownHere): LotRow | undefined {
+ * room for a road before its door, the way its main gate would look if it can, where it has a layout that stands. undefined: nowhere. */
+export const hallFor = (roomId: string, seed: number, here: TownHere): LotRow | undefined => finish(seekingHall(roomId, seed, here));
+/** The same a little at a time, as layouts take long. It is looked for once; after so many layouts it is the best there is by then. */
+export function* seekingHall(roomId: string, seed: number, here: TownHere): Seeking<LotRow | undefined> {
   const key = seed + '/' + here.index;
-  if (halls.has(key)) return halls.get(key);
+  return halls.has(key) ? halls.get(key) : keep(halls, key, yield* hallAmong(roomId, seed, here, ALL * 4));
+}
+/** Where that will be as far as anybody knows: before its layout is found, the first place it would be tried at. */
+function hallSoFar(roomId: string, seed: number, here: TownHere): LotRow | undefined {
+  const key = seed + '/' + here.index;
+  return halls.has(key) ? halls.get(key) : likely.has(key) ? likely.get(key) : keep(likely, key, finish(hallAmong(roomId, seed, here)));
+}
+/** much: how much may go into finding layouts; without it nobody asks for any. */
+function* hallAmong(roomId: string, seed: number, here: TownHere, much?: number): Seeking<LotRow | undefined> {
   const {x, z, size: n} = here.natural!, structure = structureOf(towns!.hall), {road} = streetRules(), all: {x: number, z: number, front: number, off: number}[] = [];
   const things = thingsOut([here]), land = streetland(roomId, seed, here, things, openIn(roomId, seed, here, things.built)), room = Math.floor(n / 4);
   for (let i = -room; i <= room; i += 4) for (let j = -room; j <= room; j += 4) for (let d = 0; d < 4; d++)
@@ -324,17 +340,23 @@ export function hallFor(roomId: string, seed: number, here: TownHere): LotRow | 
     const row = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
       base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
     const cost = at.off + 4 * Math.max(...[row.minX, row.maxX].flatMap(i => [row.minZ, row.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
-    if ((!best || cost < best.cost) && finish(stands(here.index, half, at.front, layoutOf(seed, at), row.name, structure))) best = {row, cost};
+    if (best && cost >= best.cost) continue;
+    if (much !== undefined) {
+      const asked = stands(here.index, half, at.front, layoutOf(seed, at), row.name, structure);
+      let step = asked.next();
+      for (; !step.done && much > 0; step = asked.next()) { much -= Math.abs(step.value); yield step.value; }
+      if (!step.done) break;
+      if (!step.value) continue;
+    }
+    best = {row, cost};
   }
-  if (halls.size >= 64) halls.delete(halls.keys().next().value!);
-  halls.set(key, best?.row);
   return best?.row;
 }
 const settled = new WeakMap<TownHere, Map<string, TownHere>>();
 /** The town with its site at the door of its hall, saved or as it will be: there is no more to its site than that. Any other town is itself. */
 export function settle(roomId: string, seed: number, here: TownHere, rows: readonly (OutpostRow & {name?: string})[]): TownHere {
   if (!here.natural) return here;
-  const hall = rows.find(r => r.name === towns!.hall) ?? hallFor(roomId, seed, here);
+  const hall = rows.find(r => r.name === towns!.hall) ?? hallSoFar(roomId, seed, here);
   if (!hall) return here;
   let known = settled.get(here);
   if (!known) settled.set(here, known = new Map());
