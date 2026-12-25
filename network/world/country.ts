@@ -23,7 +23,7 @@ import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, see
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
-import {apron, climbs, doorway, isTownGate, raise, seekingRaise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {apron, climbs, doorway, intricate, isTownGate, raise, roadWide, seekingStands, surfaceOf, turned, type Raised, type Work} from './towns';
 import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
@@ -216,12 +216,20 @@ function pave(height: (x: number, z: number) => number, town: number, cells: rea
     return [...out, up === undefined ? {id: surface === undefined ? surfaceOf(def, town) : paint(surface), x, y, z, turns: 0} : {id: paint(ramp ?? g.stair), x, y, z, turns: (4 - up) & 3}];
   });
 }
-/** A building on this site, in the world, in the order it goes up: its footing first, then its stairs from the ground up. */
+/** The work a building on a site is, before it is put there: all that its layout comes from. */
+function workOn(half: Cell, front: number, seed: number, name: string, structure: string): Work {
+  const {turns, door} = lie(half, front, structure);
+  return {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door};
+}
+/** Whether it has a layout that stands. Asked before anybody keeps a place for it: nothing else says so, neither how big it is nor what its plan has. */
+const stands = (town: number, half: Cell, front: number, seed: number, name: string, structure: string): Seeking<boolean> =>
+  seekingStands(towns!, town, workOn(half, front, seed, name, structure), shapeOf);
+/** A building on this site, in the world, in the order it goes up: its footing first, then its stairs from the ground up. undefined: it has no layout. */
 function hallOn(height: (x: number, z: number) => number, town: number, at: Cell, half: Cell, front: number, base: number, seed: number, name: string,
-    stairs: readonly Laid[] = [], structure = structureOf(name)): Raised {
-  const def = towns!, out = def.outposts!, {turns, door, min} = lie(half, front, structure);
-  const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf, true);
-  if (!made) throw Error('No layout for the ' + name + ' of an outpost');
+    stairs: readonly Laid[] = [], structure = structureOf(name)): Raised | undefined {
+  const def = towns!, out = def.outposts!, {min} = lie(half, front, structure);
+  const made = raise(def, town, workOn(half, front, seed, name, structure), shapeOf, true);
+  if (!made) return undefined; // of one laid out before anybody asked (stands)
   const put = <T extends {x: number, y: number, z: number}>(c: T): T => ({...c, x: c.x + at.x + min.x, y: c.y + base, z: c.z + at.z + min.z});
   const cubes = made.cubes.map(put), under: typeof cubes = [], done = new Set<string>(), paint = def.towns[town].paint ?? {}, footing = paint[out.footing] ?? out.footing;
   const caps = new Map(Object.entries(def.grades?.floorCaps ?? {}).map(([floor, cap]) => [paint[floor] ?? Number(floor), paint[cap] ?? cap]));
@@ -260,7 +268,7 @@ function raisePiece(height: (x: number, z: number) => number, here: TownHere, ro
     return out;
   })], spots: [], stations: []};
 }
-/** What is built on a lot, or undefined if the game's building isn't the size any more that the lot was laid out for. */
+/** What is built on a lot, or undefined if the game's building isn't the size any more that the lot was laid out for, or has no layout there. */
 export function raiseLot(roomId: string, seed: number, here: TownHere, row: LotRow): Raised | undefined {
   const piece = pieceOf(row);
   if (piece) return raisePiece((x, z) => groundAt(roomId, seed, x, z), here, row, piece);
@@ -316,7 +324,7 @@ export function hallFor(roomId: string, seed: number, here: TownHere): LotRow | 
     const row = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
       base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
     const cost = at.off + 4 * Math.max(...[row.minX, row.maxX].flatMap(i => [row.minZ, row.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
-    if (!best || cost < best.cost) best = {row, cost};
+    if ((!best || cost < best.cost) && finish(stands(here.index, half, at.front, layoutOf(seed, at), row.name, structure))) best = {row, cost};
   }
   if (halls.size >= 64) halls.delete(halls.keys().next().value!);
   halls.set(key, best?.row);
@@ -577,18 +585,19 @@ export function* seekingOutpost(roomId: string, seed: number, here: TownHere, po
     press: readonly Cell[], forRoom: boolean | RoomNeed = false): Seeking<Chosen | undefined> {
   const out = towns!.outposts!, room = typeof forRoom === 'object' ? forRoom : undefined;
   const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), structure = structureOf(out.building);
-  const make = (site: Site): Chosen => {
+  const make = (site: Site): Chosen | undefined => {
     const {x,z,front}=site, bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z));
     const base = bed ? bed.base : bedAt(height, x, z, half, front, out.deep)!, {step: s} = lie(half, front, structure), door = bed ? bed.door : {x: x + s.x, z: z + s.z};
+    const raised = hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells);
     // No connector road: this root's streets will begin separately.
-    return {site, raised: hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells), row: {
+    return raised && {site, raised, row: {
       n: posts.filter(p => p.faction === here.name && !p.hall).length, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
       base, doorX: door.x, doorZ: door.z, way: packWay([door])}};
   };
   const witness = room && function*(site: Site): Seeking<boolean> {
     // Provisional only: not paid, inserted or visible. Use the same footprint,
     // cap-aware foundation and independent root as the eventual real outpost.
-    const {row,raised}=make(site), old=here.outposts ?? [], under=new Map<number,readonly Under[]>();
+    const {row,raised}=make(site)!, old=here.outposts ?? [], under=new Map<number,readonly Under[]>();
     for(const o of old) { under.set(hallAt(o.n),o.cells); if(o.road) under.set(roadAt(o.n),o.road); }
     under.set(hallAt(row.n),underPlan(raised.cubes));
     const there=withOutposts(here,[...old,row],n=>under.get(n),height), post=outpostsOf(there).find(o=>o.n===row.n), root=post && rootAt(roomId,seed,there,post);
@@ -601,7 +610,7 @@ export function* seekingOutpost(roomId: string, seed: number, here: TownHere, po
     const names=[...new Set(room.names)].sort((a,b)=>area(a)-area(b));
     const possible=function*():Seeking<boolean>{
       for(const name of names) {
-        const structure=structureOf(name),def=towns!.structures[structure], complex=!!def.basement||def.levels.some(l=>l.footprints);
+        const structure=structureOf(name),def=towns!.structures[structure], complex=intricate(def);
         // A compact alternative can prove a useful root without spending the
         // full-size search budget at every candidate. Actual placement still
         // prefers the original full-size budget when it grows there.
@@ -610,10 +619,12 @@ export function* seekingOutpost(roomId: string, seed: number, here: TownHere, po
       }
       return false;
     };
-    const complex=names.some(name=>{const def=towns!.structures[structureOf(name)];return !!def.basement||def.levels.some(l=>l.footprints);});
+    const complex=names.some(name=>intricate(towns!.structures[structureOf(name)]));
     return (yield* atMost(possible(),complex?1560000:360000)) === true;
   };
-  const site = yield* atMost(seekOutpost(out,seed,here.name,posts,wants,land,press,!!forRoom,witness||undefined),room ? ALL*4 : ALL);
+  const most = room ? ALL*4 : ALL;
+  const site = yield* atMost(seekOutpost(out,seed,here.name,posts,wants,land,press,!!forRoom,witness||undefined,
+    site => stands(here.index, half, site.front, layoutOf(seed, site), out.building, structure)),most,most);
   return site?make(site):undefined;
 }
 
@@ -670,15 +681,13 @@ function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly Town
   const pieces = (here.outposts ?? []).flatMap(o => { const p = pieceOf(o); return p ? [{...p, post: o.post}] : []; }), ahead = overOf(rules, pieces);
   const lots = here.outposts?.filter(o => o.name !== undefined) ?? [], first = lots.reduce((n, o) => Math.max(n, o.n + 1), LOT), roll = mix(seed, root.door.x, root.door.z, 0x6c74 + first) >>> 0;
   type Plot = {at: Cell, front: number, half: Cell, bed: Bed};
-  // Only newly complex cellar/terrace plans need a deterministic preflight.
   // Yield between WFC attempts, so checking a difficult site does not stall a
-  // server turn. Checked result is memoized by seekingRaise for actual commit.
-  const authored = towns!.structures[structure], complex = !!authored.basement || authored.levels.some(l=>l.footprints) || structure!==structureOf(name);
+  // server turn, and count those apart: a plan that takes many has as much of the
+  // land looked at as any. The layout is memoized (towns.ts) for the actual commit.
   const layouts = new Map<string, boolean>(), lays = function*({at:{x,z},front,half}:Plot):Seeking<boolean> {
     const key = x + ',' + z + ',' + front, existing = layouts.get(key);
     if (existing !== undefined) return existing;
-    const {turns, door} = lie(half, front, structure);
-    const valid = !!(yield* seekingRaise(towns!, here.index,{kind:'building',name,structure,seed:layoutOf(seed,{x,z}),tx:0,tz:0,turns,door},shapeOf,true));
+    const valid = yield* stands(here.index, half, front, layoutOf(seed,{x,z}), name, structure);
     layouts.set(key, valid); return valid;
   };
   // Nothing stands right beside anybody's door: neither a fence before one there is by now, nor a new door behind a fence.
@@ -711,7 +720,7 @@ function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly Town
   }, undefined, (more, {at, half, bed}) => {
     const own = new Set([...more.flatMap(p => rowsOf(p).flat()), ...bed.cells].map(c => c.x + ',' + c.z));
     return !onward || leading(more, (x, z) => own.has(x + ',' + z) || x >= at.x - half.x - gap && z >= at.z - half.z - gap && x < at.x + half.x + gap && z < at.z + half.z + gap);
-  }, undefined, complex ? lays : undefined), limit);
+  }, undefined, lays), limit, limit);
   if (!site) return undefined;
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||

@@ -1327,36 +1327,19 @@ export function cellarFloorCaps(def: TownsDef, plan: StructurePlan, b: Blueprint
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
 // Pure data-pack definitions are stable for a server lifetime. Keep a small
-// cache of exact checked layouts (not world geometry), so the reservation and
-// later construction commit reuse the same supported blueprint.
-const checkedLayouts = new WeakMap<TownsDef, WeakMap<ShapeOf, Map<string, Blueprint | undefined>>>();
+// cache of exact layouts of buildings out in the country (not world geometry),
+// so the reservation and later construction commit reuse the same blueprint. The
+// ones that came to nothing are kept apart, so they never evict one of those.
+const LAYOUTS = 64;
+const layouts = new WeakMap<TownsDef, WeakMap<ShapeOf, {laid: Map<string, Blueprint>, none: Set<string>}>>();
 export function raise(...args: Parameters<typeof seekingRaise>): Raised | undefined { return finish(seekingRaise(...args)); }
 export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Seeking<Raised | undefined> {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
     return {cubes: work.cells!.map((c, i) => ({id: surfaceOf(def, town), x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: [], stations: []};
-  const plan = def.structures[work.structure];
-  const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
-  // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
-  const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
-  const checked = terrace || !!authored.basement || Object.values(def.compactStructures??{}).includes(work.structure);
-  let raw: Blueprint | undefined;
-  if (checked) {
-    let shapes = checkedLayouts.get(def); if (!shapes) checkedLayouts.set(def, shapes = new WeakMap());
-    let cached = shapes.get(shapeOf); if (!cached) shapes.set(shapeOf, cached = new Map());
-    const key = JSON.stringify([town,work.structure,work.seed,work.door,work.turns,work.tx,work.tz,excavate]);
-    raw = cached.get(key);
-    if (raw) { cached.delete(key); cached.set(key, raw); }
-    else {
-      raw = yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 128,
-        b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf));
-      // A rejected candidate is remembered by its active search, not allowed
-      // to evict valid layout entries awaited by real reservations.
-      if (raw) { if (cached.size >= 64) cached.delete(cached.keys().next().value!); cached.set(key, raw); }
-    }
-  } else raw = yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 64);
-  if (!raw) return undefined;
-  const b = cellarFloorCaps(def, authored, raw);
+  const made = yield* seekingLayout(def, town, work, shapeOf, excavate);
+  if (!made) return undefined;
+  const b = made.blueprint;
   const put = <T extends Cell>(c: T): T => {
     const t = turned(c.x, c.z, b.width, b.depth, work.turns);
     return {...c, x: work.tx * tile + t.x, z: work.tz * tile + t.z};
@@ -1365,4 +1348,38 @@ export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: 
   const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
   cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || along(tile, a, b));
   return {cubes, spots: b.spots.map(put), stations: b.stations.map(put), tops: b.ways.map(w => put(w.to))};
+}
+/** Whether a building out in the country can go up as its lot has it: there is a layout for just that seed, and all of it stands.
+ * Whatever plan it has: any with rooms may come to nothing. raise() takes the very same layout afterwards, so what is asked here
+ * holds then. It takes the first there is even if that would not stand, for the sake of those begun before anybody asked. */
+export function* seekingStands(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Seeking<boolean> {
+  const made = yield* seekingLayout(def, town, work, shapeOf, true);
+  return !!made && (made.checked || supportsBlueprint(def, town, made.blueprint, shapeOf));
+}
+/** Whether finding a plan's layout may take a great many tries: a cellar, a level smaller than what it stands on, or rooms it must have on more than one. */
+export const intricate = (plan: StructurePlan): boolean => !!plan.basement || plan.levels.some(l => l.footprints) || plan.levels.filter(l => l.rooms?.length).length > 1;
+/** The layout a building has, by its seed. checked: whether only one that stands will do. */
+function* seekingLayout(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate: boolean): Seeking<{blueprint: Blueprint, checked: boolean} | undefined> {
+  const plan = def.structures[work.structure];
+  const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
+  // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
+  const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
+  const checked = terrace || !!authored.basement || Object.values(def.compactStructures??{}).includes(work.structure);
+  let shapes = layouts.get(def); if (!shapes) layouts.set(def, shapes = new WeakMap());
+  let known = shapes.get(shapeOf); if (!known) shapes.set(shapeOf, known = {laid: new Map(), none: new Set()});
+  const {laid, none} = known, kept = checked || excavate, key = kept ? JSON.stringify([town,work.structure,work.seed,work.door,work.turns,work.tx,work.tz,excavate]) : '';
+  if (none.has(key)) return undefined;
+  let raw = laid.get(key);
+  if (raw) { laid.delete(key); laid.set(key, raw); }
+  else {
+    raw = checked ? yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 128,
+      b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf))
+      : yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 64);
+    if (kept) {
+      const all = raw ? laid : none;
+      if (all.size >= LAYOUTS) all.delete(all.keys().next().value!);
+      if (raw) laid.set(key, raw); else none.add(key);
+    }
+  }
+  return raw && {blueprint: cellarFloorCaps(def, authored, raw), checked};
 }

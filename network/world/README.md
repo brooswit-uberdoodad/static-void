@@ -1679,6 +1679,14 @@ up, here the ways through come first:
 5. The finished cubes are walked, from the door to every destination and back,
    on `walk.ts`'s own collision. A layout that fails is never returned.
 
+A plan may therefore have no layout for some seeds, most of all one with named
+rooms on several levels. So whatever picks a lot (a town's hall, an outpost, or
+a building along a road) first asks `seekingStands` whether that very building
+has a layout there that stands, whatever its plan has. If not, it looks at the
+next lot. `raise` then gives that same layout. Those attempts count apart from
+the search over the land, up to the same bound. A lot saved before that was
+asked is kept as it is; if it has no layout, the town passes over it.
+
 The result is a `Blueprint`: a list of blocks and where everything is. Nothing
 in `mason.ts` places it: a town's workers do, block by block (Autonomous towns,
 below).
