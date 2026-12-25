@@ -1152,9 +1152,11 @@ export function townsfolk(h: Hooks) {
     }
     if (task.on === 'gear') {
       // Gear for another building's shelf: up into free hands where it was made, and down where it is for.
-      const row = ctx.db.townWork.key.find(task.work), hands = loadBy(f.key), has = piecesOf(ctx, hands), down = has.filter(i => i.slot === task.work);
-      const lies = has.length || total(load) || unitOf(town, f.unit)?.role !== 'worker' ? [] : piecesOf(ctx, boundAt(task.work)), to = (lies.find(i => awaited(ctx, town, i)) ?? lies[0])?.slot, up = lies.filter(i => i.slot === to).slice(0, FINDS);
-      if (!row || row.town !== town.key || !(down.length || up.length)) return false;
+      // Both buildings have to be in use then and there: either may have come down since they set out.
+      const row = ctx.db.townWork.key.find(task.work); if (!hasShelf(row) || row.town !== town.key) return false;
+      const hands = loadBy(f.key), has = piecesOf(ctx, hands), down = has.filter(i => i.slot === task.work);
+      const lies = has.length || total(load) || unitOf(town, f.unit)?.role !== 'worker' ? [] : piecesOf(ctx, boundAt(task.work)), to = (lies.find(i => awaited(ctx, town, i)) ?? lies[0])?.slot, up = to && hasShelf(ctx.db.townWork.key.find(to)) ? lies.filter(i => i.slot === to).slice(0, FINDS) : [];
+      if (!down.length && !up.length) return false;
       const at = storesAt(ctx, town, here, row.index, row.name).find(s => by(s.low ? {...s, y: Math.min(s.y, b.y)} : s, s.cell ? 1.6 : 3.5) && handsTo(here, scene, s, b));
       if (!at) return false;
       for (const i of down) shelve(ctx, i.id, stockOf(town.key), row.key);
@@ -1187,6 +1189,9 @@ export function townsfolk(h: Hooks) {
     [...ctx.db.townWork.iter()].filter(w => w.town === town.key).sort((a, b) => a.index - b.index);
   /** In use: finished once, and most of it still there. */
   const inUse = (w: Work) => w.finished && w.missing * 2 < w.total;
+  /** Whether gear may be taken from a building or put down in it, on the way from one to another: never in ruins, the hall's neither, nor in
+   * somebody's home. It stays where it is until they are mended, or it is for another one (sendOn). */
+  const hasShelf = (w: Work | null | undefined): w is Work => !!w && inUse(w) && !isHome(towns!, w.name);
   /** Whether something of it is to be mended. */
   const broken = (w: Work) => w.finished && !!(w.missing || w.hurt);
   const has = (works: Work[], name: string) => works.some(w => w.name === name && inUse(w));
@@ -4387,7 +4392,7 @@ export function townsfolk(h: Hooks) {
     };
     // Gear they have in their hands for another building goes there before anything else.
     const gear = onWay(t, town).filter(i => i.owner === loadBy(f.key)), bound = gear.length ? ctx.db.townWork.key.find(gear[0].slot) : undefined;
-    if (bound && !shut(GEAR + bound.key) && !beset(t, town, here, bound) && into(bound, BRING)) return;
+    if (hasShelf(bound) && !shut(GEAR + bound.key) && !beset(t, town, here, bound) && into(bound, BRING)) return;
     if (carrying >= def.load && home()) return;
     const busy = (job: string, work?: string) => claims.filter(o => o.job === job && (work === undefined || blockIn(o.target).work === work)).length;
     const crew = Math.max(1, claims.length);
@@ -4460,7 +4465,7 @@ export function townsfolk(h: Hooks) {
         const first = awaited(ctx, town, i);
         if (first || !waits.has(at)) waits.set(at, {to: i.slot, first});
       }
-      const calm = (key: string) => { const w = works.find(w => w.key === key); return !!w && !shut(GEAR + key) && !beset(t, town, here, w); };
+      const calm = (key: string) => { const w = works.find(w => w.key === key); return hasShelf(w) && !shut(GEAR + key) && !beset(t, town, here, w); };
       const from = works.filter(w => waits.has(w.key) && mine(w) && !spoken.has(TAKE + ' ' + GEAR + w.key) && calm(w.key) && calm(waits.get(w.key)!.to));
       const off = (w: Work) => far(doorOf(here, w.index), c), late = (w: Work) => Number(!waits.get(w.key)!.first);
       if (from.length && carrying) { if (home()) return; }

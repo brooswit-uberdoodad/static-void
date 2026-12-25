@@ -210,6 +210,10 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     w.kill = f => w.lose(() => db.npc.key.update({...db.npc.key.find(f.key), health: 0}))
     w.raze = work => w.lose(() => { for (const s of [...db.townBlocks.iter()]) if (s.work === work.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
       const now = db.townWork.key.find(work.key); db.townWork.key.update({...now, missing: now.total, hurt: 0, stamp: now.stamp + 1n}) })
+    /** Most of it is gone, but what was laid first, its floors, stands: ruins somebody may still walk about in. */
+    w.wreck = work => w.lose(() => { const now = db.townWork.key.find(work.key), keep = Math.floor(now.total * 0.3); let n = 0
+      for (const s of [...db.townBlocks.iter()].filter(s => s.work === work.key).sort((a, b) => a.section - b.section)) db.townBlocks.key.update({...s, state: s.state.replace(/./g, c => n++ < keep ? c : '0')})
+      db.townWork.key.update({...now, missing: now.total - keep, stamp: now.stamp + 1n}) })
     /** All of it is there at once, and nobody paid for it: for what comes after it is built. */
     w.raise = work => w.lose(() => { const full = db.townPlan.key.find(work.key).full
       for (let i = 0; i * SECTION < full.length; i++) { const value = {key: work.key + '/' + i, roomId: room, work: work.key, section: i, state: full.slice(i * SECTION, (i + 1) * SECTION)}

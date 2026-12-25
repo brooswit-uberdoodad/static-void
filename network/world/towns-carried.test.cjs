@@ -6,6 +6,7 @@
 //   dies   What a dead carrier had lies where they fell, and the town makes another.
 //   away   Sent off to something else they keep it, nobody fetches a second one, and it still gets there.
 //   falls  The building it is for in ruins: it goes to the next that can use it, or home. The one it waits in in ruins: it stays, whole.
+//   ruins  Nobody takes anything out of ruins or puts it down there, also when they are in there already and could reach. Mended, it goes on.
 //   spare  What is over on one shelf is carried to a building with none and a place free, too. A shop can't sell what is on its way.
 //   saved  A new version keeps every shelf, what waits and what is in somebody's hands.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-carried.test.cjs
@@ -38,7 +39,9 @@ const first = name => w.works(T, name)[0], hall = () => first('hall').key
 const holder = i => i.owner.slice('load:'.length), body = key => db.npcBody.key.find(key)
 const doll = key => w.people(T).find(f => f.key === key)
 /** Whether somebody is in a building: on its own ground. */
-const inside = (key, work) => { const b = body(key), k = db.townWork.key.find(work); return !!b && !!k && w.sites.find(s => s.name === T).worksAt(Math.round(b.x), Math.round(b.z)).includes(k.index) }
+const inside = (key, work, x = 0, z = 0) => { const b = body(key), k = db.townWork.key.find(work); return !!b && !!k && w.sites.find(s => s.name === T).worksAt(Math.round(b.x) + x, Math.round(b.z) + z).includes(k.index) }
+/** Or a step or two from it. */
+const near = (key, work) => [-2, 0, 2].some(x => [-2, 0, 2].some(z => inside(key, work, x, z)))
 /** Another piece on a shelf, or in one building for another's, that this test gives them. */
 let made = 0, was = new Map(), done = [], trips = 0, home = 0
 const give = (item, to, at = to) => { made++; const id = w.holdings.made(host, 'alpha', KEY, item, to, at); was.set(id, {...piece(id)}); return id }
@@ -52,14 +55,15 @@ const look = () => {
     const o = was.get(id), [from, to] = [o, i].map(x => x && x.owner.split(':')[0]), at = i.owner.slice(to.length + 1)
     if (o && o.owner === i.owner && o.slot === i.slot || !(own(i) || o && own(o))) continue
     const why = `a ${i.def}, ${o ? o.owner + ' ' + o.slot : 'new'} > ${i.owner} ${i.slot}`
+    const up = key => { const k = db.townWork.key.find(key); return !!k && k.finished && k.missing * 2 < k.total }
     // Where it lay a tick ago, and so where whoever has it now was to have been.
     const lay = !o ? done.find(d => d.item === i.def)?.work : from === 'stock' ? o.slot : from === 'bound' ? o.owner.slice('bound:'.length) : undefined
     if (!o) assert.ok(lay, why + ', which nobody made')
     if (to === 'stock') {
-      if (from === 'load') { assert.ok(i.slot === o.slot && inside(o.owner.slice('load:'.length), i.slot), why + ', and nobody brought it'); trips++ }
+      if (from === 'load') { assert.ok(i.slot === o.slot && up(i.slot) && inside(o.owner.slice('load:'.length), i.slot), why + ', and nobody brought it'); trips++ }
       else { assert.equal(i.slot, from === 'aside' ? o.slot : lay, why); if (!o) home++ }
     } else if (to === 'bound') { assert.equal(at, lay, why); assert.notEqual(i.slot, at, why) }
-    else if (to === 'load') assert.ok(from === 'load' || inside(at, lay) && db.folk.key.find(at).unit === T + '-worker', why + ', by who was not there')
+    else if (to === 'load') assert.ok(from === 'load' || up(lay) && up(i.slot) && inside(at, lay) && db.folk.key.find(at).unit === T + '-worker', why + ', by who was not there')
     else if (to === 'aside') assert.ok(from === 'stock' && i.slot === o.slot && db.hiring.key.find(at)?.work === o.slot, why + ', for a job elsewhere')
   }
   done = []; was = is
@@ -104,6 +108,29 @@ w.raise(db.townWork.key.find(yard)); w.run(2, look)
 id = give('sword', hall(), other); w.raze(db.townWork.key.find(other)); w.run(5, look)
 assert.ok(piece(id).owner !== '' && piece(id).slot === hall(), 'and what waits in ruins is still for the same shelf')
 w.raise(db.townWork.key.find(other)); lands(id)
+
+// ---- ruins ----
+// It comes down with them at its door already, and its floors and the way in are still there: they get nothing. Nor do they put anything into such ruins.
+const stays = (seconds, id, owner, why) => w.run(seconds, () => { look(); assert.equal(piece(id).owner, owner, why) })
+/** A piece for one building that lies in another, with somebody a step or two from the building of the two that is about to come down, and who doesn't
+ * have it or hasn't brought it yet. Who happens to be in there as it is given may be done at once: then another one. */
+const about = (put, at, job, had) => {
+  for (let n = 0; n < 12; n++) {
+    const next = give(put, hall(), other); let who
+    until('somebody sees to it', 240, () => !/^(bound|load):/.test(piece(next).owner) || had === 'bound' && piece(next).owner.startsWith('load:') ||
+      piece(next).owner.startsWith(had) && (who = w.people(T).find(f => f.job === job && near(f.key, at) && (had === 'bound' || holder(piece(next)) === f.key))) !== undefined)
+    if (who) return next
+    lands(next)
+  }
+  assert.fail('nobody was ever on the way there')
+}
+for (let n = 0; n < 3; n++) {
+  id = about(n % 2 ? 'staff' : 'sword', other, 'gear', 'bound'); w.wreck(db.townWork.key.find(other)); stays(40, id, 'bound:' + other, 'nothing is taken out of ruins')
+  w.raise(db.townWork.key.find(other)); lands(id)
+}
+id = about('sword', hall(), 'bring', 'load'); const has = piece(id).owner; w.wreck(db.townWork.key.find(hall())); stays(40, id, has, 'nor put down in ruins')
+const waits = give('staff', hall(), other); stays(40, waits, 'bound:' + other, 'nor does anybody fetch something for them')
+w.raise(db.townWork.key.find(hall())); lands(id); lands(waits)
 
 // ---- saved ----
 id = give('staff', other, hall()); who = taken(id); const next = give('clothes', other, yard), rows = gear().filter(own).map(i => [i.id, i.owner, i.slot].join()).sort()
