@@ -21,8 +21,8 @@
 import {shortOf, type Count, type Recipe, type Shelf, type Ware} from './goods';
 import {most as greatest, parts, plus, stock, type Resource, type Stock} from './ledger';
 
-/** An item a town has too few of. n: how many more it makes. low: whether somebody who came for a job now could go without. */
-export interface Lack {item: string; n: number; low: boolean; full: number}
+/** An item a town has too few of. n: how many more it makes. low: whether somebody who came for a job now could go without. now: how many of them for that. */
+export interface Lack {item: string; n: number; low: boolean; now: number; full: number}
 
 /** What there is to make. shelves: each item on each building's shelf. making: how many of each are being made. first: which of two items just as short
  * comes first, the smaller number. comes: whether there is anybody who could come for one now. What nobody could is never low, and waits for all that is. */
@@ -35,7 +35,7 @@ export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Co
   }
   return [...all].flatMap(([item, o]) => {
     const made = making[item] ?? 0, n = o.short - made;
-    return n > 0 ? [{item, n, low: o.below > made && comes(item), full: (o.has + made) / o.want}] : [];
+    return n > 0 ? [{item, n, low: o.below > made && comes(item), now: Math.max(0, o.below - made), full: (o.has + made) / o.want}] : [];
   }).sort((a, b) => Number(b.low) - Number(a.low) || a.full - b.full || first(a.item) - first(b.item) || (a.item < b.item ? -1 : 1));
 }
 

@@ -2035,13 +2035,22 @@ own. Which clips, how loud and how far is the game's, as JSON:
 flesh, block or wall, `weapon` "" for any, and `clips` under Resources, taken in
 turn.
 
-Not covered yet: arrows and bolts, bashes and kicks, and a worker's strokes make
-no sound, and an NPC's impacts are heard but not drawn by the engine. `hits` and
+A kick has no swing or strike row, so it is heard from its blow (Posing blows,
+below): `swing` as it is let go, then `flesh` if it hit or `block` if all of it
+was taken, both at whoever kicks, and nothing more for a miss. A fist's or a
+weapon's blow makes no sound of its own, as its rows above already do. A kick's
+sounds are the table's with `weapon` "kick"; without one it is silent, never the
+sound for any weapon.
+
+Not covered yet: arrows and bolts, shield and mount bashes, and a worker's
+strokes make no sound, and an NPC's impacts are heard but not drawn by the engine. `hits` and
 `blocks` frames are not yet marked `initial` on a join. The next small step is
 to draw every character's contact effects from the same `CombatEvents`.
 
 `tools/world/CombatEventsCheck.cs` (run by `tools/world/check.sh`) checks the
-events, the choice of clip and the falloff without Unity; `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+events, the choice of clip and the falloff without Unity, and
+`tools/world/CombatSoundsCheck.cs` (`tools/world/session.sh`) which clips start,
+and where, for each blow of this player, another one and an NPC; `NODE_PATH="$STATIC_VOID_SDK_ROOT"
 node network/test-combat-bridge.mjs OVERLAY` runs a real room through the
 adapter: a first swing, a late joiner and a reconnect.
 
@@ -2054,7 +2063,7 @@ sword and by arrow with the wave cap.
 
 `StaticVoidRoomSession.Blows` gives one cue for every melee attack the server
 lets go, struck or missed, with the hand it was made with. A game hangs its own
-poses on it; the engine has none, and no sounds:
+poses on it; the engine has none, and of its sounds only a kick's come from here:
 
 ```csharp
 session.Blows.Mine += blow => {          // this player's own, for first person
@@ -2848,7 +2857,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   whole price from the stores with the first stroke there, and is at it for its `seconds`.
   `craft` has a row for each place somebody is at, or began at and left.
 - First comes what a building has less of than its own places need, and what is wanting for
-  that and made here too (fiber into cloth), that before single pieces. They go for the fiber or
+  that and made here too (fiber into cloth), that before single pieces. While somebody waits for a
+  coat they weave no more than those coats take, nor more than they keep by. They go for the fiber or
   gems of the first of those before the town is all built. Then the usual work, and then what is made for
   the shelf, and any cloth, up to their targets. Half of the workers at most make things.
 - Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,

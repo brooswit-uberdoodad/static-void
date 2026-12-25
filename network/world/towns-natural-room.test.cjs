@@ -2,7 +2,7 @@
 // anything else is laid out, and until they come nothing is put there.
 //   1. What a pack may say of it, and that without it everything goes where it went.
 //   2. Where they would go one after the other, with the way there: the same looked for a little at a time. Whatever comes before
-//      them keeps off that, and then there is still a place for them, held to all that holds for any building (fixtures/roots.cjs).
+//      them keeps off that, with its fences too, and then there is still a place for them, held to all that holds for any building (fixtures/roots.cjs).
 //      Without it, one that comes last finds none in some of the same towns.
 //   3. In a room: the big ones come once they are due, and every resource is accounted for on every tick.
 //      Opened again half way it still has the room for them.
@@ -21,7 +21,7 @@ const given = first => ({gather: true, coast: true, outposts: true, grows: true,
 }})
 const stage = homes(given(FIRST)), {towns, open, out, NATURAL} = stage
 const load = name => require(out + '/check/' + name + '.js')
-const c = load('country'), {townsOf} = load('survey'), {isStreet} = load('streets')
+const c = load('country'), {townsOf} = load('survey'), {isStreet, edgesOf} = load('streets')
 const own = towns.order.filter(name => name !== 'ring' && name !== 'hall')
 
 function land() {
@@ -29,7 +29,7 @@ function land() {
     assert.throws(() => stage.check({...towns, natural: {...towns.natural, first}}), /natural first must list/)
   stage.check({...towns, natural: {...towns.natural, first: ['keep', 'farm']}})
   const {rooted, ground, slowly} = require('./fixtures/roots.cjs')(stage)
-  let lost = 0
+  let lost = 0, fences = 0
   for (const seed of NATURAL) {
     const raw = townsOf(seed), all = raw.map(t => c.settle('alpha', seed, t, []))
     for (const [i, here] of all.entries()) {
@@ -44,9 +44,16 @@ function land() {
       assert.deepEqual(found, FIRST.filter(n => found.includes(n))); assert.ok(BIG.every(n => found.includes(n)), here.name + ' of ' + seed + ' has room for both: ' + found)
       for (const name of own) {
         const others = kept.filter(rows => rows.at(-1).name !== name).flat()
-        if (town.grow(name, undefined, others)) has.push(name)
+        const rows = town.grow(name, undefined, others); if (rows) has.push(name)
         const lot = town.town().outposts.at(-1), on = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ
         for (const r of others) for (let x = lot.minX; x <= lot.maxX; x++) for (let z = lot.minZ; z <= lot.maxZ; z++) assert.ok(!on(r, x, z), name + ' keeps off it')
+        // A building asks for free ground round it, so no fence may take that either, nor stand before its door.
+        for (const piece of (rows ?? []).slice(0, -1)) for (const e of edgesOf(c.streetRules(), c.pieceOf(piece))) for (const r of others) {
+          if (c.pieceOf(r)) continue
+          const {gap} = towns.outposts.grows; fences++
+          assert.ok(e.x < r.minX - gap || e.x > r.maxX + gap || e.z < r.minZ - gap || e.z > r.maxZ + gap, 'no fence of the way to the ' + name + ' beside the ground kept for the ' + r.name)
+          assert.ok(Math.max(Math.abs(e.x - r.doorX), Math.abs(e.z - r.doorZ)) > 1, 'nor before its door')
+        }
         kept = kept.filter(rows => !has.includes(rows.at(-1).name))
       }
       town.held()
@@ -54,6 +61,7 @@ function land() {
       notes.push(here.name + ' of ' + seed + ' has ' + has.length + ' of ' + own.length + ' and room for ' + found.length + ' kinds, ' + without + ' without')
     }
   }
+  assert.ok(fences, 'there are fences to look at')
   assert.ok(lost, 'and without it some would have no place'); notes.push(lost + ' of the big ones would have no place without')
 }
 

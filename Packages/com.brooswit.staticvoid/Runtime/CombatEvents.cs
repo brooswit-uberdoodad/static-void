@@ -16,9 +16,11 @@ namespace StaticVoid
         /// Whose swing: "player:IDENTITY" (lowercase hex, no 0x), "npc:KEY" or
         /// "creature". target is written the same way, "" for a wall or a swing.
         public string by, target;
-        /// What it was swung with, as its swing or attack row names it.
+        /// What it was swung with, as its swing or attack row names it; "kick"
+        /// for a kick, which is no weapon's (CombatEvents.Kick).
         public string weapon;
-        /// Which of its swings, and for an impact its order along the blade.
+        /// Which of its swings, and for an impact its order along the blade; for
+        /// a kick, which of its blows, a count of its own.
         public uint seq, place;
         /// Impacts only: where the target stood (its feet), or where the
         /// crescent met the wall, over the swinger's feet; world cells.
@@ -165,6 +167,19 @@ namespace StaticVoid
                     target = target.StartsWith("player:", StringComparison.Ordinal) ? Player(target.Substring(7)) : target });
             }
             strikes.Close();
+        }
+
+        /// What a blow is heard as, if it is a kick: a swing as it is let go, then
+        /// flesh or block if it met somebody. Nothing for a miss, and nothing for
+        /// any other blow: a fist's or a weapon's has a swing or attack row, told
+        /// above, and a shield's bash is silent. Its row says neither where nor
+        /// whom it met, so it has no place and no target.
+        public static bool Kick(BlowEvent blow, out CombatEvent what)
+        {
+            what = new CombatEvent { by = blow.by, target = "", weapon = BlowEvent.Kick, seq = blow.seq };
+            if (blow.part != BlowEvent.Kick) return false;
+            what.kind = blow.stage == BlowEvent.Begun ? CombatEvent.Swing : Kind(blow.outcome);
+            return what.kind != null;
         }
 
         static string Kind(string outcome) => outcome == "hit" || outcome == "kill" ? CombatEvent.Flesh
@@ -402,8 +417,9 @@ namespace StaticVoid
     /// read from its JSON:
     ///   {"format":1,"sounds":[{"event":"swing","weapon":"","clips":["CombatSounds/swing"],"volume":0.7,"near":1,"far":30}]}
     /// event: swing, flesh, block or wall; weapon: one weapon's own sound (the
-    /// name its swings carry), or "" for every weapon without one; clips:
-    /// Resources paths, taken in turn swing by swing.
+    /// name its swings carry), or "" for every weapon without one. A kick is
+    /// "kick" and no weapon: without a sound of its own it is silent, never the
+    /// one for any weapon. clips: Resources paths, taken in turn swing by swing.
     [Serializable]
     public sealed class CombatSoundTable
     {
@@ -419,15 +435,15 @@ namespace StaticVoid
         public int format;
         public Sound[] sounds = Array.Empty<Sound>();
 
-        /// The weapon's own sound for this, else the one for any weapon, else
-        /// null: silence.
+        /// The weapon's own sound for this, else the one for any weapon (not for
+        /// a kick, which would sound like a blade), else null: silence.
         public Sound For(string kind, string weapon)
         {
             Sound any = null;
             foreach (var s in sounds ?? Array.Empty<Sound>())
             {
                 if (s == null || s.@event != kind || s.clips == null || s.clips.Length == 0) continue;
-                if (string.IsNullOrEmpty(s.weapon)) { if (any == null) any = s; }
+                if (string.IsNullOrEmpty(s.weapon)) { if (any == null && weapon != BlowEvent.Kick) any = s; }
                 else if (s.weapon == weapon) return s;
             }
             return any;
