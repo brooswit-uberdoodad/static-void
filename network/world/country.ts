@@ -683,7 +683,9 @@ function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly Town
   };
   // Nothing stands right beside anybody's door: neither a fence before one there is by now, nor a new door behind a fence.
   const beside = (a: Cell, x: number, z: number) => Math.abs(a.x - x) <= 1 && Math.abs(a.z - z) <= 1, edges = pieces.flatMap(p => edgesOf(rules, p));
-  const doors = here.outposts?.filter(o => !isStreet(o.name)).map(o => ({x: o.doorX, z: o.doorZ})) ?? [];
+  // A building needs that much round it free of anybody's fence, so none is put there while its ground is kept for it.
+  const kept = aside.filter(o => !pieceOf(o)), round = (x: number, z: number) => kept.some(o => x >= o.minX - gap && x <= o.maxX + gap && z >= o.minZ - gap && z <= o.maxZ + gap);
+  const doors = [...here.outposts?.filter(o => !isStreet(o.name)) ?? [], ...kept].map(o => ({x: o.doorX, z: o.doorZ}));
   // It leaves its root's roads somewhere to go on to, as long as there is anywhere.
   const roads = pieces.filter(p => p.post === root.n), leading = (more: readonly Piece[], taken: (x: number, z: number) => boolean) => leads(rules, ground, root.starts, [...roads, ...more], land, root.near, taken);
   const onward = leading([], () => false);
@@ -714,7 +716,7 @@ function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly Town
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||
     [-1, 0, 1].some(a => [-1, 0, 1].some(b => stairs.has((i + a) + ',' + (j + b)) || i + a === bed.door.x && j + b === bed.door.z));
-  const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !ways.has(i + ',' + j) && !doors.some(d => beside(d, i, j)));
+  const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !round(i, j) && !ways.has(i + ',' + j) && !doors.some(d => beside(d, i, j)));
   return [...lined.map((p, i) => laneRow(p, first + i, root.n)), {...row, n: first + lined.length, name, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
     base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])+(structure!==structureOf(name)?','+structure:'')}];
 }
