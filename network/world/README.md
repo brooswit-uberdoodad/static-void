@@ -2556,9 +2556,11 @@ one place each, paid for and learnt where the unit says.
   cells off, on foot, by ways everybody walks, and goes along on a raid when they go. A foe
   within `THREAT` (7) of them or `BY` (4) of itself is its foe, under the same rule of who is
   one as for everybody. It goes back when it has seen them off, and never after anybody else.
-* It has its turn in the same look as they do, right after them, so it is no nearer in one part of
-  a second than in another, whatever its number is. Given somebody else, or after their turn has moved,
-  its own waits once, for less than a second. With nobody to look after it goes on a turn a second.
+* It has its turn in the same look as they do, after them, so it is no nearer in one part of a second
+  than in another, whatever its number is. Given somebody else, or after their turn has moved, its own
+  comes to that by a fifth of a second a turn, and no more. It is the escort that waits: nobody it
+  looks after goes before others for it, least of all before who has waited to look for a way (`ROOM`).
+  With nobody to look after it goes on a turn a second.
 * It is given somebody in its own town, and keeps to them while it is out (private table
   `minding`). When they die, or have another job, it is off the raid at once and goes back to
   its town, past whoever is in sight, whatever others of its building are doing. It fights only

@@ -51,7 +51,7 @@ const building = f => db.townWork.key.find(db.station.key.find(f.key).work).name
 const off = (p, q) => Math.hypot(body(p).x - body(q).x, body(p).z - body(q).z), now = f => db.folk.key.find(f.key)
 const at = name => folk('escort').filter(f => building(f) === name), wardOf = f => now(f).job === 'follow' ? now(f).at.split(',').slice(2).join().replace('npc:', '') : undefined
 const learnt = new Set(), turns = new Map(), moved = {shift: 0, of: 0}
-/** Every escort has its turn each second: later once by less than another when it is given somebody else, or theirs has moved. */
+/** Every escort has its turn each second: later by a fifth of another at most when it is given somebody else, or theirs has moved. */
 const beat = () => {
   for (const f of folk('escort')) {
     const was = turns.get(f.key), at = now(f).nextAt; turns.set(f.key, at)
@@ -61,7 +61,7 @@ const beat = () => {
     if (was === undefined || at === was || at <= w.clock || db.watched.key.find(f.key) || db.hiring.key.find(f.key)) continue
     const step = at - was; moved.of++; if (step > 1_000_000n) moved.shift++
     // Who finds no way to somebody rests longer before the next look, as anybody does.
-    assert.ok(step >= 1_000_000n && (step <= 2_000_000n || now(f).shun), 'and none too many or too few: ' + step)
+    assert.ok(step >= 1_000_000n && (step <= 1_200_000n || now(f).shun), 'and none too many or too few: ' + step)
   }
 }
 const look = () => {
@@ -107,7 +107,7 @@ assert.ok(now(pilot).raid && up(pilot.key) && mine.some(up), 'there, though some
   for (let n = 0n; n < 10n; n++) {
     const k = {key: mine[Number(n) % 2]}; if (!up(k.key)) continue
     for (const f of [k, pilot]) db.folk.key.update({...now(f), nextAt: now(f).nextAt + (f === k ? n : 3n) * 100_000n})
-    turns.delete(k.key); w.run(2.5, look)
+    turns.delete(k.key); w.run(6.5, look)
     if (up(k.key) && up(pilot.key)) assert.equal(phase(k), phase(pilot), n + ' tenths apart')
   }
 }
