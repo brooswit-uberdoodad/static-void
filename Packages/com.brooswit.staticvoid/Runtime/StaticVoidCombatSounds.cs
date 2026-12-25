@@ -11,7 +11,9 @@ namespace StaticVoid
     ///
     /// A swing is heard at the swinger's drawn character (this player, who
     /// has none, at the camera); one with nothing drawn is silent. An impact
-    /// needs no model: its row says where.
+    /// needs no model: its row says where. A kick has no swing or strike row: it
+    /// is heard from its blow (session.Blows), both as it is let go and as it
+    /// lands, at whoever kicks.
     public sealed class StaticVoidCombatSounds : MonoBehaviour
     {
         // How many sounds at once, before the quietest gives way.
@@ -70,10 +72,12 @@ namespace StaticVoid
             session.SwingsChanged += events.Swings;
             session.AttacksChanged += events.Attacks;
             session.StrikesChanged += events.Strikes;
+            session.Blows.Happened += Kicked;
         }
 
         void OnDisable()
         {
+            if (session != null) session.Blows.Happened -= Kicked;
             if (session != null && events != null)
             {
                 session.SwingsChanged -= events.Swings;
@@ -108,6 +112,17 @@ namespace StaticVoid
             e.x = at.x; e.y = at.y; e.z = at.z;
             queue.Landed(e, Time.time, StaticVoidShots.MinimumLaunchSeconds);
             Update();
+        }
+
+        // The foot is a step from whoever kicks, and the server settles a kick at
+        // once, so what it met is heard there and then, not queued: its count is
+        // the blows', not the swings' the queue matches impacts to.
+        void Kicked(BlowEvent blow)
+        {
+            CombatEvent e;
+            Vector3 chest;
+            if (!CombatEvents.Kick(blow, out e) || !ChestOf(session, e.by, out chest)) return;
+            if (e.kind != CombatEvent.Swing || !Conditions.Hushed(session.Conditions, e.by)) Play(e, chest);
         }
 
         void Update()

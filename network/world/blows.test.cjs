@@ -3,7 +3,7 @@
 // with in-memory tables, for a player and an NPC alike.
 //   1. One hand's weapon, two in turn, and fists: each blow once, whose hand it
 //      was, then once what it met first: a hit, a kill, a shield, a wall, nobody.
-//   2. A kick and a shield bash, landed or not.
+//   2. A kick and a shield bash, landed or not; and a kick that a ward takes whole.
 //   3. What is refused, or dropped while it winds up, is not told; one already
 //      let go ends as what it was, whatever is in hand by then.
 //   4. A blow that ends after the next has begun still says how.
@@ -31,7 +31,7 @@ assert.ok(/pike2/.test(armed)&&!/mace/.test(armed)&&/swing\?/.test(armed))
 const room=(()=>{
   const out=path.join(all,'room'); fs.mkdirSync(out)
   fs.writeFileSync(path.join(out,'rules.ts'),armed.replace(slime,slime.replace('if (','if (!ground || x > 2 && '))+
-    `\nexport const kitsOnly = true;\nexport const fists = {equipment:'fists', reach:1.5, ${timing(150,100,250)}};\nexport const bash = {shield:{foes:true,reach:2.5}};\n`)
+    `\nexport const kitsOnly = true;\nexport const fists = {equipment:'fists', reach:1.5, ${timing(150,100,250)}};\nexport const bash = {shield:{foes:true,reach:2.5},kick:{damage:1}};\n`)
   const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
   const wave=[{creature:'fighter',equipment:'sword',count:1,health:20}]
   pack.structures.push({id:10,name:'ember-camp',root:true,radius:2,landmark:{min:9,max:14},flatten:true},
@@ -185,6 +185,18 @@ for (const by of [A,E]) {
 
 // ---- 2. Foot and shield ----
 B.hold()
+// A ward by them, from whatever they used, that takes this much more.
+const ward=(foe,takes)=>{
+  const at=foe.body(), {id}=db.projectile.insert({id:0n,roomId:'alpha',owner:a.sender,kind:'halo',x:at.x,y:.5,z:at.z,vx:0,vy:0,vz:0,gravity:0,stopped:0n,stuck:true,hits:0,until:0n})
+  db.flight.insert({id,launchedAt:room.time(),flown:0n,end:BigInt(60*N),pierce:0,damage:0,struck:'',impact:0})
+  db.shotBy.insert({id,who:foe.key,faction:'',sparing:false}); db.ward.insert({id,kind:'halo',radius:2,takes,lasts:0n,up:true})
+  return ()=>{ const left=db.ward.id.find(id)?.takes; for (const t of ['ward','shotBy','flight','projectile']) db[t].id.delete(id); return left }
+}
+for (const [who,by,foe] of PAIRS) {
+  by.hold('sword'); stand(by,near[0],foe,near[1])
+  const over=ward(foe,5); assert.deepEqual(tells(()=>by.kick()),['1 kick kick swing 0','1 blocked'],who+', at one with a ward')
+  assert.equal(over(),4,'it took the whole of it'); assert.equal(foe.health(),20)
+}
 for (const [who,by,foe] of PAIRS) {
   by.hold('sword'); stand(by,...[near[0],foe,near[1]])
   assert.deepEqual(tells(()=>by.kick()),['1 kick kick swing 0','1 hit'],who)
