@@ -19,6 +19,7 @@ namespace StaticVoid.Authoring
     {
         public bool Ok;
         /// A code for the editor ("changed", "untrusted" and so on) and words for people.
+        /// "lost": whether it was saved isn't known.
         public string Code = "", Problem = "";
         /// Which records have something wrong, where that is known.
         public readonly List<(string file, string type, string key, string[] path, string text)> Problems = new List<(string, string, string, string[], string)>();

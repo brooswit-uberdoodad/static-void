@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace StaticVoid.Authoring
 {
-    /// The editor's colours and sizes, in one place.
-    static class Look
+    /// The editor's colours and sizes, in one place, also for views that are made elsewhere.
+    public static class Look
     {
         public const int Back = 0x17191c, Panel = 0x1e2125, Raised = 0x2b2f35, Over = 0x383d45, Line = 0x33383f;
         public const int Ink = 0xe6e8ea, Dim = 0x9aa1a9, Off = 0x666c74;

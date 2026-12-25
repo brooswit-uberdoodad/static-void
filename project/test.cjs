@@ -149,7 +149,7 @@ test('who makes a record is known only where the game says so', () => {
   assert.deepEqual(whose('data/tiles.json', 'tile', 3).fields, [])
   assert.equal(whose('data/world.json', 'structure', 'x').editable, false)
   assert.deepEqual(inventory(all.root).rows.find(r => r.type === 'tile').owners, [{owner: 'script', by: 'tools/tiles.py', from: 'art/tiles', records: 1},
-    {owner: 'people', records: 2}, {owner: 'script', by: 'tools/boxes.py', fields: ['boxes'], records: 1}])
+    {owner: 'people', records: 4}, {owner: 'script', by: 'tools/boxes.py', fields: ['boxes'], records: 1}])
   // What it says must fit the data there is.
   const gone = inventory(manifest({...roles, generated: [{...generated[0], keys: [1, 77]}]})).stale
   assert.deepEqual(gone, [{file: 'data/tiles.json', type: 'tile', key: 77, by: 'tools/tiles.py'}])
@@ -388,8 +388,8 @@ test('a tile is saved only if every field of it is right', () => {
   assert.deepEqual(registry.types.find(t => t.id === 'tile').fields.map(f => f.key).filter(k => !covered.has(k)), [])
   no(t => { t.push({...good.ledged, ledge: {...good.ledged.ledge, corner: 77}}) }, 'ledge/corner: There is no tile 77.', '904')
   no(t => { t.push({...good.flat, id: 1}) }, 'id: Another tile has this too.', '1')
-  no(t => { t.pop() }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
-  no(t => { t[2].id = 4 }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
+  no(t => { t.pop() }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '5')
+  no(t => { t[2].id = 6 }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
   // What nobody described is kept, wherever it is, and isn't touched.
   for (const [change, at] of [[t => { t[0].mine.a = 2 }, 'mine'], [t => { t[2].colour = 'red' }, 'colour'], [t => { t[1].boxes[0].mine = 2 }, 'boxes/0/mine'], [t => { t[0].boxes[0].y = 1 }, 'boxes/0/y']])
     no(change, at + ': Nothing can check this field, so it has to stay as it was.')
@@ -494,11 +494,56 @@ test('the host: one game, to who has the key', async () => {
   await assert.rejects(ask(h, 'GET', '/game'))
 })
 
+/** A folder with the names that a build of the editor has. */
+const built = () => {
+  const folder = fs.mkdtempSync(path.join(scratch, 'build '))
+  fs.mkdirSync(path.join(folder, 'Build'))
+  for (const name of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(folder, 'Build', name), 'the ' + name)
+  fs.writeFileSync(path.join(folder, 'index.html'), "Unity's own page")
+  return folder
+}
+
+test("the host with the editor's build: its page without the key, a game only with it", async () => {
+  const dir = copy(), app = built(), h = await host(dir, {copy: true, app})
+  const get = (url, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    // As it is: path and all, which a browser would tidy up.
+    const {hostname, port} = new URL(h.address)
+    http.request({hostname, port, path: url, method, headers}, response => {
+      const parts = []
+      response.on('data', d => parts.push(d)).on('end', () => resolve({status: response.statusCode, headers: response.headers, text: Buffer.concat(parts).toString()}))
+    }).on('error', reject).end()
+  })
+  try {
+    assert.equal(h.link, `${h.address}/#${h.key}`)
+    const page = await get('/')
+    assert.equal(page.status, 200)
+    assert.equal(page.headers['content-type'], 'text/html; charset=utf-8')
+    assert(page.text.includes('<canvas') && !page.text.includes(h.key))
+    for (const rule of ["default-src 'none'", "frame-ancestors 'none'", "connect-src 'self'"]) assert(page.headers['content-security-policy'].includes(rule), rule)
+    // All that the page names is there, and nothing in it is from elsewhere.
+    const script = await get('/page.js')
+    for (const [, url] of (page.text + script.text).matchAll(/(?:src="|Url: ')([^"']+)/g)) assert.equal((await get('/' + url)).status, 200, url)
+    assert(!/https?:/.test(page.text + script.text))
+    assert.equal((await get('/Build/out.wasm')).headers['content-type'], 'application/wasm')
+    assert.equal((await get('/Build/out.data')).text, 'the out.data')
+    for (const url of ['/index.html', '/Build', '/Build/', '/Build/../index.html', '/Build/%2e%2e/index.html', '/../host.cjs', '/constructor', '/__proto__', '/?x', '/game']) assert.equal((await get(url)).status, 403, url)
+    assert.equal((await get('/', {host: 'game.example:1'})).status, 403)
+    assert.equal((await get('/', {}, 'POST')).status, 403)
+    assert.equal((await ask(h, 'GET', '/game')).body.project.root, dir)
+  } finally { await h.close() }
+  fs.rmSync(path.join(app, 'Build/out.wasm'))
+  assert.throws(() => host(dir, {app}), {code: 'no-app'})
+})
+
 test('the host from a shell: a copy, or the game itself when told so, until its input ends', async () => {
   const dir = copy(), before = print(dir), to = path.join(scratch, 'a new copy')
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'host.cjs'), ...args], {encoding: 'utf8', input: ''})
-  for (const args of [[], [dir], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x']]) assert.equal(run(...args).status, 2)
+  for (const args of [[], [dir], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x'], ['--app', scratch, dir], [dir, '--here', '--app']]) assert.equal(run(...args).status, 2)
   assert.equal(run(dir, '--copy', dir).status, 1)
+  assert.equal(run(dir, '--copy', to, '--app', scratch).status, 1)
+  assert(!fs.existsSync(to), 'a copy for nothing')
+  const app = run(dir, '--here', '--app', built()), {address, key, link} = JSON.parse(app.stdout)
+  assert.deepEqual([app.status, link], [0, address + '/#' + key])
   const child = spawn(process.execPath, [path.join(__dirname, 'host.cjs'), dir, '--copy', to], {stdio: ['pipe', 'pipe', 'inherit']})
   const over = new Promise(done => child.on('exit', done))
   const said = JSON.parse(await new Promise(done => child.stdout.once('data', d => done(String(d)))))

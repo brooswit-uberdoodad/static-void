@@ -4,12 +4,26 @@ It opens a game's directory, shows everything in it, and changes what people
 make by hand. It is a Static Void app: the engine's own client draws it and
 the engine's own rules decide what is valid. It knows no game.
 
-**Now there is** everything but the app: the data, saving, and the whole
-window with its lists, forms, pickers and the picture to drag boxes in.
-`tools/authoring/check.sh` uses the window as a person would, by pressing,
-dragging and typing, on a copy of a game that the real host serves. **Nothing
-has been drawn by Unity yet**, so there is nothing to start, and a tile shows as
-its boxes from above and from the south, not as the engine draws it.
+**Now there is** the editor for one game that is named as it starts: its data,
+saving, the whole window with its lists, forms and pickers, a picture to drag
+boxes in, and beside it the tile as the engine draws it. What is missing is
+asking which game to open, and playing the edited game from here.
+
+## Starting it
+
+With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
+
+    tools/build-editor.sh /abs/new/folder
+
+Then, for any game's directory, with a folder that isn't there yet for the copy:
+
+    node project/host.cjs GAME --copy NEWFOLDER --app /abs/new/folder/unity/out
+
+It answers with one line. The `link` in it opens the editor in a browser on this
+computer, for as long as that program runs. The game itself is only read.
+
+In Unity's own editor there is no page: set `SV_EDITOR_LINK` to that link before
+Unity starts, put an `EditorApp` on an empty object in an empty scene, and play.
 
 **Only tiles can be saved.** Every other kind of data can be looked at and no
 more, until there is a way to tell whether a change to it is right. See "What
@@ -22,11 +36,18 @@ can be saved" below.
 | Host | `project/host.cjs` and what it uses | Finds and opens a directory, copies it, runs the engine's check, saves |
 | Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
 | Window | `EditorScreen` and what it uses, there too | Browser, forms, dialogs, pictures to work in |
-| App | next | An `ISurface` that Unity draws, a tile as the engine draws it, and asking which game to open |
+| App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
 
 Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
 (boxes, lines of text, where to type) and reaches the host through an `IHost`, so
-the app has to give it only those two.
+the app has to give it only those two. The app is a package of its own that a
+game doesn't get with the engine.
+
+A tile's picture is not a second way to draw tiles: `TileView` gives a real
+`StreamedWorld` a world of level ground with that one tile, as the server would
+send it. It has the engine's plain colours and not the materials of the game.
+A tile without a shape has no such picture, as the engine leaves it to the game
+to draw it, and shows its boxes only.
 
 The host gives the editor one thing, what `openProject` says of a directory,
 and the text of the files it names. It gets back the text of the files that
@@ -102,7 +123,8 @@ The rest is code, by the name the data gives:
 
 - **A picture to work in**: a type or a field has a `view`, and code gives
   `Views` an `IView` under that name, such as `BoxesView` for `boxes`. Without
-  one it is a plain form.
+  one it is a plain form. One that needs Unity is given by the app, such as
+  `TileView` for `tile`.
 - **A check** that a description can't say: in `validate.cjs`, for the save, and
   as one of `ProjectData.Rules` to show it while editing. The engine's check
   has the last word all the same.
@@ -120,3 +142,10 @@ set to a folder it leaves what each step looked like there, and
 `tools/authoring/picture.py` draws that. Those pictures are of what the window
 asked to have drawn, in another font than Unity's: they show the layout, not how
 Unity draws it.
+
+`check.sh` runs the app too, without Unity: the app's own code and the engine's
+own `StreamedWorld`, on a small stand-in for Unity (`AppStubs.cs`) that has its
+events, its web requests and a camera that draws a mesh's colours. That shows
+that the app asks Unity for the right things, as far as the stand-in is right
+about Unity. Whether Unity compiles it, and what it looks like there, only Unity
+can say.

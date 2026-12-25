@@ -8,9 +8,9 @@ using StaticVoid.Authoring;
 
 /// A window that isn't there: it keeps what the editor draws, and somebody who
 /// sees only that presses and types. Letters are as wide as Arial's.
-sealed class Page : ISurface
+class Page : ISurface
 {
-    sealed class Drawn { public Box Box, Clip; public string Text; public float Size; public int Rgb; public Align Align; public bool Bold, Wrap, Fill; }
+    sealed class Drawn { public Box Box, Clip; public string Text; public float Size; public int Rgb; public Align Align; public bool Bold, Wrap, Fill; public Action<string> Picture; }
 
     static readonly int[] Plain = Numbers("278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584");
     static readonly int[] Heavy = Numbers("278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584");
@@ -21,8 +21,8 @@ sealed class Page : ISurface
     readonly Stack<Box> clips = new Stack<Box>();
     Pointer pointer;
     EditorKey key;
-    string typing;
-    Box edited;
+    protected string typing;
+    protected Box edited;
     public float Width { get; set; } = 1400;
     public float Height { get; set; } = 860;
     public Pointer Pointer => pointer;
@@ -37,6 +37,8 @@ sealed class Page : ISurface
 
     Box Clipped => clips.Count == 0 ? new Box(0, 0, Width, Height) : clips.Peek();
     public void Fill(Box box, int rgb) => drawn.Add(new Drawn { Box = box, Clip = Clipped, Rgb = rgb, Fill = true });
+    /// A picture, by what writes it to a file.
+    protected void Shown(Box box, Action<string> save) => drawn.Add(new Drawn { Box = box, Clip = Clipped, Fill = true, Rgb = -1, Picture = save });
     public void Text(Box box, string text, float size, int rgb, Align align = Align.Left, bool bold = false, bool wrap = false)
     {
         if (text != "") drawn.Add(new Drawn { Box = box, Clip = Clipped, Text = text, Size = size, Rgb = rgb, Align = align, Bold = bold, Wrap = wrap });
@@ -72,12 +74,14 @@ sealed class Page : ISurface
 
     // ---- as somebody at it
 
+    /// The window as it is drawn once.
+    protected virtual void Draw() => screen.Draw(this);
     public void Pass()
     {
         drawn.Clear();
         clips.Clear();
         Between();
-        screen.Draw(this);
+        Draw();
         if (clips.Count > 0) Ugly.Add("a clip that isn't ended");
         key = EditorKey.None;
         pointer.Wheel = 0;
@@ -206,7 +210,15 @@ sealed class Page : ISurface
     {
         Func<Box, string> box = b => string.Join(",", new[] { b.X, b.Y, b.W, b.H }.Select(v => v.ToString("0.##", CultureInfo.InvariantCulture)));
         var s = new StringBuilder("{\"size\":[" + Width + "," + Height + "],\"drawn\":[");
-        s.Append(string.Join(",\n", drawn.Select(d => "[[" + box(d.Box) + "],[" + box(d.Clip) + "]," + d.Rgb + (d.Fill ? "]" :
+        int pictures = 0;
+        Func<Drawn, string> what = d =>
+        {
+            if (d.Picture == null) return "" + d.Rgb;
+            string to = file + "." + pictures++ + ".ppm";
+            d.Picture(to);
+            return JsonText.Quote(Path.GetFileName(to));
+        };
+        s.Append(string.Join(",\n", drawn.Select(d => "[[" + box(d.Box) + "],[" + box(d.Clip) + "]," + what(d) + (d.Fill ? "]" :
             "," + d.Size.ToString(CultureInfo.InvariantCulture) + "," + (int)d.Align + "," + (d.Bold ? 1 : 0) + ",[" + string.Join(",", (d.Wrap ? Wrapped(d.Text, d.Size, d.Box.W) : new List<string> { d.Text }).Select(JsonText.Quote)) + "]," + (d.Wrap ? 1 : 0) + "]"))));
         File.WriteAllText(file, s + "]}\n");
     }

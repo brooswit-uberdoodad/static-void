@@ -5,12 +5,16 @@ from PIL import Image, ImageDraw, ImageFont
 fonts = '/usr/share/fonts/truetype/liberation/LiberationSans-%s.ttf'
 other = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 
-def picture(page, k=1):
+def picture(page, folder, k=1):
     w, h = page['size']
     image = Image.new('RGB', (round(w * k), round(h * k)))
     for box, clip, rgb, *text in page['drawn']:
         x, y, bw, bh = box
         cx, cy, cw, ch = clip
+        if isinstance(rgb, str):
+            whole = Image.open(folder / rgb).resize((round(bw * k), round(bh * k)), Image.LANCZOS)
+            image.paste(whole.crop((0, max(0, round((cy - y) * k)), whole.width, min(whole.height, round((cy + ch - y) * k)))), (round(x * k), round(max(y, cy) * k)))
+            continue
         colour = (rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255)
         l, t, r, b = (round(v * k) for v in (max(x, cx), max(y, cy), min(x + bw, cx + cw), min(y + bh, cy + ch)))
         if not text:
@@ -32,4 +36,4 @@ def picture(page, k=1):
     return image
 
 for file in sorted(pathlib.Path(sys.argv[1]).glob('*.page.json')):
-    picture(json.loads(file.read_text())).save(pathlib.Path(sys.argv[2]) / file.name.replace('.page.json', '.png'))
+    picture(json.loads(file.read_text()), file.parent).save(pathlib.Path(sys.argv[2]) / file.name.replace('.page.json', '.png'))
