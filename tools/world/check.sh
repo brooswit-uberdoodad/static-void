@@ -22,6 +22,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/modu
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reconnect.test.cjs
 # Row type names must not clash with generated table and view types.
 node network/world/names.test.cjs
+# A game as a directory: found, listed and checked, whichever game it is.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs
 # Items and weapon kits, with the duplication test.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/items.test.cjs
 # Draw, stow and swap times, and the gear changes everybody in the room is told.

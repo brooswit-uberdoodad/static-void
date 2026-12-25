@@ -1,0 +1,6 @@
+{
+  "name": "Pocket Yard",
+  "tiles": "data/tiles.json",
+  "world": "data/world.json",
+  "rules": "rules.ts"
+}

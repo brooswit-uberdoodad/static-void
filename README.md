@@ -111,6 +111,13 @@ lock says `embedded`. Refresh or reopen the consumer after an engine edit.
 Keep scene and script meta files with their sources. This is for authoring;
 do not replace pinned build inputs or commit machine paths in a shipping game.
 
+## Open a game's directory
+
+A game is a directory with a `static-void.json` that names its tiles, world and
+rules. [`project`](project/README.md) finds a game's files in whatever directory
+it is given, lists what data it has and checks it with the server's own code,
+with no build. The editor being made for that data stands on it.
+
 ## Ship outside the browser
 
 The desktop app, with solo play, LAN hosting and joining a server, lives in
