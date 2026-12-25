@@ -10,6 +10,7 @@
 //   spare  What is over on one shelf is carried to a building with none and a place free, too. A shop can't sell what is on its way.
 //   builds While there is something to build most of them do, though a piece nobody waits for lies in every other building. Those go once all is built.
 //   first  Of what waits for one building, the piece somebody there waits for is taken before older ones nobody does.
+//   set    One piece of a set that nobody could take up a job with yet is not waited for: it goes when the rest of what it takes is made.
 //   saved  A new version keeps every shelf, what waits and what is in somebody's hands.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-carried.test.cjs
 'use strict'
@@ -70,7 +71,7 @@ const look = () => {
     const why = `a ${i.def}, ${o ? o.owner + ' ' + o.slot : 'new'} > ${i.owner} ${i.slot}`
     const up = key => { const k = db.townWork.key.find(key); return !!k && k.finished && k.missing * 2 < k.total }
     // Where it lay a tick ago, and so where whoever has it now was to have been.
-    const lay = !o ? done.find(d => d.item === i.def)?.work : from === 'stock' ? o.slot : from === 'bound' ? o.owner.slice('bound:'.length) : undefined
+    const lay = !o ? done.find(d => d.item === i.def && d.work.startsWith(KEY + '/'))?.work : from === 'stock' ? o.slot : from === 'bound' ? o.owner.slice('bound:'.length) : undefined
     if (!o) assert.ok(lay, why + ', which nobody made')
     if (to === 'stock') {
       if (from === 'load') { assert.ok(i.slot === o.slot && up(i.slot) && inside(o.owner.slice('load:'.length), i.slot), why + ', and nobody brought it'); trips++ }
@@ -186,5 +187,25 @@ w.run(1, look)
   assert.equal(has.length, 3, 'and as many more as one can take')
   until('and somebody has a place in the militia with it', 240, () => of('militia') >= 1)
   lands(staff); for (const id of old) lands(id)
+}
+
+// ---- set ----
+// Another such town, with its houses to build again. A staff for its barracks is no use there before there are clothes to go with it: it waits where it
+// was made, and they build. With clothes there it goes.
+w = open('alpha'); ({db, host} = w)
+lying.clear(); for (const i of db.item.iter()) lying.add(i.id)
+made = 0; was = new Map(); done = []; outside.clear()
+w.finished = (c, o) => { for (const [item, n] of Object.entries(o.items ?? {})) { made += n; done.push({work: c.work, item}) } }
+w.run(1, look)
+{
+  const [to] = w.works(T, 'barracks').map(k => k.key); for (const k of w.works(T, 'house')) w.raze(db.townWork.key.find(k.key))
+  w.lose(() => { db.town.key.update({...db.town.key.find(KEY), gold: 5000, wood: 5000}); for (const s of [...db.townStock.iter()]) if (s.town === KEY) db.townStock.key.update({...s, amount: 5000}) })
+  const staff = give('staff', to, hall()), about = def => gear().some(i => i.def === def && i.slot === to && own(i))
+  let waited = 0
+  w.run(60, () => { look(); if (about('clothes')) return; waited++; assert.ok(piece(staff).owner.startsWith('bound:'), 'nobody carries a staff there with no clothes to go with it') })
+  assert.ok(waited, 'it waited')
+  console.log('set: a staff waited ' + (waited / 10).toFixed(0) + ' s for clothes to go with it')
+  if (!about('clothes')) give('clothes', to, hall())
+  lands(staff)
 }
 console.log(`PASS gear for another building's shelf is carried there by hand: ${trips} pieces, ${made} made, none lost or doubled`)
