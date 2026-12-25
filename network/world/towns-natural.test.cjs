@@ -11,7 +11,8 @@
 //   6. The same for rooms on low and high numbers, with the seed saved or only its place in the list, natural ones put first, last
 //      or the very same: through another publish, a switch and a new host. A natural room is natural whatever the list says later.
 //   7. Whoever stands right where a hall's steps begin on open ground goes on from there.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|kept|saved|ruin|steps|alpha|beta]
+//   8. A worker with the foot of a hall's wall still to be laid where they stand, right by its door but with no way to it, gets out, and the hall is whole again.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|kept|saved|ruin|steps|shut|alpha|beta]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -174,5 +175,33 @@ function steps() {
   }
   notes.push('off the foot of ' + feet.length + ' steps')
 }
-for (const [name, run] of [['land', land], ['kept', kept], ['saved', saved], ['ruin', ruin], ['steps', steps], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
+/** The foot of the wall beside the door was left for last where a worker stands: a step down from the floor, with the wall over them too low to get back up,
+ * and before them what stands two high outside, as the steps of a road do. The front of the door is only two cells off, but not for them. */
+function shut() {
+  const w = open('alpha'), {db} = w, {unpackBlocks, packBlocks, SECTION} = load('masonry'), {findPath} = load('nav'), {name} = w.sites[0]
+  w.until('a worker', 200, () => w.people(name, 'worker').length > 0, w.books)
+  const hall = () => w.works(name, 'hall')[0], {key} = hall(), who = w.people(name, 'worker')[0], at = () => db.npcBody.key.find(who.key)
+  const lot = [...db.lot.iter()].find(l => l.town === hall().town && l.name === 'hall'), {doorX, doorZ, base} = lot, plan = db.townPlan.key.find(key), own = unpackBlocks(plan.blocks)
+  const {columns, solid} = w.api.inside.sceneOf(w.host, w.room, true), low = (x, z) => own.some(q => q.x === x && q.z === z && q.y === base) && columns(x, z)?.spans.some(s => s.lo === base + 1)
+  // Its door is in the wall two cells back: beside it, two together that this wall goes on over.
+  const [dx, dz] = [[doorX, lot.minX, lot.maxX], [doorZ, lot.minZ, lot.maxZ]].map(([v, min, max]) => v < min ? -1 : v > max ? 1 : 0)
+  const [hole] = [1, -1].map(k => [2, 3].map(n => ({x: doorX - 2 * dx + k * n * dz, z: doorZ - 2 * dz + k * n * dx}))).filter(cells => cells.every(p => low(p.x, p.z)))
+  assert.ok(hole, 'a wall beside the door')
+  const front = hole.flatMap(p => [2, 1, 0].map(up => ({...own[0], x: p.x + dx, z: p.z + dz, y: base - up}))), all = [...own, ...front]
+  const full = plan.full + front.map(() => plan.full[0]).join(''), gone = i => own[i] && (own[i].y === base || own[i].y === base - 1) && hole.some(p => p.x === own[i].x && p.z === own[i].z), state = [...full].map((v, i) => gone(i) ? '0' : v).join('')
+  w.lose(() => {
+    db.townPlan.key.update({...plan, blocks: packBlocks(all), full})
+    const [some] = [...db.townBlocks.iter()].filter(s => s.work === key); for (const s of [...db.townBlocks.iter()]) if (s.work === key) db.townBlocks.key.delete(s.key)
+    for (let n = 0; n * SECTION < all.length; n++) db.townBlocks.insert({...some, key: key + '/' + n, section: n, state: state.slice(n * SECTION, (n + 1) * SECTION)})
+    db.townSite.key.update({...db.townSite.key.find(key), sections: Math.ceil(all.length / SECTION)}); db.townWork.key.update({...hall(), total: all.length, missing: [...state].filter(v => v === '0').length, stamp: hall().stamp + 1n})
+    db.npcBody.key.update({...at(), ...hole[0], y: base - 1, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(who.key), ...hole[0]}); db.route.key.delete(who.key)
+    db.folk.key.update({...db.folk.key.find(who.key), job: '', at: '', leg: 0, tries: 0, shun: '', nextAt: w.clock})
+  })
+  const now = w.api.inside.sceneOf(w.host, w.room, true), street = {x: doorX + 6 * dx, z: doorZ + 6 * dz, y: base}
+  assert.equal(findPath({columns: now.columns, solid: now.solid}, {...hole[0], y: base - 1}, [street], {close: 3, budget: 30000}), undefined, 'no way out of there')
+  const began = w.clock, since = () => Number((w.clock - began) / 1_000_000n)
+  w.until('out of there', 60, () => hole.every(p => Math.hypot(at().x - p.x, at().z - p.z) > 1.5)); const left = since()
+  w.until('the hall whole again', 600, () => !hall().missing); notes.push('a worker shut in beside the door is out in ' + left + ' s, and the hall whole ' + (since() - left) + ' s later')
+}
+for (const [name, run] of [['land', land], ['kept', kept], ['saved', saved], ['ruin', ruin], ['steps', steps], ['shut', shut], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
 console.log('PASS towns natural: ' + notes.join('; '))

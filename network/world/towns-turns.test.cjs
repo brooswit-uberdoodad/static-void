@@ -52,8 +52,8 @@ stock(w, o); stock(v, p)
 assert.ok(o.begun.findIndex(b => b.what === 'dart') >= 4, 'what the first of them work with comes before: ' + names(o.begun))
 {
   o.begun.length = p.begun.length = 0
-  for (const [t, q] of [[w, o], [v, p]]) t.run(240, () => { q.look(); q.out() })
-  assert.ok(o.begun.filter(b => b.what === 'dart' && b.builds).length >= 6, 'one after another, with more to build: ' + names(o.begun)); assert.ok(!names(o.begun).includes('charm'), 'what a shop isn’t known for waits')
+  for (const [t, q] of [[w, o], [v, p]]) t.run(480, () => { q.look(); q.out() }) // long enough that how far somebody happens to be from the desk is nothing to it
+  assert.ok(o.begun.filter(b => b.what === 'dart' && b.builds).length >= 12, 'one after another, with more to build: ' + names(o.begun)); assert.ok(!names(o.begun).includes('charm'), 'what a shop isn’t known for waits')
   assert.deepEqual(names(p.begun).filter(n => n !== 'axe'), [], 'without a word of it all of that waits')
 }
 /** With none on the shelf and nobody at one. */

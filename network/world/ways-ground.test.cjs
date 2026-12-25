@@ -6,6 +6,7 @@
 //   3. Land that rises, falls or leans past the edge, as natural land does: no way leads out into it, or in off it, that
 //      walk.ts doesn't walk to its end. Where that can't be told by its height here and there, there is none.
 //   4. Where the land is as high as the base, as in a levelled town, every way is what it was.
+//   5. A door over the land, with a ramp down to it: whoever comes in by that gets out by it, however the land lies there.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ways-ground.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -76,6 +77,20 @@ assert.equal(past('down', 1.1, 0.5), 'jump', 'nor land that falls')
 // A step at the edge is one as walk.ts counts it, up and down.
 for (const [rise, way] of [[0.349, ''], [0.351, 'jump'], [-0.349, ''], [-0.351, undefined]]) assert.equal(past('up', rise, 0), way, 'a step of ' + rise)
 assert.equal(past('later', 0.3, 0.1), '')
+
+// A floor at 8 whose door is at x = 0: a ramp from there down to 7, its foot, and the land past that some way under or over it.
+const door = {in: 0, out: 0, low: 0}
+for (const kind in lands) for (let r = -8; r <= 8; r++) for (const k of [0, 0.03, 0.1, 0.2, 0.4, 0.7]) {
+  const rise = r / 20, inside = {x: -3, z: 0, y: 8}, land = {x: 3, z: 0, y: 0}, name = [kind, 'land', rise, 'over a ramp\'s foot at a grade of', k].join(' ')
+  const columns = (x, z) => x > 0 || x < -5 ? undefined : {base: 7, spans: x ? [{lo: 6, hi: 8}] : [{lo: 6, hi: 7}, {lo: 7, hi: 8, ramp: {x, z, dx: -1, dz: 0}}]}
+  columns.ground = (x, z) => 7 + rise + lands[kind](k, x, z)
+  const g = {columns, solid: () => false}, back = walked(g, inside, land, 'out over ' + name), way = findPath(g, land, [inside])
+  if (back !== undefined) door.out++
+  if (!way) continue
+  door.in++; if (rise < -0.05) door.low++
+  assert.equal(back, '', 'in and never out again over ' + name)
+}
+assert.ok(door.in > 300 && door.low > 100, JSON.stringify(door))
 
 // Footings of any heights and ramps with gaps between, on land of any lie: out of one of them, by the others and off and on the land.
 let seed = 1

@@ -101,7 +101,10 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
       // Off steps too, over the edge they are as low as the ground at.
       const top = here ? topIn(here.spans, here.base, on!.at, n.x + dx * AT_EDGE, n.z + dz * AT_EDGE) : 0;
       const edge = here ? meets(dx, dz, here.base) : 0, over = here ? land(dx, dz, 0.5, here.base) : 0;
-      if (top - edge <= STEP_UP && edge - top <= STEP_DOWN) {
+      // How far down is told where their middle leaves the column too: a ramp goes on down until there, so who came up
+      // the foot of one, off land a little lower, goes back down it.
+      const foot = here ? topIn(here.spans, here.base, on!.at, ex, ez) : 0;
+      if ((top - edge <= STEP_UP || foot - over <= STEP_UP) && edge - top <= STEP_DOWN) {
         // Not where that goes on up by more than a step before they are off the column.
         if (over - edge > STEP_UP) return;
         flat[s] = !here || Math.abs(n.y - edge) <= STEP_UP;

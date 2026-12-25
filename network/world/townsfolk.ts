@@ -77,10 +77,10 @@ import {along, atWar, blockOf, built, hasBeds, isHome, landOf, saddled, studied,
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import {floorOf, pieces, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
-import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
+import {asideFor, countOf, fenceOf, giveBack, homeFor, keptAll, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
 import {advanced, attainable, may, spares, type Step} from './steps';
 import {brave, heir} from './masters';
-import type {Residence} from './residence';
+import {mayUse, type Residence} from './residence';
 import {DEAL, type Stand} from './stalls';
 import {isLikeness} from './likeness';
 import {isCalled} from './called';
@@ -174,6 +174,13 @@ export interface Hooks {
   pockets(ctx: Context, key: string, gold: number): boolean;
   /** The next piece of gear in their backpack that is their own and that somebody would have, and for how much. stand: who, asked only with something to sell. */
   bid(ctx: Context, c: Actor, stand: () => Stand | undefined): {id: bigint, what: string, gold: number} | undefined;
+  /** Of what is their own in their backpack, what they would rather have at home: gear nobody would ever buy, and, past half of their places, what
+   * somebody would. room: how much more they would carry about. holds: how much one of them can have in one home. */
+  spare(ctx: Context, c: Actor): {over: bigint[], room: number, holds: number};
+  /** An item on the ground there from now on, and nobody's. */
+  lay(ctx: Context, id: bigint, roomId: string, at: {x: number, z: number}): void;
+  /** An item is no more, nor is anything the game knew of it: how many there were of it, or how often it could be used yet. */
+  unmake(ctx: Context, id: bigint): void;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -262,6 +269,7 @@ const AWAY = 8;                  // cells off that still count as on their way p
 /** What somebody leaves alone who found no way to a thing on the ground (Folk shun), before its id. */
 const LOOT = 'loot ';
 const SELL = 'sell';              // folk.job: over to a fence with gear of their own
+const KEEP = 'keep';              // folk.job: home with gear of their own, or to where they used to live for it
 const LOOK = 8n;                 // seconds between looks for better gear
 const AHEAD = 48;                // blocks of a work that may be placed now
 const FALLS = 160;               // blocks that come down in one call, all that broke by itself apart, before the rest wait for the next turn
@@ -1398,6 +1406,8 @@ export function townsfolk(h: Hooks) {
     // By the town each row names, whatever its key does and whatever the pack has now: a bed goes also when whoever had it is long gone.
     for (const table of ['home', 'homeOwner', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
       if (row.roomId === roomId && (!town || row.town === town)) ctx.db[table].key.delete(row.key);
+    // What anybody had put away in its homes is theirs and not the town's: it lies there, as what they carry does. In a fresh room there is nothing.
+    for (const i of keptAll(ctx, roomId, town)) if (town) h.lay(ctx, i.id, roomId, i); else h.unmake(ctx, i.id);
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
     for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'townScuff', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
@@ -1408,7 +1418,7 @@ export function townsfolk(h: Hooks) {
     }
     // What it had made goes with it, whoever that was put by for.
     if (OTHERS.length) for (const i of [...ctx.db.item.iter()])
-      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) ctx.db.item.id.delete(i.id);
+      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) h.unmake(ctx, i.id);
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
   function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
@@ -3480,7 +3490,7 @@ export function townsfolk(h: Hooks) {
     // Land first: nobody stops in the middle of a jump.
     if (c.body.vy || c.body.grip) h.stride(ctx, h.characterOf(ctx, c.key)!, me.ticks, (b, others, tick) => b.vy || b.grip ? {...down(t, b, others, tick), bits: 0} : undefined, scene);
     if (!fit()) return;
-    if (!learning && sell(me)) return;
+    if (!learning && (sell(me) || keepAtHome(me))) return;
     if (unit.role === 'folk' || learning) seek(me); else if (unit.role === 'worker') toil(me); else if (trades(unit.role)) mind(me); else if (unit.role === 'healer') attend(me); else if (escorts(unit.role)) { if (escort(me, ward) && !walked) walkOn(me); } else patrol(me);
   }
 
@@ -3520,6 +3530,7 @@ export function townsfolk(h: Hooks) {
     if (job === 'foe') return mind(f.foe);
     if (job === 'call') return mind(target.split('|')[0]);
     if (job === 'mend' || job === 'follow' || job === SELL) return mind(target.split(',').slice(2).join());
+    if (job === KEEP) return {goal: target.split(',').slice(2).join()};
     if (job === 'watch') { const {work} = blockIn(target); return {goal: t.ctx.db.townWork.key.find(work)?.name === 'ring' ? WALL + work : 'watch'}; }
     if (job === 'round') return {goal: STOP + target};
     if (job === 'loot') return {goal: LOOT + target};
@@ -4011,8 +4022,10 @@ export function townsfolk(h: Hooks) {
     const {t, here, town} = m, b = h.characterOf(t.ctx, m.c.key)!.body!, over = t.scene.over!;
     if (inArms(m.unit.role) || t.spent.looked >= LOOKS) return false;
     const post = here.outposts?.find(o => !isStreet(o.name) && roundOut(o, 0)(cellOf(b.x), cellOf(b.z)));
-    const from = startOf(t, b, m.c.key), out = [doorOf(here, post ? hallAt(post.n) : 0)];
-    const look: Search = {close: 3, budget: 12000, greed: 2, inside: post ? roundOut(post, 20) : insideTown(here), spent: t.spent};
+    const from = startOf(t, b, m.c.key), work = post ? hallAt(post.n) : hallWork(here), out = [doorOf(here, work)];
+    // Before the door, that is: whoever is right behind it may be shut in all the same.
+    const outside = (n: Node) => far(n, out[0]) <= 3 && Math.abs(n.y - out[0].y) <= 2.2 && !here.worksAt(n.x, n.z).includes(work);
+    const look: Search = {done: outside, budget: 12000, greed: 2, inside: post ? roundOut(post, 20) : insideTown(here), spent: t.spent};
     const ground = groundFor(t, m.c), way = findPath(ground, from, out, look);
     // Through: off by it before the hole is mended, not back to work inside.
     if (way) return m.f.job === 'out' && way.length > 0 && route(m, out, look, 'out', '') === 'found';
@@ -4046,7 +4059,7 @@ export function townsfolk(h: Hooks) {
     }
     // It may be more than they reach from here, footings or the wall behind a rack: on through what is out by now, to the next of it.
     const shut = past.findIndex(at => kept(at.x, at.z));
-    return shut > 0 && route(m, [past[shut - 1]], {...look, close: 0}, 'out', '') === 'found';
+    return shut > 0 && route(m, [past[shut - 1]], {...look, done: undefined}, 'out', '') === 'found';
   }
 
   // ---- Workers ----
@@ -4819,6 +4832,54 @@ export function townsfolk(h: Hooks) {
     return r !== 'none';
   }
 
+  // ---- What they keep at home ----
+
+  /** Whether somebody stands in a building of a town: on a floor that one can walk to from its rooms or the places in them without leaving it. So
+   * not in the air there, nor up on its roof. One with nothing known in it, as laid out before there was any of that, goes by its door. In ruins,
+   * maybe without those floors, on whatever is left of it no higher than they were (as storesAt has it). */
+  function standsIn(ctx: Context, c: Actor, work: string, {columns, solid, slopes}: Scene): boolean {
+    const w = towns ? ctx.db.townWork.key.find(work) : undefined, b = c.body;
+    if (!w || !b || b.vy || b.grip || w.roomId !== c.roomId) return false;
+    const here = townsIn(ctx, w.roomId, h.seedOf(ctx, w.roomId)).find(o => w.roomId + '/' + o.name === w.town), x = cellOf(b.x), z = cellOf(b.z);
+    if (!here?.worksAt(x, z).includes(w.index)) return false;
+    const {rooms, stations} = laidOut(ctx, work), known: Node[] = [...rooms, ...stations], door = known.length ? undefined : doorOf(here, w.index), from = door ? [door] : known;
+    const ground: Ground = {columns, solid, slopes}, seen: Node[] = [], near = (n: Node, o: Node) => n.x === o.x && n.z === o.z && Math.abs(n.y - o.y) < 1;
+    if (!inUse(w) && !isHall(w)) return standAt(ground, x, z, b.y) !== undefined && from.some(n => b.y - n.y < 1);
+    const inside = (k: number, j: number) => here.worksAt(k, j).includes(w.index) || !!door && far({x: k, z: j}, door) <= 3;
+    for (const at of from) if (!seen.some(n => near(n, at))) {
+      const got = flood(ground, at, {inside, hands: false});
+      if (got.some(n => near(n, {x, z, y: b.y}))) return true;
+      seen.push(...got);
+    }
+    return false;
+  }
+  /** Whether a character may use what is in that home now: standing in it, and theirs to use (residence.ts). */
+  const uses = (ctx: Context, c: Actor, work: string, scene: Scene): boolean => mayUse(residence(ctx, work), c.key) && standsIn(ctx, c, work, scene);
+  /** With nothing else to do, home to their own bed with gear of their own that is of no use to them (h.spare), to put it away there. With a bed
+   * somewhere else than before they get what they left there first, as much as they would carry, and bring it here. Whoever has no bed to
+   * walk up to keeps it all on them. False with nothing to bring or get, or no way there for now. */
+  function keepAtHome(m: Me): boolean {
+    const {t, c, f, town, here} = m, {ctx, now} = t, on = f.job === KEEP;
+    if (!bedded || f.raid || c.mount || callsOf(t, town, here).has(f.key) || !on && (!IDLE.has(f.job) || (now / SECOND + BigInt(share(f.key))) % LOOK)) return false;
+    const me = h.characterOf(ctx, c.key)!, b = me.body!, own = ctx.db.home.key.find(f.key), w = own && ctx.db.townWork.key.find(own.work), row = own && {work: own.work, kind: BED, n: own.n};
+    const bed = w && (inUse(w) || isHall(w)) && usable(t, f, row!) ? bedsides(ctx, w)[own!.n] : undefined, there = bed ? piecesOf(ctx, homeFor(c.key)) : [];
+    const {over, room, holds} = bed ? h.spare(ctx, me) : {over: [], room: 0, holds: 0}, puts = over.slice(0, Math.max(0, holds - there.filter(i => i.slot === own!.work).length));
+    const old = !puts.length && room ? there.find(i => i.slot !== own!.work && !blocked(t, f, KEEP + ' ' + i.slot)) : undefined, from = old && ctx.db.townWork.key.find(old.slot);
+    if (!bed || !puts.length && !from) { if (on) m.save({job: '', at: ''}); return false; }
+    const to = from ?? w!, goal = from ? doorOf(here, from.index) : bed, name = from ? KEEP + ' ' + from.key : stationKey(row!), claimed = [goal.x, goal.z, name].join();
+    const inside = (n: {x: number, z: number}) => here.worksAt(n.x, n.z).includes(to.index), at = {x: cellOf(b.x), z: cellOf(b.z)};
+    if (!b.vy && !b.grip && (from ? inside(at) : at.x === bed.x && at.z === bed.z && Math.abs(b.y - bed.y) < 1)) {
+      const what = from ? there.filter(i => i.slot === from.key).slice(0, room).map(i => i.id) : puts, was = ctx.db.item.id.find(what[0])!.owner;
+      for (const item of what) h.perform(ctx, me, from ? {act: 'fetch', item} : {act: 'keep', item, work: to.key}, t.scene);
+      if (ctx.db.item.id.find(what[0])!.owner === was) { avoid(m, name, {job: '', at: ''}); return false; } // not theirs to use any more, say
+      m.save({job: '', at: '', tries: 0, nextAt: now + SECOND});
+      return true;
+    }
+    const r = route(m, [goal], {...from && {done: inside}, budget: 12000, greed: 2, ...wayTo(here, to.index)}, KEEP, claimed);
+    if (r === 'none') avoid(m, name, {job: '', at: ''}); else if (r === 'later') m.save();
+    return r !== 'none';
+  }
+
   // ---- Soldiers ----
 
   /** Better gear on the ground nearby, or by the town's own anvil while they are
@@ -5177,5 +5238,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates, residence};
+  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates, residence, standsIn, uses};
 }
