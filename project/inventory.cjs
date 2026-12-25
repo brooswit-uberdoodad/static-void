@@ -60,7 +60,7 @@ function inventory(directory) {
       const unknown = known ? [...new Set(records.flatMap(r => isObject(r) ? Object.keys(r) : []))]
         .filter(k => !known.has(k) && !(type.shape === 'record' && !type.keys.includes(k))) : []
       rows.push({type: type.id, label: type.label, file, records: records.length,
-        form: kind.readOnly ? 'read only' : type.fields ? 'described' : 'plain', view: type.view ?? '', unknown, owners: ownersOf(whose, file, type, keyed)})
+        form: kind.readOnly ? 'read only' : type.fields ? 'described' : 'plain', view: type.view ?? '', saves: type.saves, unknown, owners: ownersOf(whose, file, type, keyed)})
     }
     uncovered.push(...strays(types, data).map(at => ({file, at})))
   }
@@ -84,9 +84,9 @@ if (require.main === module) {
   try {
     const {project, rows, uncovered, stale, unknown} = inventory(process.argv[2])
     console.log(`${project.name}: ${rows.reduce((n, r) => n + r.records, 0)} records of ${new Set(rows.map(r => r.type)).size} kinds in ${project.documents.length} files\n`)
-    console.log('| Kind | Records | File | Form | Whose |\n| --- | --- | --- | --- | --- |')
-    for (const r of rows) console.log(`| ${r.label} | ${r.records} | ${r.file} | ${r.form}${r.view ? ', with a picture' : ''}${r.unknown.length ? `; not described: ${r.unknown.join(', ')}` : ''} | ${r.owners.map(spoken).join('; ')} |`)
-    console.log(`| Rules | code | ${project.files.rules} | not data | |`)
+    console.log('| Kind | Records | File | Form | Can be saved | Whose |\n| --- | --- | --- | --- | --- | --- |')
+    for (const r of rows) console.log(`| ${r.label} | ${r.records} | ${r.file} | ${r.form}${r.view ? ', with a picture' : ''}${r.unknown.length ? `; not described: ${r.unknown.join(', ')}` : ''} | ${r.saves ? 'where it is by hand' : 'no'} | ${r.owners.map(spoken).join('; ')} |`)
+    console.log(`| Rules | code | ${project.files.rules} | not data | no | |`)
     for (const u of uncovered) console.log(`\nNo kind covers ${u.at} in ${u.file}`)
     for (const u of unknown) console.log(`\nNo kind describes ${u}`)
     for (const s of stale) console.log(`\n${project.manifest} says ${s.by} makes ${s.type} ${s.key} in ${s.file}, and there is none`)

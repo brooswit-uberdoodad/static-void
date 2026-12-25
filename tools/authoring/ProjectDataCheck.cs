@@ -1,0 +1,331 @@
+// The editor's data on its own, without Unity: what it leaves alone, what a
+// change changes, and what can be told about a game. Run by check.sh with
+//   ProjectDataCheck GAME_DIRECTORY DESCRIPTION OUT CASES
+// where the description is what project/open.cjs says of the directory. It
+// writes one edited file in OUT for check.sh to compare on its own. CASES is
+// project/cases/tile.json, which the save is held to as well.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using StaticVoid.Authoring;
+
+static class ProjectDataCheck
+{
+    static int checks;
+    static void That(bool ok, string what) { checks++; if (!ok) throw new Exception("FAIL " + what); }
+    static void Same(string a, string b, string what) => That(a == b, what + ": \"" + a + "\" is not \"" + b + "\"");
+    static string[] P(params string[] path) => path;
+    static string Refused(Action act) { try { act(); } catch (InvalidOperationException e) { return e.Message; } throw new Exception("FAIL it was allowed"); }
+
+    static int Main(string[] args)
+    {
+        Json();
+        Small();
+        Whole(args[0], File.ReadAllText(args[1]));
+        Cases(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
+        Kept(File.ReadAllText(args[1]), File.ReadAllText(args[4]));
+        Edited(args[0], File.ReadAllText(args[1]), args[2]);
+        Console.WriteLine("PASS editor data: " + checks + " checks on " + Path.GetFileName(args[0]));
+        return 0;
+    }
+
+    // What a file may be, as JSON.parse has it, and how a change is written.
+    static void Json()
+    {
+        foreach (var bad in new[] { "", "{", "[1,]", "{\"a\":1,}", "{a:1}", "01", "1.", ".5", "+1", "1e", "-", "\"\n\"", "\"\\x\"", "'a'", "[1] 2", "nul", "\"a", "{\"a\" 1}", "[1 2]", "NaN", "\"\\u12g4\"" })
+        {
+            bool read = true;
+            try { new JsonText(bad); } catch (FormatException) { read = false; }
+            That(!read, "it read " + bad);
+        }
+        foreach (var good in new[] { "0", "-0.5e+3", "\"\\u00e9\\n\\/\"", "\uFEFF{}", " [ ] ", "[[],{}]", "{\"a\":{\"a\":null}}" }) Same(new JsonText(good).Text, good, "kept");
+        Same(new JsonText("\"\\ud83d\\ude00\\t\"").Root.Text, "\ud83d\ude00\t", "escapes");
+        That(new JsonText("{\"a\":1,\"a\":2}").Root["a"].Text == "2", "the last of two counts");
+        Same(new JsonText(JsonText.Quote("a\"\\\n\u0001é")).Root.Text, "a\"\\\n\u0001é", "quoted");
+
+        // Spaced as its neighbours are, whatever a file's habits.
+        Func<string, Func<JsonText, TextChange>, string> after = (text, change) => { var j = new JsonText(text); var c = change(j); j.Apply(c); string now = j.Text; j.Apply(c.Back); Same(j.Text, text, "taken back"); return now; };
+        Same(after("{\"a\":1,\"b\":2}", j => j.Add(j.Root, "c", "3")), "{\"a\":1,\"b\":2,\"c\":3}", "tight");
+        Same(after("{\"a\": 1}", j => j.Add(j.Root, "c", "3")), "{\"a\": 1, \"c\": 3}", "loose");
+        Same(after("{\n  \"a\": 1\n}", j => j.Add(j.Root, "c", "3")), "{\n  \"a\": 1,\n  \"c\": 3\n}", "a line each");
+        Same(after("{\"a\": 1, \"d\": 4}", j => j.Add(j.Root, "b", "2", P("a", "b", "c", "d"))), "{\"a\": 1, \"b\": 2, \"d\": 4}", "in its place");
+        Same(after("{\"d\": 4}", j => j.Add(j.Root, "a", "1", P("a", "d"))), "{\"a\": 1, \"d\": 4}", "first");
+        Same(after("{}", j => j.Add(j.Root, "a", "1")), "{\"a\": 1}", "into nothing");
+        Same(after("[1, 2]", j => j.Insert(j.Root, 1, "9")), "[1, 9, 2]", "between");
+        Same(after("[\n 1\n]", j => j.Insert(j.Root, 1, "2")), "[\n 1,\n 2\n]", "after one");
+        Same(after("[1, 2, 3]", j => j.Remove(j.Root, 0)), "[2, 3]", "the first out");
+        Same(after("[1, 2, 3]", j => j.Remove(j.Root, 2)), "[1, 2]", "the last out");
+        Same(after("{\n \"a\": 1\n}", j => j.Remove(j.Root, 0)), "{}", "the only one out");
+        Same(after("{ \"a\" : [1.50, 1e2] , \"b\":2 }", j => j.Replace(j.Root["b"], "3")), "{ \"a\" : [1.50, 1e2] , \"b\":3 }", "the rest as written");
+    }
+
+    const string Kinds = @"{""documents"":[{""id"":""tiles"",""label"":""Tiles""},{""id"":""world"",""label"":""World""},{""id"":""away"",""label"":""Away"",""readOnly"":""Set elsewhere.""}],""types"":[
+      {""id"":""tile"",""saves"":true,""label"":""Tile"",""document"":""tiles"",""shape"":""list"",""at"":[""definitions""],""key"":""id"",""fields"":[
+        {""key"":""id"",""kind"":""int"",""label"":""Number"",""min"":1,""required"":true},{""key"":""shape"",""kind"":""choice"",""options"":[""block"",""floor""]},
+        {""key"":""height"",""kind"":""int"",""min"":1,""max"":8,""when"":{""shape"":[""block""]}},{""key"":""rgb"",""kind"":""colour"",""label"":""Colour""},
+        {""key"":""corner"",""kind"":""ref"",""to"":""tile""},{""key"":""sides"",""kind"":""list"",""max"":2,""of"":{""kind"":""choice"",""options"":[""n"",""s""]}},
+        {""key"":""boxes"",""kind"":""list"",""of"":{""kind"":""record"",""fields"":[{""key"":""width"",""kind"":""number"",""above"":0,""required"":true}]}}]},
+      {""id"":""plan"",""saves"":true,""label"":""Plan"",""document"":""world"",""shape"":""map"",""at"":[""plans""],""refs"":[{""at"":[""legend"",""*"",""id""],""to"":""tile""},{""at"":[""rows"",""*""],""to"":""tile"",""other"":[""0""]}]},
+      {""id"":""cost"",""saves"":true,""label"":""Cost"",""document"":""world"",""shape"":""map"",""at"":[""costs""],""keyTo"":""tile""},
+      {""id"":""song"",""label"":""Song"",""document"":""world"",""shape"":""map"",""at"":[""songs""],""fields"":[{""key"":""loud"",""kind"":""int""}]},
+      {""id"":""settings"",""saves"":true,""label"":""Settings"",""document"":""world"",""shape"":""record"",""at"":[],""keys"":[""seeds""]},
+      {""id"":""route"",""saves"":true,""label"":""Route"",""document"":""away"",""shape"":""list"",""at"":[""routes""],""key"":""host""}]}";
+
+    static ProjectData Make(out Dictionary<string, string> texts, string authored = "\"t.json\",\"w.json\"")
+    {
+        var t = texts = new Dictionary<string, string>
+        {
+            ["t.json"] = "{\n  \"format\": 2,\n  \"definitions\": [\n    {\"id\": 1, \"rgb\": 255, \"strange\": {\"deep\": [1.50, \"é\"]}},\n    {\"id\": 2, \"shape\": \"block\", \"height\": 2, \"corner\": 1, \"boxes\": [{\"width\": 1.0}]},\n    {\"id\": 5, \"shape\": \"floor\"}\n  ]\n}\n",
+            ["w.json"] = "{\"seeds\":[7],\"plans\":{\"hut\":{\"legend\":{\"#\":{\"id\":2}},\"rows\":[0,5]}},\"costs\":{\"5\":{\"wood\":1}},\"songs\":{\"hum\":{\"loud\":1}},\"unheard\":true}",
+            ["r.json"] = "{\"routes\":[{\"host\":\"a\"}]}",
+        };
+        return new ProjectData("{\"name\":\"Small\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t.json\"},{\"document\":\"world\",\"file\":\"w.json\"},{\"document\":\"away\",\"file\":\"r.json\"}],\"types\":" + Kinds +
+            ",\"manifest\":\"game.json\",\"authored\":[" + authored + "],\"generated\":[{\"file\":\"t.json\",\"type\":\"tile\",\"keys\":[2],\"fields\":[\"boxes\"],\"by\":\"tools/boxes.py\"},{\"file\":\"w.json\",\"type\":\"cost\",\"by\":\"tools/costs.py\",\"from\":\"costs.csv\"}]}", f => t[f]);
+    }
+
+    static void Small()
+    {
+        var p = Make(out var was);
+        That(!p.Changed && p.Unsaved().Count == 0 && p.Changes().Count == 0 && p.CanUndo == null, "opened and left alone");
+        That(p.Problems().Count == 0, "nothing wrong with it");
+        var one = p.Find("tile", "1");
+
+        // One field: one place in the file.
+        p.Set(one, P("rgb"), "16711680");
+        Same(p.TextOf("t.json"), was["t.json"].Replace("\"rgb\": 255", "\"rgb\": 16711680"), "a colour");
+        Same(string.Join(";", p.Changes().Select(c => c.Name + " " + c.What)), "1 Colour", "what changed");
+        That(p.Undo().Key == "1" && !p.Changed && p.CanRedo == "Change rgb", "undone");
+        p.Redo();
+        That(p.Changed, "done again");
+        p.MarkSaved();
+        That(!p.Changed && p.Changes().Count == 0, "saved");
+        p.Undo();
+        That(p.Changed && p.Unsaved()[0].was.Contains("16711680"), "undone past the save");
+
+        // A drag is one step, and another field another.
+        p = Make(out was);
+        one = p.Find("tile", "1");
+        for (int i = 1; i < 9; i++) p.Set(p.Again(one), P("rgb"), i.ToString(), "drag");
+        p.Settle();
+        p.Set(p.Again(one), P("rgb"), "77", "drag");
+        p.Undo();
+        That(p.Find("tile", "1").Node["rgb"].Text == "8", "the second drag alone");
+        p.Undo();
+        Same(p.TextOf("t.json"), was["t.json"], "the first drag at once");
+        That(p.CanUndo == null, "two steps");
+        int before = p.Version;
+        p.Set(p.Find("tile", "1"), P("rgb"), "255");
+        That(p.Version == before && p.CanUndo == null, "the same value is no change");
+
+        // Fields put in, in their place, and taken out.
+        p.Set(p.Find("tile", "1"), P("shape"), "\"block\"");
+        That(p.TextOf("t.json").Contains("{\"id\": 1, \"shape\": \"block\", \"rgb\": 255, \"strange\""), "a field in its place");
+        p.Set(p.Find("tile", "1"), P("sides"), "[]");
+        p.AddTo(p.Find("tile", "1"), P("sides"), Form.Fresh(p, p.TypeOf("tile").Fields[5], p.Find("tile", "1").Node["sides"]));
+        p.AddTo(p.Find("tile", "1"), P("sides"), Form.Fresh(p, p.TypeOf("tile").Fields[5], p.Find("tile", "1").Node["sides"]));
+        That(p.TextOf("t.json").Contains("\"sides\": [\"n\", \"s\"]"), "each side once");
+        That(!Form.Of(p, p.Find("tile", "1")).First(r => r.Label == "Sides").CanAdd, "no more than there may be");
+        p.Remove(p.Find("tile", "1"), P("sides"));
+        p.Remove(p.Find("tile", "1"), P("shape"));
+        Same(p.TextOf("t.json"), was["t.json"], "taken out again");
+
+        // What the form shows, and that nothing in the record is left out.
+        var form = Form.Of(p, p.Find("tile", "1"));
+        Same(string.Join(",", form.Select(r => r.Label + (r.Value == null ? "?" : ""))), "Number,Shape?,Colour,Corner?,Sides?,Boxes?,Strange", "the form");
+        That(form.Last().Rows[0].Rows.Count == 2 && !form[0].CanRemove && form[2].CanRemove, "all the way down");
+        That(Form.Of(p, p.Find("tile", "2")).First(r => r.Label == "Boxes").Locked.Contains("tools/boxes.py"), "locked boxes");
+        That(Form.Of(p, p.Find("plan", "hut"))[0].Rows[0].Rows[0].To.Id == "tile", "a picker without a description");
+        Same(Form.Of(p, p.Find("plan", "hut"))[1].Rows[0].Others.Single(), "0", "and what else it may say");
+        That(Form.KeyOf(p.Find("tile", "5"), null) == "5" && Form.KeyOf(p.Find("plan", "hut"), null) == "\"hut\"" && Form.KeyOf(p.Find("tile", "5"), new JsonText("\"2\"").Root) == "\"5\"", "a key as it is written there");
+
+        // What people type.
+        string wrong;
+        var fields = p.TypeOf("tile").Fields;
+        Same(Form.Parse(fields[3], null, "#ff8000", out wrong), "16744448", "a colour as people write it");
+        Same(Form.Parse(new FieldType { Kind = "number" }, null, " .5 ", out wrong), "0.5", "a number as people write it");
+        That(Form.Parse(fields[2], null, "9", out wrong) == null && wrong == "This must be 8 or less.", "too much");
+        That(Form.Parse(fields[2], null, "2.5", out wrong) == null && Form.Parse(fields[2], null, "tall", out wrong) == null, "no whole number");
+
+        // Wrong ones.
+        p.Set(p.Find("tile", "2"), P("corner"), "44");
+        Same(p.Problems().Single().Text, "There is no tile 44.", "a reference to nothing");
+        That(Form.Of(p, p.Find("tile", "2")).Single(r => r.Problem != null).Label == "Corner", "shown at its field");
+        p.Undo();
+        p.Set(p.Find("tile", "5"), P("height"), "3");
+        That(p.Problems().Single().Text == "This is only for shape block.", "a field for another shape");
+        p.Undo();
+        p.Set(p.Find("tile", "5"), P("id"), "2");
+        That(p.Problems().Count(x => x.Text.StartsWith("Another tile")) == 2, "one number twice");
+        That(p.Problems().Any(x => x.Record.Type.Id == "plan"), "and one that is gone from under a plan");
+        p.Undo();
+        p.Rules.Add(new ProjectData.Rule { Type = "tile", Look = (d, r, say) => { if (r.Key == "1") say(P("rgb"), "Too blue."); } });
+        That(p.Problems().Single().Text == "Too blue.", "a rule of a game's own");
+        p.Rules.Clear();
+
+        // Who may be changed.
+        That(Refused(() => p.Set(p.Find("tile", "2"), P("boxes", "0", "width"), "2")).Contains("tools/boxes.py"), "made boxes");
+        p.Set(p.Find("tile", "2"), P("height"), "3");
+        p.Undo();
+        Refused(() => p.Set(p.Find("cost", "5"), P("wood"), "2"));
+        Refused(() => p.Delete(p.Find("cost", "5")));
+        That(p.Locked(p.Find("cost", "5")) == "Made by tools/costs.py from costs.csv, which would write over a change here.", "whose it is and from what");
+        // A file the game says nothing of can be looked at and not changed; what a script makes is a script's all the same.
+        var some = Make(out _, "\"w.json\"");
+        That(some.Locked(some.Find("tile", "1")).StartsWith("Small doesn't say") && some.Locked(some.Find("tile", "1")).Contains("game.json"), "nobody's");
+        That(Form.Of(some, some.Find("tile", "1")).All(r => r.Locked != null && !r.CanAdd && !r.CanRemove), "a form to look at");
+        Refused(() => some.Set(some.Find("tile", "1"), P("rgb"), "1"));
+        Refused(() => some.Duplicate(some.Find("tile", "1")));
+        That(some.Locked(some.Find("tile", "2"), P("boxes")).Contains("tools/boxes.py") && some.Locked(some.Find("plan", "hut")) == null, "each by its own");
+        Same(Refused(() => p.Set(p.Find("route", "a"), P("host"), "\"b\"")), "Set elsewhere.", "read only");
+
+        // Only what can be checked may be changed, by the word of whoever saves it.
+        var song = p.Find("song", "hum");
+        foreach (var refused in new[] { Refused(() => p.Set(song, P("loud"), "2")), Refused(() => p.Duplicate(song)), Refused(() => p.Delete(song)), Refused(() => p.Remove(song, P("loud"))) })
+            That(refused.Contains("whether a change to this is right"), "a kind that nobody can check");
+        That(Form.Of(p, song).All(r => r.Locked != null && r.Value != null), "shown all the same");
+        That(Refused(() => p.Set(p.Find("tile", "1"), P("strange", "deep", "0"), "2")).Contains("Nothing can check this field"), "nor a field of it");
+        That(Refused(() => p.Delete(p.Find("tile", "1"))).Contains("can't be taken out") && p.Locked(p.Find("tile", "1")) == null, "nor taken out");
+
+        // Another record, and one fewer.
+        Same(string.Join(",", p.UsedBy(p.Find("tile", "5")).Select(r => r.Type.Id)), "plan,cost", "used by");
+        That(Refused(() => p.Duplicate(p.Find("tile", "1"))).Contains("nothing can check its strange"), "no other with what nobody described");
+        var copy = p.Duplicate(p.Find("tile", "5"));
+        Same(copy.Key, "6", "the next number that is free");
+        p.Set(p.Find("tile", "5"), P("corner"), "6");
+        That(Refused(() => p.Delete(p.Find("tile", "6"))).Contains("tile 5"), "still in use");
+        p.Undo();
+        copy = p.Find("tile", "6");
+        That(p.TextOf("t.json").Contains("\n    {\"id\": 6, \"shape\": \"floor\"}\n"), "a line of its own, whole");
+        Same(string.Join(";", p.Changes().Select(c => c.Name + " " + c.What)), "6 new", "a new one, and no other");
+        p.Delete(copy);
+        Same(p.TextOf("t.json"), was["t.json"], "and gone");
+        That(p.Duplicate(p.Find("plan", "hut")).Key == "hut-copy", "a name that is free");
+        p.Undo();
+        Same(p.TextOf("w.json"), was["w.json"], "a map as it was");
+
+        // Finding.
+        Same(string.Join(",", p.Search("tile").Select(r => r.Key)), "1,2,5", "by kind");
+        That(p.Search("5")[0].Type.Id == "tile" && p.Search("strange").Single().Key == "1" && p.Search("nowhere").Count == 0, "by key and by what is in it");
+    }
+
+    static ProjectData Open(string root, string description) => new ProjectData(description, f => File.ReadAllText(Path.Combine(root, f)));
+
+    static void Leaves(JsonNode n, string at, HashSet<string> into)
+    {
+        if (n.Members.Count == 0) { into.Add(at); return; }
+        for (int i = 0; i < n.Members.Count; i++) Leaves(n.Members[i].Value, at + "/" + (n.Members[i].Key ?? i.ToString()), into);
+    }
+    static void Shown(FormRow r, HashSet<string> into)
+    {
+        if (r.Value != null && r.Rows.All(x => x.Value == null)) into.Add("/" + string.Join("/", r.Path));
+        foreach (var x in r.Rows) Shown(x, into);
+    }
+
+    // A real game: every record shown whole, nothing found wrong with it, and
+    // a change to any of them that can be taken back to the last character.
+    static void Whole(string root, string description)
+    {
+        var told = Open(root, description);
+        foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile" }), "what can be saved");
+        // The rest is as if all of it could be: every kind will.
+        var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
+        var problems = p.Problems();
+        foreach (var x in problems.Take(20)) Console.WriteLine("  " + x.Record.Type.Label + " " + x.Record.Name + ", " + string.Join(" ", x.Path) + ": " + x.Text);
+        That(problems.Count == 0, problems.Count + " problems in a game that runs");
+        var random = new Random(5);
+        int shown = 0, changed = 0;
+        foreach (var type in p.Types)
+        {
+            // Every record of a few, and some of many: the forms are made alike.
+            var all = p.Records(type);
+            foreach (var r in all.Count < 80 ? all : all.Where((x, i) => i % (all.Count / 40) == 0).ToList())
+            {
+                HashSet<string> has = new HashSet<string>(), seen = new HashSet<string>();
+                foreach (var m in r.Node.Holds ? r.Node.Members : new List<JsonMember>())
+                    if (type.Shape != "record" || type.Keys.Contains(m.Key)) Leaves(m.Value, "/" + m.Key, has);
+                foreach (var row in Form.Of(p, r)) Shown(row, seen);
+                has.ExceptWith(seen);
+                That(has.Count == 0 || !r.Node.Holds, type.Label + " " + r.Name + " hides " + has.FirstOrDefault());
+                shown++;
+            }
+            if (all.Count == 0) continue;
+            var one = all[random.Next(all.Count)];
+            string file = p.TextOf(one.File);
+            var number = one.Node.Members.Where(m => type.Shape != "record" || type.Keys.Contains(m.Key)).FirstOrDefault(m => m.Key != type.Key && m.Value.Kind == JsonKind.Number);
+            if (number == null || p.Locked(one, P(number.Key)) != null) continue;
+            p.Set(one, P(number.Key), "123456");
+            string now = p.TextOf(one.File);
+            Same(now, file.Substring(0, number.Value.Start) + "123456" + file.Substring(number.Value.End), "only that number");
+            That(p.Changes().Count >= 1 && p.Changes().All(c => c.File == one.File), "told as a change");
+            p.Undo();
+            Same(p.TextOf(one.File), file, "back to the last character");
+            changed++;
+        }
+        That(!p.Changed, "left as it was");
+        Console.WriteLine("  " + shown + " records shown whole, " + changed + " kinds changed and taken back");
+    }
+
+    // What is said of a tile, field by field, is what the save says of it.
+    static void Cases(string description, string cases)
+    {
+        var all = new JsonText(cases);
+        var good = all.Root["good"];
+        Func<string, ProjectData> game = tiles => new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => "{\"format\":2,\"definitions\":[" + tiles + "]}");
+        var fine = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
+        That(fine.Problems().Count == 0, "good tiles");
+        foreach (var c in all.Root["bad"].Members.Select(m => m.Value))
+        {
+            var p = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
+            var tile = p.Find("tile", good[c["tile"].Text]["id"].Text);
+            string field = c["field"].Text;
+            if (c["value"] == null) p.Remove(tile, P(field)); else p.Set(tile, P(field), all.Raw(c["value"]));
+            var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
+            string what = c["tile"].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
+            if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
+        }
+    }
+    // And what nobody described stays, by the same cases as in the save.
+    static void Kept(string description, string cases)
+    {
+        var all = new JsonText(cases);
+        Func<JsonNode, string> tile = fields => "{" + string.Join(",", all.Root["tile"].Members.Concat(fields.Members).Select(m => JsonText.Quote(m.Key) + ":" + all.Raw(m.Value))) + "}";
+        foreach (var c in all.Root["cases"].Members.Select(m => m.Value))
+        {
+            string before = "{\"format\":2,\"definitions\":[" + tile(c["before"]) + "]}", what = c["it"].Text;
+            var p = new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => before);
+            var says = c["says"] == null ? new List<string>() : c["says"].Members.Select(m => m.Value.Text).ToList();
+            Same(string.Join("; ", Untouched.Look(p.TypeOf("tile"), new JsonText(tile(c["before"])).Root, new JsonText(tile(c["after"])).Root).Select(x => string.Join("/", x.path) + ": " + x.text)), string.Join("; ", says), what);
+            // The same by hand.
+            int refused = 0;
+            foreach (var key in c["before"].Members.Concat(c["after"].Members).Select(m => m.Key).Distinct())
+            {
+                if (c["before"][key] != null && c["after"][key] != null && all.Raw(c["before"][key]) == all.Raw(c["after"][key])) continue;
+                try
+                {
+                    var now = p.Find("tile", all.Root["tile"]["id"].Text);
+                    if (c["after"][key] == null) { bool can = Form.Of(p, now).Single(r => r.Path[0] == key).CanRemove; if (!can) refused++; p.Remove(now, P(key)); That(can, "a button for " + what); }
+                    else p.Set(now, P(key), all.Raw(c["after"][key]));
+                }
+                catch (InvalidOperationException) { refused++; }
+            }
+            That(refused > 0 == says.Count > 0, what + ", by hand");
+            if (says.Count > 0) Same(p.TextOf("t"), before, what + ", nothing changed");
+        }
+    }
+    static string Types(string description) { var d = new JsonText(description); return d.Raw(d.Root["types"]); }
+
+    // One edit of the first tile, left for another reader to compare.
+    static void Edited(string root, string description, string to)
+    {
+        var p = Open(root, description);
+        var tile = p.Records(p.TypeOf("tile")).First(r => p.Locked(r) == null && r.Node["boxes"] != null && r.Node["boxes"].Members.Count > 0);
+        p.Set(tile, P("boxes", "0", "rgb"), "16711935");
+        p.Set(p.Again(tile), P("boxes", "0", "height"), "1.25");
+        var one = p.Unsaved().Single();
+        File.WriteAllText(Path.Combine(to, "tile.txt"), one.file + "\n" + tile.Path[1]);
+        File.WriteAllText(Path.Combine(to, "tiles.json"), one.text, new UTF8Encoding(false));
+    }
+}

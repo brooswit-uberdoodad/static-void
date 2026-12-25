@@ -79,14 +79,19 @@ record that isn't there. It can't tell whether what a game says is true.
 ## Kinds of data
 
 [`resource-types.json`](resource-types.json) says what kinds of records there
-are, which file each is in and where, and which fields it has. The editor is to
+are, which file each is in and where, and which fields it has. That a kind is
+in it doesn't mean that it can be saved. The editor is to
 make its lists and forms from it, so a new kind takes an entry and no code. A field
 that isn't described is to show by the kind of value it has. A few kinds are to
 have a picture as well (`view`), which will be code in the editor.
 
 A type is a `list` of records, a `map` of them by name, or one `record` with
 the `keys` that are its own. `at` is the path to it, where `*` is every
-entry. [RESOURCES.md](RESOURCES.md) is where each stands.
+entry. `refs` says where in a record there are keys of other records: for
+pickers, for what uses a record, and for references to nothing. Where something
+else may stand there as well, `other` lists it. `many` is for a list whose
+`key` is only what its records are listed by, so that several may have the
+same. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.
@@ -110,6 +115,19 @@ listing its data and the list of recent games never run any of it.
 
 It is not a build. It doesn't check the types of `rules.ts`, and it doesn't
 look at what only the game's client reads, such as sounds and character art.
+
+## Working copies and saving
+
+`save.cjs` copies an opened game to a new folder, without its history or what
+tools make again, and saves what the editor changed in one. It writes only files
+of data the game has, refuses a file that something else changed since it was
+read, puts the game with the changes through the check first, and saves all of
+the files or none. It also refuses a save that loses, changes or puts in a field
+that nobody described, wherever that is ([`untouched.cjs`](untouched.cjs)).
+
+**It saves tiles only, so far.** A kind of data that has no validator in
+[`validate.cjs`](validate.cjs) is refused, whoever asks. [EDITOR.md](EDITOR.md)
+has what can be saved and why, and is about the editor itself.
 
 ## Recent games
 

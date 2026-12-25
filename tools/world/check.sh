@@ -24,6 +24,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reconnect.test.cjs
 node network/world/names.test.cjs
 # A game as a directory: found, listed and checked, whichever game it is.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs
+# The editor's data and forms: a tile of that game changed, saved in a copy, opened again and checked.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" tools/authoring/check.sh
 # Items and weapon kits, with the duplication test.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/items.test.cjs
 # Draw, stow and swap times, and the gear changes everybody in the room is told.

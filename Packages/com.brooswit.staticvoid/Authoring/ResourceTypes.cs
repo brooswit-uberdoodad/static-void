@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+
+namespace StaticVoid.Authoring
+{
+    /// What one field of a record is, for its form (project/resource-types.json).
+    /// Only its key and kind are certain; the rest helps people.
+    public sealed class FieldType
+    {
+        public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "";
+        public double? Min, Max, Above;
+        public bool Required, Long;
+        public string[] Options = { };
+        /// Beside the keys of its kind, what else a reference may say.
+        public string[] Other = { };
+        /// What an entry of a list is.
+        public FieldType Of;
+        public FieldType[] Fields = { };
+        /// Another field of the same record and the values it must have for this one to mean anything.
+        public string WhenKey;
+        public string[] WhenValues = { };
+
+        internal static FieldType Read(JsonNode n)
+        {
+            var f = new FieldType
+            {
+                Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
+                View = Text(n, "view"), Asset = Text(n, "asset"), Required = Yes(n, "required"), Long = Yes(n, "long"),
+                Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]),
+                Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
+            };
+            var when = n["when"];
+            if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
+            return f;
+        }
+        internal static FieldType[] All(JsonNode list) => list == null ? null : list.Members.ConvertAll(m => Read(m.Value)).ToArray();
+        internal static string Text(JsonNode n, string key) => n[key]?.Text ?? "";
+        internal static bool Yes(JsonNode n, string key) => n[key]?.Text == "true";
+        static double? Number(JsonNode n, string key) => n[key] != null && n[key].TryNumber(out double v) ? v : (double?)null;
+        internal static string[] Texts(JsonNode list) => list == null ? new string[0] : list.Members.ConvertAll(m => m.Value.Text ?? "").ToArray();
+    }
+
+    /// Where in a record there is the key of a record of another type. In
+    /// At, "*" is every entry and "#" the entry's own key.
+    public sealed class Reference
+    {
+        public string[] At;
+        public string To;
+        /// What may stand there that is no record.
+        public string[] Other;
+    }
+
+    /// One kind of record: in which kind of document, where, and what it has.
+    public sealed class ResourceType
+    {
+        public string Id, Label, Document, Shape, Key, Title, View, KeyTo;
+        public string[] At, Keys;
+        /// Several may have the same key: it only says what to list them by.
+        public bool Many;
+        /// Whether whoever saves the game can tell if a change to one is right
+        /// (project/validate.cjs). The rest can only be looked at.
+        public bool Saves;
+        /// Null where nobody has described them: the form goes by what is there.
+        public FieldType[] Fields;
+        public Reference[] References;
+
+        internal static ResourceType Read(JsonNode n) => new ResourceType
+        {
+            Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"),
+            At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
+            References = n["refs"] == null ? new Reference[0]
+                : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),
+        };
+    }
+
+    /// A kind of file, and why it can't be changed here if it can't.
+    public sealed class DocumentType { public string Id, Label, ReadOnly; }
+
+    /// Records, or fields of them, that a tool writes over.
+    public sealed class Generated
+    {
+        public string File, Type, By, From;
+        /// Null for every record, and for every field.
+        public HashSet<string> Keys, Fields;
+    }
+}

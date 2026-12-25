@@ -1,0 +1,14 @@
+{
+  "name": "Brooswit.StaticVoid.Authoring",
+  "rootNamespace": "StaticVoid.Authoring",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": true
+}

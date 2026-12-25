@@ -1,0 +1,86 @@
+'use strict'
+// What nobody described in a record stays in it as it was: nothing here can tell
+// what a field is for that resource-types.json doesn't have, so nobody can say
+// that a game does without it, or with another value. That goes for whatever it
+// is in as well: a box, a ledge or a whole list can only be taken out if it holds
+// no such field. The editor goes by the same (Untouched.cs), and
+// cases/untouched.json holds both to it.
+
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const holds = v => v !== null && typeof v === 'object'
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const own = (v, k) => Object.hasOwn(v, k) ? v[k] : undefined
+const strange = (f, v) => Object.keys(v).filter(k => !f.fields.some(x => x.key === k)).sort()
+const isRecord = (f, v) => f?.kind === 'record' && isObject(v)
+const isList = (f, v) => f?.kind === 'list' && Array.isArray(v)
+
+/** A file's data to compare: as JSON.parse has it, but a number that it would
+ * change, like 1.0 or one of twenty digits, is as it is written. */
+const exact = text => JSON.parse(text.replace(/^\uFEFF/, ''), (key, value, {source}) =>
+  typeof value === 'number' ? String(value) === source ? value : `\0${source}` : typeof value === 'string' && value[0] === '\0' ? `\0${value}` : value)
+
+/** All in a value that nobody described, or undefined: wherever in a list it is. */
+function hidden(f, v) {
+  let all
+  if (isRecord(f, v)) all = [...f.fields.map(x => [x.key, hidden(x, own(v, x.key))]).filter(([, h]) => h), ...strange(f, v).map(k => [k, 'as', v[k]])]
+  else if (isList(f, v)) all = v.map(e => hidden(f.of, e)).filter(h => h).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
+  else all = holds(v) ? ['as', v] : []
+  return all.length ? all : undefined
+}
+/** The path to the first of it. Empty: the value itself isn't what it should be. */
+function first(f, v) {
+  if (isRecord(f, v)) {
+    for (const x of f.fields) if (hidden(x, own(v, x.key))) return [x.key, ...first(x, v[x.key])]
+    return strange(f, v).slice(0, 1)
+  }
+  if (!isList(f, v)) return []
+  const i = v.findIndex(e => hidden(f.of, e))
+  return [String(i), ...first(f.of, v[i])]
+}
+/** A value without any of it. */
+const plain = (f, v) => isRecord(f, v) ? f.fields.map(x => [x.key, plain(x, own(v, x.key))]).filter(([, p]) => p !== undefined)
+  : isList(f, v) ? v.map(e => plain(f.of, e)) : holds(v) ? null : v
+
+const stays = "Nothing can check this field, so it has to stay as it was."
+const within = path => path.length ? `This has to stay, as nothing can check "${path.at(-1)}" in it.` : 'This has to stay, as nothing can check what is in it.'
+
+/** What was lost, changed or put in of what nobody described: [{path, text}].
+ * f: {kind: 'record', fields} or a field. before: undefined where there was nothing. */
+function untouched(f, before, after) {
+  const all = [], say = (path, text) => { all.push({path, text}) }
+  // A value that isn't what it should be is said by who checks those.
+  const added = (f, v, path) => { const at = first(f, v); if (at.length) say([...path, ...at], stays) }
+  const look = (f, a, b, path) => {
+    if (same(a, b)) return
+    if (isRecord(f, a) && isRecord(f, b)) {
+      for (const x of f.fields) look(x, own(a, x.key), own(b, x.key), [...path, x.key])
+      for (const k of new Set([...strange(f, a), ...strange(f, b)])) if (!same(own(a, k), own(b, k))) say([...path, k], stays)
+    } else if (isList(f, a) && isList(f, b)) list(f.of, a, b, path)
+    else if (hidden(f, a)) { if (!same(hidden(f, a), hidden(f, b))) say(path, within(first(f, a))) }
+    else if (hidden(f, b)) added(f, b, path)
+  }
+  // Entries have no names. Those that are the same are, wherever they went. Of
+  // the others, one is what another was if it holds the same that nobody
+  // described, and nothing says that this came from another entry. With as many
+  // as there were, one that holds what none did is what stood in its place.
+  const list = (f, a, b, path) => {
+    const entry = (v, i) => ({v, i, all: JSON.stringify(v), hidden: JSON.stringify(hidden(f, v)), plain: JSON.stringify(plain(f, v))})
+    const old = a.map(entry), now = []
+    for (const e of b.map(entry)) { const i = old.findIndex(o => o.all === e.all); if (i < 0) now.push(e); else old.splice(i, 1) }
+    const left = old.filter(o => o.hidden), before = all.length
+    for (const e of now) {
+      const fits = left.filter(o => o.hidden === e.hidden)
+      const was = fits.find(o => o.i === e.i) ?? fits[0] ?? (a.length === b.length ? left.find(o => o.i === e.i && !now.some(n => n.hidden === o.hidden)) : undefined)
+      if (was) left.splice(left.indexOf(was), 1)
+      const moved = was && was.i !== e.i && was.plain !== e.plain && (old.some(o => o !== was && o.plain === e.plain) || now.some(o => o !== e && o.plain === was.plain))
+      if (was && !moved) look(f, was.v, e.v, [...path, String(e.i)])
+      else added(f, e.v, [...path, String(e.i)])
+    }
+    // One that was changed is told already, and not as two.
+    if (all.length === before) for (const o of left) say(path, within(first(f, o.v)).replace('This', `#${o.i + 1}`))
+  }
+  look(f, before, after, [])
+  return all
+}
+
+module.exports = {untouched, exact}

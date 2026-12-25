@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const registry = require('./resource-types.json')
+const {saves} = require('./validate.cjs')
 // The first is for new games. The second is the pin file that games made
 // before it already have, at their root or one folder down.
 const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
@@ -158,7 +159,8 @@ function openProject(directory) {
   if (!isObject(manifest)) fail('bad-manifest', `${show(root, manifestFile)} must be a JSON object.`)
   const files = rolesOf(root, manifestFile, manifest)
 
-  const types = typesOf(root, manifest), {documents} = types
+  // Which kinds can be saved is for the engine to say, not for a game.
+  const {documents, types: kinds} = typesOf(root, manifest), types = {documents, types: kinds.map(t => ({...t, saves: saves(t.id)}))}
   // The two that are named, then whatever else looks like data the engine knows.
   const found = [{document: 'tiles', file: files.tiles}, {document: 'world', file: files.world}]
   const taken = new Set(found.map(r => r.file)), problems = []
