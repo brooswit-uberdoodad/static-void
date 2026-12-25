@@ -4699,14 +4699,20 @@ export function townsfolk(h: Hooks) {
     // rather than making a long trip for surplus. So too if all that is missing
     // is on its way, or is something nobody here could go for just now: more
     // wood is no help with that. Do not wait when all builders found no route
-    // or either of the two is genuinely short.
+    // or either of the two is genuinely short. While there would be less than
+    // a load of one of them left once this is up, one goes for that: whoever is
+    // hired then, and whatever is begun, would wait for it. Who works at an
+    // outpost leaves that to the others.
     const working = unbuilt.find(w => busy('block', w.key) > 0) ?? awaits;
-    if (working && !carrying && digs >= 1 && cuts >= 1) { rest(m, working); return; }
+    const waits = working && !carrying && digs >= 1 && cuts >= 1;
+    const bare = (what: Resource, job: string) => has.town[what] + busy(job) * def.load < needs[what] + further[what] + def.load;
+    const next = !waits ? undefined : post ? 'none' : bare('wood', 'tree') ? 'tree' : bare('gold', 'mine') ? 'mine' : 'none';
+    if (next === 'none') { rest(m, working!); return; }
     // Through a gate on the way to one of them they go on with that.
     // Who works at an outpost digs only where that is the nearest place to bring it.
     const pit = here.site.mine, about = post && storesOf(ctx, town, here, {gold: 1}).sort((p, q) => Math.hypot(p.x - pit.x, p.z - pit.z) - Math.hypot(q.x - pit.x, q.z - pit.z)).slice(0, 1).some(s => centreOf(here, s.work) === post);
     const dig = post && !about ? false : f.job === 'gate' && ['mine', 'tree'].includes(own.job) ? own.job === 'mine' : digs < cuts || (digs === cuts && !!(share(f.key) & 1));
-    for (const job of carrying >= def.load ? [] : dig ? ['mine', 'tree'] : ['tree', 'mine']) {
+    for (const job of carrying >= def.load ? [] : next ? [next] : dig ? ['mine', 'tree'] : ['tree', 'mine']) {
       if (job === 'mine') {
         const {x, z} = here.site.mine;
         if (!row.ore || shut('mine')) continue;
@@ -4719,7 +4725,7 @@ export function townsfolk(h: Hooks) {
       if (fell()) return;
     }
     if (carrying) { fetchOrCarry(m, places); return; }
-    if (missed) giveUp(m); else rest(m);
+    if (missed) giveUp(m); else rest(m, waits ? working : undefined);
   }
   /** Whether the town wants more to eat than it has or is being brought: what the next one raised
    * takes and the one after, and another besides while there are more beds than people. A pack may have it
