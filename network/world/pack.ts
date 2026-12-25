@@ -6,7 +6,8 @@
 import {type Rule} from './structures';
 import {checkTileset, expandTile, type Tileset} from './building';
 import {checkTower, type ShapeOf} from './tower';
-import {checkCamps, type CampDef} from './camps';
+import {checkCallings, checkCamps, type Calling, type CampDef} from './camps';
+import {checkRidables, type RidablesDef} from './ridables';
 import {checkTowns, type TownsDef} from './towns';
 import {biomes, landVersion, type Biome} from './land';
 import {farGrid, maxView} from './horizon';
@@ -23,6 +24,8 @@ export interface StructureDef {
   maxSlope?: number;
   landmark?: {min: number, max: number};
   flatten?: boolean;     // level the ground under the footprint
+  // Retired structure placement: keep its terrain footprint and seeded spacing, with no geometry or inhabitants.
+  groundOnly?: 'raw' | 'cell' | 'reserve';
   object?: number;       // one catalog object at the anchor
   objects?: number[];    // or one of these, picked by the placement's seed
   build?: {tileset: string, width: number, depth: number};  // or a WFC building
@@ -40,6 +43,9 @@ export interface TerrainProfile {
   seeds?: number[];      // of the pack's seeds; all of them without
   view?: {default: number, max: number};  // cells of distant land (horizon.ts)
 }
+/** Added to the number of a seed whose land is left as it is under the towns (towns.ts natural), for all that asks which world it is:
+ * the same number without it is the world with levelled towns it always was. Beyond every number a pack can list. */
+export const NATURAL = 2 ** 32;
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
@@ -62,7 +68,12 @@ export interface WorldPack {
   structures: StructureDef[];
   spawnLists?: Record<string, SpawnList>;  // named weighted lists that spawn points roll from
   camps?: CampDef[];     // groups of NPCs that send out waves and fight each other (camps.ts)
+  ridables?: RidablesDef;  // mounts and artifacts anybody may ride (ridables.ts)
   towns?: TownsDef;      // factions that found, build and fight for a town each (towns.ts)
+  // The blocks that a usable item raises (usables.ts raise): one a cell high, and a ramp. Only in a world with towns.
+  conjured?: {block: number, ramp: number};
+  callings?: Calling[];  // whom a usable item calls to fight beside its user (usables.ts call, called.ts)
+  usables?: unknown[];   // what is used from a quick slot, and artifacts (usables.ts checkUsables)
 }
 export interface Compiled {
   pack: WorldPack;
@@ -100,6 +111,12 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
         view.default <= view.max && view.max <= maxView && view.default % farGrid === 0 && view.max % farGrid === 0))
       fail('terrain.profile.view needs multiples of ' + farGrid + ', default up to max up to ' + maxView);
   }
+  if (pack.conjured !== undefined) {
+    const {block, ramp} = pack.conjured ?? {}, whole = shapeOf(block);
+    if (!pack.towns) fail('conjured needs towns');
+    if (whole?.shape !== 'block' || whole.height !== 1 || whole.ledge || whole.beam || shapeOf(ramp)?.shape !== 'ramp')
+      fail('conjured needs a block that is 1 high and a ramp');
+  }
   const keepOut = pack.spawn?.clear ?? 4;
   if (!Number.isInteger(keepOut) || keepOut < 0 || keepOut > 64) fail('spawn.clear must be 0..64');
   for (const [name, set] of Object.entries(pack.tilesets ?? {})) checkTileset(name, set, known);
@@ -116,6 +133,10 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     byId.set(s.id, s);
     const shapes = [s.object !== undefined, s.objects !== undefined, s.build !== undefined, s.tower !== undefined].filter(Boolean).length;
     if (shapes > 1) fail(s.name + ' has more than one of object, objects, build and tower');
+    if (s.groundOnly !== undefined) {
+      if (!['raw', 'cell', 'reserve'].includes(s.groundOnly) || shapes || s.spawns?.length) fail(s.name + ' groundOnly cannot contain geometry or spawns');
+      if ((s.groundOnly !== 'reserve') !== !!s.flatten) fail(s.name + ' groundOnly raw/cell must flatten and reserve must not');
+    }
     for (const id of s.object !== undefined ? [s.object] : s.objects ?? []) {
       if (!known(id)) fail(s.name + ' uses unknown object ' + id);
       if (shapeOf(id)) fail(s.name + ' places cube object ' + id + ' on the terrain; cube objects are for towers');
@@ -130,9 +151,9 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
       if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its building (' + reach + ')');
       for (const t of set!.tiles) for (const o of expandTile(set!, t).objects)
         if (shapeOf(o.id)) fail(s.name + ' builds with cube object ' + o.id + '; cube objects are for towers');
-      const {ground} = set!;
-      if (ground !== undefined) {
-        if (shapeOf(ground) || solid(ground)) fail(s.name + ' lays its ground with ' + ground + ', which is no flat tile to walk on');
+      const {floor} = set!;
+      if (floor !== undefined && set!.storeyHeight === undefined) {
+        if (shapeOf(floor)?.shape !== 'floor') fail(s.name + ' lays its floor with ' + floor + ', which is no floor object');
         if (!s.flatten) fail(s.name + ' must flatten: a laid floor needs level ground');
         // The ground starts to ease back at the radius, so level under the whole
         // of the outermost cells takes one more.
@@ -158,8 +179,18 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
+  if (pack.callings !== undefined) checkCallings(pack.callings);
+  if (pack.ridables !== undefined) checkRidables(pack.ridables, !!pack.towns);
   if (pack.towns !== undefined) {
-    checkTowns(pack.towns, known, shapeOf, solid, narrow);
+    checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);
+    const {natural} = pack.towns;
+    if (natural !== undefined) {
+      if (!Array.isArray(natural.seeds) || !natural.seeds.length || natural.seeds.some(s => !pack.seeds.includes(s))) fail('towns natural seeds must be some of the seeds');
+      // This list is only for rooms begun from now on: one in use stays on the ground it has, whatever its seed is (index.ts roomNatural).
+      // A room that kept only its place in the list finds its seed by the old one. Every such room is from before profiles, so none is on a seed with one.
+      if (!pack.formerSeeds && pack.seeds.some(s => !profile || !(profile.seeds?.includes(s) ?? true))) fail('towns natural needs formerSeeds, the list as it was before');
+      if (!pack.towns.grades || !pack.towns.outposts?.grows) fail('towns natural takes grades and outposts that grow');
+    }
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.
@@ -174,6 +205,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     r.children = (s.children ?? []).map(c => {
       const child = byName.get(c.structure);
       if (!child) fail(s.name + ' has a missing child ' + c.structure);
+      if (s.groundOnly && !child!.groundOnly) fail(s.name + ' groundOnly requires groundOnly children');
       return {rule: rule(child!), x: c.x, z: c.z, turns: c.turns};
     });
     return r;

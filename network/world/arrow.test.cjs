@@ -15,7 +15,7 @@ const load=(file,deps={})=>{
   return exports
 }
 const walk=load('walk.ts')
-const {fly,at,space,burstPoint,inBurst,settle,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
+const {fly,at,space,burstPoint,inBurst,settle,checkShot,aimOf,flightTime,eyeOf,feetOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
 
 const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<1e-3,msg+': '+a+' vs '+b)
 const none=new Set()
@@ -155,7 +155,15 @@ near(eyeOf((k,j)=>({base:2,spans:[]}),()=>0,{x:0,z:0,y:3.2,vy:2.5,crouch:false})
 // over the row's feet, not reseated down to the floor below the edge.
 const ledgeWall=(k,j)=>({base:0,spans:k>=2?[{lo:0,hi:3}]:[]})
 near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false,grip:1}),4.5,'stepping onto a ledge')
-near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false}),1.5,'a standing row there reseats to the floor')
+// Landed there, half over the edge of what holds them up: on it, as walking
+// has them (walk.ts stand), so the shot leaves from up there and what is aimed
+// at them meets them there. Off it altogether, a stale row reseats to the floor.
+for(const lo of [0,2.75]) { // a wall's top, and a floor's slab with a room under it
+  const up=(k,j)=>({base:0,spans:k>=2?[{lo,hi:3}]:[]})
+  near(feetOf(up,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false}),3,'standing half over an edge')
+  near(eyeOf(up,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false}),4.5,'its eye'); near(eyeOf(up,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:true}),3.75,'and crouched')
+  near(feetOf(up,()=>0,{x:1.1,z:0,y:3,vy:0,crouch:false}),0,'a standing row past the edge reseats to the floor')
+}
 
 // Where a shot that bursts does so against something solid: in the open, by
 // where it went in, whatever is left of its speed there.
@@ -214,4 +222,4 @@ for(const y of [.01,.3,1.4,9]) assert.ok(Math.abs(rests(y,onGround)-.5)<=.11,'ha
 assert.ok(rests(5,(x,y)=>y<0||(y>=3&&y<4))>4.3,'on the floor below it and not the ground'); assert.ok(rests(.1,(x,y)=>y<0||y>=.3)<.3,'under a low roof');
 assert.equal(rests(-1,onGround),-1,'and nowhere from inside a wall');
 
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed, what one leaves, the ward one lays, going unseen and seeing')
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle, half over an edge), bursts beside what they hit whatever their speed, what one leaves, the ward one lays, going unseen and seeing')

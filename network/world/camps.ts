@@ -14,8 +14,9 @@
 // becomes its enemy, and only its, for every member it has now or sends out
 // later.
 //
-// Pure: the only import is a type.
+// Pure: no tables.
 import {type StructureDef} from './pack';
+import {skillsOf, type Skills} from './skills';
 
 /** One kind of NPC in a camp's wave. Times are in seconds. */
 export interface WaveUnit {
@@ -32,9 +33,14 @@ export interface WaveUnit {
   // name in equipment, and nothing to drop.
   gear?:Gear[];
   scavenge?:number;      // how far off, in cells, it notices better gear on the ground (default 0: never)
+  skills?:Partial<Skills>; // how well it sprints, wallruns, feathers and kicks (skills.ts, default 0 each)
+  wallrun?:number;       // skills.wallrun, as packs had it before there were others
 }
 /** Slot to item id. */
 export type Gear = Record<string, string>;
+/** What a usable item calls up to fight beside its user (called.ts), by the name its entry gives it: a fighter as in a wave, with only what
+ * is in equipment. stays: it never leaves where it was put, and fights only whoever it can reach from there. */
+export type Calling = {kind:string, stays?:boolean} & Pick<WaveUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'>;
 export interface CampDef {
   name:string;
   structure:string;      // a landmark root structure: one per world, at a seeded spot
@@ -51,7 +57,29 @@ const whole = (n:unknown, min:number, max:number):n is number =>
 const span = (n:unknown, min:number, max:number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 const named = (n:unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
 
-export const maxCamps = 8, maxCap = 32, maxScavenge = 16;
+export const maxCamps = 8, maxCap = 32, maxScavenge = 16, maxCallings = 32;
+
+function checkFighter(u:Omit<Calling, 'kind'>, fail:(why:string)=>never) {
+  if (!named(u?.creature)) fail('creature names are 1..32 of a-z, 0-9, - and _');
+  if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+  if (!whole(u.health ?? 1, 1, 1_000_000)) fail(u.creature + ' health must be 1..1000000');
+  if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
+  if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
+  try { skillsOf(u.creature, u.skills, u.wallrun); } catch (e) { fail((e as Error).message); }
+}
+/** Check what the world pack has for items to call (called.ts), once, as the module loads. */
+export function checkCallings(callings:Calling[]):void {
+  if (!Array.isArray(callings) || callings.length > maxCallings) throw new RangeError('World pack: callings must be a list of up to ' + maxCallings);
+  const words = new Set(['kind', 'creature', 'equipment', 'health', 'pace', 'rest', 'skills', 'wallrun', 'stays']);
+  if (new Set(callings.map(c => c?.kind)).size !== callings.length) throw new RangeError('World pack: callings must each have a kind of their own');
+  for (const c of callings) {
+    const fail = (why:string):never => { throw new RangeError('World pack: calling ' + c?.kind + ' ' + why); };
+    if (typeof c?.kind !== 'string' || !/^[a-z0-9][a-z0-9 _-]{0,31}$/.test(c.kind)) fail('kind must be 1..32 of a-z, 0-9, spaces, - and _');
+    if (c.stays !== undefined && typeof c.stays !== 'boolean') fail('stays must be true or false');
+    checkFighter(c, fail);
+    for (const word of Object.keys(c)) if (!words.has(word)) fail('has nothing called ' + word);
+  }
+}
 
 /** Check the world pack's camps once, as the module loads. */
 export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, StructureDef>):void {
@@ -73,12 +101,8 @@ export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, Struc
       fail('has a muster cell outside its structure');
     if (!Array.isArray(c.wave) || !c.wave.length || c.wave.length > 8) fail('needs 1..8 kinds in its wave');
     for (const u of c.wave) {
-      if (!named(u?.creature)) fail('creature names are 1..32 of a-z, 0-9, - and _');
-      if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+      checkFighter(u, fail);
       if (!whole(u.count, 1, maxCap)) fail(u.creature + ' count must be 1..' + maxCap);
-      if (!whole(u.health ?? 1, 1, 1_000_000)) fail(u.creature + ' health must be 1..1000000');
-      if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
-      if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
       if (!span(u.scavenge ?? 0, 0, maxScavenge)) fail(u.creature + ' scavenge must be 0 to ' + maxScavenge + ' cells');
       // Which items and slots there are is the rules' business (index.ts).
       if (u.gear !== undefined && (!Array.isArray(u.gear) || !u.gear.length || u.gear.length > 16 ||
@@ -191,6 +215,21 @@ export function wayTo(reach:Reach, goals:readonly Cell[]):Cell | undefined {
     if (r && (!best || r.order < best.order)) best = r;
   }
   return best?.first;
+}
+
+/** The same first step, but by a way round what they would rather not walk over
+ * (shun), where that is no more than a few steps longer. With no such way, or
+ * nothing of the kind just ahead, it is the step they would take anyhow: what
+ * they shun never shuts them in. */
+export function stepRound(from:Cell, goal:Cell, open:(x:number, z:number) => boolean, shun:(x:number, z:number) => boolean, ahead = 8):Cell | undefined {
+  const first = stepToward(from, goal, open);
+  // Once it has seen the near side of it, it looks as far as the other one, or it would mind it from one place and not from the next.
+  for (let at = first, over = false, i = 0; at && i < (over ? ahead * 3 : ahead); i++) {
+    if (shun(at.x, at.z)) over = true;
+    else if (over) return wayTo(reachOf(from, (x, z) => open(x, z) && !shun(x, z), ahead + Math.max(ahead, i + 1)), [at]) ?? first;
+    at = stepToward(at, goal, open);
+  }
+  return first;
 }
 
 /** The nearest open cell to a muster cell, itself included, within a few

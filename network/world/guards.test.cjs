@@ -9,7 +9,7 @@ const guards = {}
 new Function('require', 'exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, 'guards.ts'), 'utf8'),
   {compilerOptions: {target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS}}).outputText)(id => { throw Error('guards.ts imports ' + id) }, guards)
 
-const holder = (key, x, more = {}) => ({key, x, z: 0, rounds: true, on: '', shun: '', ...more})
+const holder = (key, x, more = {}) => ({key, x, z: 0, rounds: true, on: '', shun: [], ...more})
 const call = (key, x, foe = false) => ({key, x, z: 0, y: 0, foe})
 const sent = (holders, calls) => Object.fromEntries([...guards.answer(holders, calls)].map(([k, c]) => [k, c.key]).sort())
 const four = [holder('a', 0), holder('b', 10), holder('c', 20), holder('d', 30)]
@@ -29,7 +29,7 @@ assert.deepEqual(sent([...militia, holder('e', 90)], [call('hurt', 21), call('fo
 // Whoever is on a call already keeps it unless somebody is a good deal nearer.
 assert.deepEqual(sent([holder('a', 0, {on: 'hurt'}), holder('b', 6)], [call('hurt', 10)]), {a: 'hurt'})
 assert.deepEqual(sent([holder('a', 0, {on: 'hurt'}), holder('b', 7)], [call('hurt', 10)]), {b: 'hurt'})
-assert.deepEqual(sent([holder('a', 0, {shun: 'hurt'}), holder('b', 90)], [call('hurt', 0)]), {b: 'hurt'}, 'and whoever finds no way there leaves it to another')
+assert.deepEqual(sent([holder('a', 0, {shun: ['wall', 'hurt']}), holder('b', 90)], [call('hurt', 0)]), {b: 'hurt'}, 'and whoever finds no way there leaves it to another')
 assert.deepEqual(sent([...four].reverse(), [call('foe', 15, true)]), sent(four, [call('foe', 15, true)]), 'whatever order they come in')
 
 const at = (x, z) => ({x, z}), places = [at(9, 0), at(0, 9), at(-9, 0), at(0, -9), at(4, 0)]
@@ -41,4 +41,9 @@ for (let i = 0; i < 5; i++) seen.add(here = guards.onward(round, here))
 assert.equal(seen.size, 5, 'once round is everywhere')
 assert.deepEqual(guards.onward(round, at(9, 0), 1), at(0, 9)); assert.deepEqual(guards.onward(round, at(9, 0), 0, p => p.x === 4), at(0, 9))
 assert.deepEqual(guards.onward(round, at(9, 0), 0, () => true), at(4, 0), 'with somebody off to each of them, the next as ever')
+// The muster is the front gate's own place, and two doors may be on one piece of road: whoever stands there still goes on.
+const twice = guards.circuit([...places, at(9, 0), at(0, 9)], at(0, 0)), gone = new Set()
+assert.deepEqual(twice, round, 'each place once')
+let stands = at(9, 0); for (let i = 0; i < 5; i++) gone.add(stands = guards.onward(twice, stands))
+assert.equal(gone.size, 5, 'and all of them from there')
 console.log('PASS guards: three for a foe, one for the hurt and for what was struck, half of them on their rounds')

@@ -16,8 +16,8 @@ for (const f of ['walk', 'bodies']) fs.writeFileSync(path.join(out, f + '.js'), 
   fs.readFileSync(path.join(__dirname, f + '.ts'), 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS}}).outputText)
 const walk = require(out + '/walk.js'), bodies = require(out + '/bodies.js')
 const {BODY, CROUCH, STEP, RADIUS, JUMP, DUCK, HOLD, SPRINT, SPENT, HANG, cellOf, climb, move, quantize, climbFaces, hanging, heightOf} = walk
-const {among, apart, open, other, Crowd, CLEAR} = bodies
-const casesOut = process.argv[2], cases = [], notes = []
+const {among, apart, open, other, landedOn, landing, Crowd, CLEAR} = bodies
+const casesOut = process.argv[2], cases = [], stands = [], notes = []
 
 const flat = () => undefined, none = () => false
 const at = (x, z, y = 0, more = {}) => ({x, z, y, vy: 0, crouch: false, grip: 0, ...more})
@@ -97,6 +97,40 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
   assert(w.x <= 1 - CLEAR && w.x > 0.38, 'stopped at the edge of a tower: ' + w.x)
   // Just put there, with no height yet (0 in a tower): on its lowest floor.
   assert.equal(other(edge, 'o', at(1, 0, 0), at(1, 0, 0)).y, 5)
+  // Somebody who landed half over a floor's edge stands on that floor,
+  // whatever is below, and nobody on it walks into them; and only there: nobody
+  // who walks below, and once off it they fall as ever. An upper floor over a
+  // room, a wall's top, and a slab right on the ground.
+  for (const [lo, hi] of [[9, 9.25], [2, 9], [2, 2.25]]) {
+    const floor = tower(x => x <= 0 ? [{lo, hi}] : []), more = {columns: floor}
+    let w = at(0, 0, hi)
+    for (let i = 0; i < 40; i++) w = tick(w, [w.x < 0.5 ? 1000 : 0, 0, i ? 0 : JUMP], [], more)
+    assert(w.x > 0.5 && w.x < 0.5 + RADIUS && w.y === hi && w.vy === 0, 'landed half over the edge: ' + JSON.stringify(w))
+    w = tick(w, [0, 0], [], more)
+    assert(w.y === hi && other(floor, 'o', w, w).y === hi, 'stands up there')
+    for (const x of [0, 0.6, w.x, 0.79, 0.9]) { const p = at(x, 0, hi); stands.push({w: p, y: other(floor, 'o', p, p).y, ground: ground(floor, none, p)}) }
+    assert(stands.at(-1).y === (hi > 4 ? 2 : hi) && stands.at(-3).y === hi, 'not past it, but for a step down')
+    let mate = at(-2, 0, hi)
+    for (let i = 0; i < 40; i++) mate = tick(mate, [1000, 0], [w], more)
+    assert(mate.x <= w.x - CLEAR && mate.x > w.x - CLEAR - 0.01, 'stopped at contact: ' + (w.x - mate.x))
+    if (hi > 4) {
+      let low = at(4, 0, 2)
+      for (let i = 0; i < 30; i++) low = tick(low, [-1000, 0], [w], more)
+      assert(low.x < 2, 'on by below: ' + low.x)
+      let falls = 0
+      for (let i = 0; i < 80 && w.y > 2; i++) { const y = w.y; w = tick(w, [1000, 0, i ? 0 : JUMP], [], more); assert(y - w.y < 2, 'no drop but by falling'); if (w.vy < 0) falls++ }
+      assert(w.y === 2 && falls > 10, 'jumps off and falls: ' + falls)
+    }
+  }
+  // Half over the edge with a low ceiling beyond it: there is room up there
+  // for one who crouches only.
+  const eaves = tower(x => x <= 0 ? [{lo: 4.75, hi: 5}] : [{lo: 6.1, hi: 6.35}])
+  for (const crouch of [true, false]) {
+    const p = at(0.6, 0, 5, {crouch}), y = other(eaves, 'o', p, p).y
+    assert.equal(y, crouch ? 5 : 2, crouch ? 'crouched, on the edge' : 'no room to stand there')
+    assert.equal(tick(p, [0, 0, crouch ? DUCK : 0], [], {columns: eaves}).y, y, 'as their own next step has it')
+    stands.push({w: p, y, ground: ground(eaves, none, p)})
+  }
   // Over one who crouches, not over one who stands.
   for (const [crouch, over] of [[true, true], [false, false]]) {
     let w = at(-0.9, 0), top = 0
@@ -126,6 +160,34 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
     assert(w.y === 0 && w.vy === 0 && Math.hypot(w.x, w.z) >= CLEAR, 'slips off a head to the ground: ' + JSON.stringify(w))
     assert(Math.hypot(x, z) > 0.4 || seen.some(s => s.y >= BODY && s.y < BODY + 0.01), 'held up by the head from ' + x + ' ' + z)
   }
+  // Told once, on the tick it comes down there and with the speed it came at, however fast; it slips off from the
+  // next one on. Then the ground is a landing of its own, from no height to speak of.
+  for (const vy of [0, 2, 4, 7, 10, 13, 16, 19, 20].map(v => -v || -1 / 4096)) for (const input of [[0, 0], [1000, 0]]) {
+    const mate = at(0, 0), others = [other(flat, 'o', mate, mate)], on = [], ground = []
+    let w = input[0] ? at(-0.5, 0, 2.4, {vy}) : at(0.1, 0, 4, {vy})
+    for (let i = 0; i < 100 && w.vy !== 0; i++) {
+      const next = tick(w, input, [mate])
+      if (landedOn(w, next, others, flat)) on.push([-w.vy, next.y])
+      if (landing(w, next)) ground.push(landing(w, next))
+      w = next
+    }
+    assert(on.length === 1 && on[0][0] >= -vy && on[0][1] >= BODY && on[0][1] < BODY + 0.01, 'one landing at ' + -vy + ': ' + JSON.stringify(on))
+    assert(ground.length === 1 && ground[0] <= 9, 'and one on the ground, from their height: ' + ground)
+  }
+  // Off an edge (walk.ts STEP_OFF): a cube down on foot is slower than a jump on the level comes down, with or
+  // without somebody crouching right below; and one who ducks over a deeper one is let down, not landed.
+  for (const [deep, act, crouch] of [[1, 0, false], [1, SPRINT, false], [1, 0, true], [1, SPRINT, true], [4, DUCK, true], [4, DUCK, false], [1, DUCK, true]]) {
+    const cliff = tower(x => x <= 0 ? [{lo: 2, hi: 2 + deep}] : []), more = {columns: cliff, sprint: act & SPRINT ? 0.3 : 0}
+    const mates = crouch || deep > 1 ? [at(1.1, 0, 2, {crouch})] : [], others = mates.map(p => other(cliff, 'o', p, p))
+    let w = at(-0.5, 0, 2 + deep), fast = 0, off = false
+    for (let i = 0; i < 60; i++) {
+      const next = tick(w, [1000, 0, act], mates, more)
+      assert(!landedOn(w, next, others, cliff), 'a step down is no landing on them: ' + JSON.stringify([w, next]))
+      fast = Math.max(fast, landing(w, next)); off ||= next.y < 2 + deep; w = next
+    }
+    assert(off && fast <= 5.01, 'off the edge, and down at ' + fast)
+    if (deep > 1) assert(hanging(w.grip), 'let down to hang there: ' + JSON.stringify(w))
+  }
   // Walled in with them: up there, never inside, and down once they go.
   const shaft = (x, z) => x !== 0 || z !== 0
   let w = at(0, 0, 4, {vy: -1})
@@ -145,7 +207,7 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
 // ---- Ladders and ledges ----
 {
   const ladder = tower((x, z) => x >= 1 ? [{lo: 2, hi: 3, climb: 2}, {lo: 3, hi: 4, climb: 2}, {lo: 4, hi: 5, climb: 2}, {lo: 5, hi: 6, climb: 2}] : [])
-  const up = (people, ticks = 120, act = HOLD) => { let w = at(0.19, 0, 2); const seen = []; for (let i = 0; i < ticks; i++) { w = tick(w, [1000, 0, act], people(i), {columns: ladder}); seen.push(w) } return {w, seen} }
+  const up = (people, ticks = 120) => { let w = at(0.19, 0, 2); const seen = []; for (let i = 0; i < ticks; i++) { w = tick(w, [1000, 0, walk.hanging(w.grip) ? JUMP | HOLD : HOLD], people(i), {columns: ladder}); seen.push(w) } return {w, seen} }
   assert(up(() => []).w.x > 1 && up(() => []).w.y === 6, 'a ladder alone')
   // Somebody higher on it: below their feet until they are off it.
   const {w, seen} = up(i => i < 80 ? [at(0.19, 0, 4.6, {grip: 6, vy: 3})] : [])
@@ -299,9 +361,9 @@ for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random
   notes.push('a rider\'s height unknown to a client: no difference on the level, from above ' + runs + ' of 400 were off, for ' + (off / runs).toFixed(1) + ' ticks and by ' + most.toFixed(2) + ' at most, then right')
 }
 
-if (casesOut) fs.writeFileSync(casesOut, cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
+if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.ground, 'at ' + [s.w.x, s.w.z, s.w.y, s.y, s.w.crouch ? 1 : 0].join(' ')].join('\n')).join('\n') + '\n' + cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),
-  'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
-  'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
+  'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0, c.w.wallran ?? 0, c.w.kick ?? 0, c.w.ride ?? 0].join(' '),
+  'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0, c.next.wallran ?? 0, c.next.kick ?? 0, c.next.ride ?? 0].join(' ')].join('\n')).join('\n') + '\n')
 fs.rmSync(out, {recursive: true, force: true})
-console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, over a crouched one, riders; off a head, under one, ladders; ' + notes.join('; '))
+console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, half over a floor\'s, over a crouched one, riders; onto a head, once at any speed, and off it, under one, ladders; a cube down on foot and a hang from an edge are no landing; ' + notes.join('; '))

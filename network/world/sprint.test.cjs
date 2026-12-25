@@ -277,7 +277,7 @@ path1.forEach((input,i)=>{
   if (i===5) assert.deepEqual(p,before,'standing with the key held')
   before=p
 })
-assert.throws(()=>A.walk(0,0,16),/Invalid walk/)
+assert.throws(()=>A.walk(0,0,128),/Invalid walk/)
 notes.push('speed, release and stop, the same for an NPC')
 
 // 2. Refused during and after, and nothing kept; working again as it ends.

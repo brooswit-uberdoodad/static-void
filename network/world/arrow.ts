@@ -6,7 +6,7 @@
 // Heights here are world heights, as the client draws them: the terrain's own
 // height on open ground, a tower's cube heights inside a tower. x east, z
 // north, y up, one cell per unit, times in seconds since launch.
-import {topOf, cellOf, reseat, BODY, heightOf, type Columns} from './walk';
+import {LIP, fills, cellOf, stand, BODY, heightOf, type Columns} from './walk';
 
 export type Vec = {x:number, y:number, z:number};
 
@@ -16,6 +16,12 @@ export type Vec = {x:number, y:number, z:number};
 // hits up to pierce + 1 different targets, nearest along its path first.
 // gravity pulls it down in cells per second squared. damage comes off each
 // target's health. cooldownMicros: recovery after releasing a shot, hit or not.
+// windupMicros: how long it is readied, for everybody to see, before it leaves
+// where it was aimed; left out, it leaves at once.
+// loads: for one with a windupMicros. The press loads it instead, over that time,
+// while whoever loads it walks at this part of their speed (over 0, at most 1) and
+// can't sprint (walk.ts laden). It stays loaded, and the next press lets it go at
+// once where it is aimed then. Left out, nothing is loaded: a bow.
 // impact (impact.ts) raises each hit's chance to flinch, stagger or knock down.
 // mends: it hurts nobody. It gives this much health back to a hurt friend it
 // reaches, up to what they began with, and passes everybody else by.
@@ -36,9 +42,13 @@ export type Vec = {x:number, y:number, z:number};
 // reveals: for one that doesn't mend. Where it stops it leaves something of its
 // own `kind` on the floor for `seconds`: the shooter's side sees everybody within
 // `radius` cells of it, veiled or not, whatever is between.
+// scatter: one press lets go `count` shots like this one, each with all of its
+// damage, spread over a cone of `spread` degrees around where it is aimed
+// (scattered). Not for one that does something where it stops, or mends.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
-  veils?:Veils, reveals?:Reveals};
+  cooldownMicros?:bigint, windupMicros?:bigint, loads?:number, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
+  veils?:Veils, reveals?:Reveals, scatter?:Scatter};
+export type Scatter = {count:number, spread:number};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
 export type Wards = {kind:string, radius:number, seconds:number, takes:number};
@@ -57,7 +67,7 @@ const SAMPLE = 0.1;
 // How finely to find where a sampled step went into geometry.
 const REFINE = 12;
 // Limits a game's shot can't exceed, so one row can't run the tick for long.
-export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_REVEAL = 16, MAX_LEFT = 30, MIN_EVERY = 0.25;
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_REVEAL = 16, MAX_LEFT = 30, MIN_EVERY = 0.25, MAX_SCATTER = 12, MAX_SPREAD = 45;
 
 /** A game's shot with its numbers checked and its defaults filled in, or
  * undefined if it can't be flown. */
@@ -66,7 +76,7 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves, wards, veils, reveals} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {loads, burst, leaves, wards, veils, reveals, scatter} = s;
   const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
   const kind = s.kind ?? (mends ? 'mend' : 'arrow');
   const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
@@ -79,11 +89,33 @@ export function checkShot(s:Shot|undefined) {
       (wards && (!mends || !round(wards.radius, wards.takes) || !stays(wards))) ||
       (veils && (!mends || !stays(veils))) ||
       (reveals && (mends || !ok(reveals.radius, MAX_REVEAL) || reveals.radius <= 0 || !stays(reveals))) ||
+      (scatter && (!Number.isInteger(scatter.count) || !ok(scatter.count, MAX_SCATTER, 2) || !ok(scatter.spread, MAX_SPREAD) || scatter.spread <= 0 ||
+        mends || burst || leaves || reveals)) ||
+      (loads !== undefined && (!ok(loads, 1) || loads <= 0 || !windupMicros)) ||
       typeof cooldownMicros !== 'bigint' ||
-      cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
-    ...veils && {veils}, ...reveals && {reveals}};
+      cooldownMicros < 0n || typeof windupMicros !== 'bigint' || windupMicros < 0n || windupMicros > 10_000_000n) return;
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, ...windupMicros && {windupMicros}, ...loads && {loads}, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
+    ...veils && {veils}, ...reveals && {reveals}, ...scatter && {scatter}};
 }
+
+/** Which way each shot of one press goes, as unit aims. The same for the same
+ * aim every time: the first goes exactly where it was aimed, and the rest lie
+ * evenly round it, each further out than the last, up to `spread` degrees off. */
+export function scattered(aim:Vec, scatter?:Scatter):Vec[] {
+  if (!scatter) return [aim];
+  const flat = Math.hypot(aim.x, aim.z), wide = scatter.spread * Math.PI / 180;
+  // Straight up or down has no left or right of its own.
+  const rx = flat > 1e-6 ? aim.z / flat : 1, rz = flat > 1e-6 ? -aim.x / flat : 0;
+  const ux = aim.y * rz, uy = aim.z * rx - aim.x * rz, uz = -aim.y * rx;
+  return Array.from({length:scatter.count}, (_, i) => {
+    if (!i) return aim;
+    const off = wide * Math.sqrt(i / (scatter.count - 1)), turn = i * GOLDEN;
+    const on = Math.cos(off), right = Math.sin(off) * Math.cos(turn), up = Math.sin(off) * Math.sin(turn);
+    return {x:aim.x * on + rx * right + ux * up, y:aim.y * on + uy * up, z:aim.z * on + rz * right + uz * up};
+  });
+}
+// Turned by this from one to the next, no two of them line up.
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 /** What a kind of shot does to the blocks of a town it lands in (rules.ts
  * breaks): blows to each block within burst cells of there, or, with no burst,
@@ -126,15 +158,19 @@ export function aimOf(ax:number, ay:number, az:number):Vec|undefined {
 // CROUCH / BODY crouched, as the client camera is), MUZZLE along the aim.
 export const EYE = 1.5, MUZZLE = 0.35;
 
-/** A walker's eye in world height, from its motion row: on open terrain the
+/** A walker's feet in world height, from its motion row: on open terrain the
  * ground plus how far up a jump is; in a tower its own cube height, in the
- * air where the row has it and standing where it stands. */
-export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
+ * air where the row has it and standing where it stands (walk.ts stand). */
+export function feetOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
     m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) {
-  const col = columns(cellOf(m.x), cellOf(m.z));
-  const h = heightOf(m);
-  const feet = !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, h);
-  return feet + EYE * h / BODY;
+  return !columns(cellOf(m.x), cellOf(m.z)) ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : stand(columns, m.x, m.z, m.y, heightOf(m));
+}
+
+/** A walker's eye in world height: over its feet, lower crouched, and higher on
+ * something it rides: tall is how high the two reach. */
+export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
+    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}, tall = heightOf(m)) {
+  return feetOf(columns, ground, m) + EYE * tall / BODY;
 }
 
 /** Where a shot is t seconds after launch. */
@@ -162,18 +198,26 @@ export function terrain(corner:(x:number, z:number) => number|undefined, x:numbe
 
 /** Solid geometry for arrows, from what walking already knows. columns: the
  * cells inside towers (walk.ts), whose ground is base and whose cubes fill
- * their spans. ground: the terrain's height anywhere else, undefined where it
+ * their spans, a beam only what its wood does and a ledge what it sticks out. ground: the terrain's height anywhere else, undefined where it
  * isn't loaded. wall: how tall a solid tile stands over a cell's ground, 0
  * where there is none. */
 export function space(columns:Columns, ground:(x:number, z:number) => number|undefined,
     wall:(x:number, z:number) => number):Space {
+  // A ledge that sticks out of a block next to this one, over it.
+  const ledge = (k:number, j:number, x:number, y:number, z:number) => {
+    const i = cellOf(x - LIP) < k ? -1 : cellOf(x + LIP) > k ? 1 : 0, l = cellOf(z - LIP) < j ? -1 : cellOf(z + LIP) > j ? 1 : 0;
+    for (const [dx, dz] of i && l ? [[i, 0], [0, l], [i, l]] : i || l ? [[i, l]] : [])
+      if (columns(k + dx, j + dz)?.spans.some(s => s.lip && fills(s, k + dx, j + dz, x, y, z))) return true;
+    return false;
+  };
   return (x, y, z) => {
     const k = cellOf(x), j = cellOf(z);
     const col = columns(k, j);
+    if (ledge(k, j, x, y, z)) return true;
     let floor:number;
     if (col) {
       if (y < col.base) return true;
-      for (const s of col.spans) if (y >= s.lo && y < topOf(s, x, z)) return true;
+      for (const s of col.spans) if (fills(s, k, j, x, y, z)) return true;
       floor = col.base;
     } else {
       const g = ground(x, z);
@@ -238,6 +282,20 @@ export function settle(p:Vec, solid:Space):Vec {
   for (let i = 0; i < 2 * MAX_RANGE / SAMPLE && !solid(p.x, y - SAMPLE, p.z); i++) y -= SAMPLE;
   for (let i = 0; i < 5 && !solid(p.x, y + SAMPLE, p.z); i++) y += SAMPLE;
   return {...p, y};
+}
+
+/** A line from an eye to a target's exposed body. The same authoritative
+ * 3D solid space as arrows sees terrain, intact walls, stairs and beams.
+ * Sample finer than a slab; just seeing someone's head over low cover counts.
+ * Distance and hostility are the acquisition caller's independent rules. */
+export function seesTarget(eye: Vec, target: Target, solid: Space): boolean {
+  return [0.9, 0.5, 0.1].some(h => {
+    const dx = target.x - eye.x, dy = target.y + target.height * h - eye.y, dz = target.z - eye.z;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / (SAMPLE / 2)));
+    for (let i = 0; i <= steps; i++)
+      if (solid(eye.x + dx * i / steps, eye.y + dy * i / steps, eye.z + dz * i / steps)) return false;
+    return true;
+  });
 }
 
 /** Whether a burst at p reaches a target: some of it is within radius, and

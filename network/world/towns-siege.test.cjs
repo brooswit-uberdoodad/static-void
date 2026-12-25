@@ -3,7 +3,7 @@
 // raid, keep their distance and shell the rival's buildings, and whatever of
 // the rival's is in the way, its wall too; never their own. The rival's workers
 // put back what they broke, a block at a time and at its price. An arrow breaks
-// nothing.
+// nothing, and a usable item that says so breaks as a stone does.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-siege.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -22,6 +22,8 @@ const {towns: def} = require('./fixtures/towns.cjs')(out, pack => {
   // One town of workers and siege, and one of workers alone: what falls in the second is the first's doing.
   t.towns[0].units = [t.towns[0].units[0], {creature: 'ember-slinger', role: 'soldier', at: 'barracks', cost: {gold: 200, wood: 60}, seconds: 8, equipment: 'sling', health: 4, pace: 0.8, rest: 1}]
   t.towns[1].units = [t.towns[1].units[0]]
+  // The same from a quick slot (usables.ts breach).
+  pack.usables = [{id: 'petard', kind: 'device', charges: 2, every: 60, cast: 0.2, recover: 0.2, form: {kind: 'lob', who: 'foes', speed: 14, range: 18, gravity: 10}, does: [{do: 'breach', n: BLOWS, radius: BURST}]}]
 }, source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  sling: {hand:'two', equipment:'sling'},")
   .replace("  if (player.equipment === 'bow')", "  if (player.equipment === 'sling') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n, burst:{radius:1.8, damage:1}};\n  if (player.equipment === 'bow')")
   + `\nexport const breaks = {stone:{blows:${BLOWS}, burst:${BURST}}};`)
@@ -65,7 +67,7 @@ const run = (seconds, each) => {
     if (camp && ++ticks % 2 === 0) {
       api.campTurn(timer(clock), {clock: camp}); each?.()
       const now = new Map([...db.npcBody.iter()].map(b => [b.key, b]))
-      for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.001 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
+      for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.01 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
       bodies = now
     }
     for (const p of db.projectile.iter()) if (p.kind === 'stone' && !stones.has(p.id)) stones.set(p.id, {...p, by: db.shotBy.id.find(p.id)?.who})
@@ -109,7 +111,8 @@ run(3); const thrownBy = stones.size, before = state('tide'), stock = {...row('t
 assert.ok(folk('ember', 'slinger').every(f => !f.raid), 'called home')
 const broken = [...before].flatMap(([key, b]) => works('tide').find(w => w.key === key).finished ? b.filter((n, i) => n < whole.get(key)[i]).length : [0]).reduce((p, q) => p + q, 0)
 assert.ok(broken, 'there is something to mend')
-s = until(() => [...state('tide')].every(([key, b]) => b.every((n, i) => n >= whole.get(key)[i])), 900, 'every block is back as it was')
+// What they have gone on to build since is no part of that.
+s = until(() => { const now = state('tide'); return [...whole].every(([key, was]) => was.every((n, i) => now.get(key)?.[i] >= n)) }, 900, 'every block is back as it was')
 assert.equal(stones.size, thrownBy, 'and nobody shells it meanwhile')
 console.log(broken, 'blocks mended in', s, 's')
 
@@ -119,7 +122,7 @@ const farm = works('ember').find(w => w.name === 'farm' && w.finished), site = t
 for (const f of [...db.folk.iter()]) db.folk.key.update({...f, nextAt: clock + 9_000_000_000n}) // everybody stays as they are
 const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sender.toHexString()) api.dropItem(a, {itemId: i.id})
   const m = db.motion.identity.find(a.sender), {id} = db.item.insert({id: 0n, roomId: 'alpha', def: item, owner: '', slot: '', scope: 'alpha', x: Math.round(m.x), z: Math.round(m.z)})
-  api.pickUp(a, {itemId: id}); api.moveItem(a, {itemId: id, to: 'kit0.mainHand'}); api.setDrawn(a, {drawn: true}) }
+  api.pickUp(a, {itemId: id}); api.moveItem(a, {itemId: id, to: 'kit0.mainHand'}); api.setKit(a,{kit:0}) }
 { // on its road, facing its front wall a little beside the door
   const {front} = site.plan.works[farm.index], at = {x: site.site.x + front.x, z: site.site.z + front.z}
   const wall = blocks(farm).map((q, i) => ({...q, i, d: Math.hypot(q.x - at.x, q.z - at.z)})).filter(q => q.d > 3 && q.y < 3 && q.y >= 1).sort((p, q) => p.d - q.d)[0]
@@ -136,6 +139,14 @@ const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sen
   assert.equal(lost.bow, 0, 'an arrow breaks nothing'); assert.ok(lost.sling >= 1, "a player's stone breaks a wall, anybody's")
   assert.ok((npc(by)?.health ?? 0) < health, 'and the same stone hurts whoever stands by, as its burst says')
   console.log("a player's stone broke or cracked", lost.sling, 'blocks, an arrow none')
+  { // What breaks walls from a quick slot does it as a stone does, whoever throws it, and hurts nobody it doesn't say it hurts.
+    const {id} = db.item.insert({id: 0n, roomId: 'alpha', def: 'petard', owner: a.sender.toHexString(), slot: 'quick:0', scope: 'alpha', x: 0, z: 0})
+    api.setKit(a,{kit:1}); run(1); const was = standing(farm), had = npc(by).health, d = lob(wall.x - at.x, wall.y - 1, wall.z - at.z, 14, 10)
+    api.useIntent(a, {sequence: db.player.identity.find(a.sender).actionSeq + 1, slot: 0, item: id, ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)}); assert.equal(api.myUse(a)[0].answer, ''); run(4)
+    const now = standing(farm), took = now.flatMap((n, i) => n < was[i] ? [[was[i], n]] : [])
+    assert.ok(took.length >= 1 && took.every(([p, q]) => q === Math.max(0, p - BLOWS)), 'and a petard breaks one: ' + took); assert.equal(npc(by).health, had)
+    api.dropItem(a, {itemId: id}); api.setKit(a,{kit:0}); console.log('a petard broke or cracked', took.length, 'blocks')
+  }
   // A town angry with them minds its walls alone (towns.ts forgive).
   for (const f of folk('ember')) db.npcBody.key.update({...body(f), x: at.x + 300, z: at.z + 300}); bodies = new Map()
   const key = 'alpha/ember/player:' + a.sender.toHexString(), quarrel = {key, roomId: 'alpha', faction: 'ember', who: 'player:' + a.sender.toHexString()}

@@ -62,13 +62,13 @@ function connection(name) {
   }
   let connected = true, closed
   const reducers = {}
-  for (const r of ['joinRoom', 'moveIntent', 'walkIntent', 'actionIntent', 'pickUp', 'moveItem', 'dropItem', 'setKit', 'setDrawn', 'setGrip'])
+  for (const r of ['joinRoom', 'moveIntent', 'walkIntent', 'actionIntent', 'pickUp', 'moveItem', 'dropItem', 'setKit', 'setDrawn', 'setGrip', 'gatherIntent'])
     reducers[r] = call(api[r])
   const conn = {
     ctx, reducers,
-    db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
-         motionInMyRoom: table(api.motionInMyRoom), myChunks: table(api.myChunks), myPosition: table(api.myPosition),
-         itemsInMyRoom: table(api.itemsInMyRoom), myBackpack: table(api.myBackpack), stanceInMyRoom: table(api.stanceInMyRoom)},
+    // Each view of the module that the adapter asks for, but those of `without`.
+    without: [],
+    db: new Proxy({}, {get: (made, view) => conn.without.includes(view) || typeof api[view] !== 'function' ? undefined : made[view] ??= table(api[view])}),
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
@@ -96,14 +96,16 @@ function connection(name) {
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
 
 // Unity's BrowserSessionMenu: any onError ends the session (Fail -> Disconnect).
-async function player(name, onlineAction, withItems = true) {
+async function player(name, onlineAction, withItems = true, before = () => {}) {
   const {conn, builder} = connection(name)
+  before(conn)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], bridge, frames: 0}
+  const out = {conn, errors: [], trade: [], bridge, frames: 0}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
   if (withItems) options.onItems = frame => { out.items = frame; out.frames++ }
+  if (withItems) options.onTrade = frame => { out.trade.push(frame.lines) }
   bridge.connect(options)
   await settle()
   return out
@@ -140,11 +142,11 @@ assert(!guest.items.items.some(i => i.id === sword.id), 'the guest no longer see
 
 host.bridge.moveItem('H', sword.id, 'kit0.mainHand'); await settle()
 assert.equal(mine(guest, 'H', 'kit0.mainHand')?.def, 'sword', 'the guest sees the host wield it')
-assert.equal(stance(guest, 'H')?.drawn, false, 'equipped holstered')
-assert.equal(stance(guest, 'H')?.handsFree, true)
+assert.equal(stance(guest, 'H')?.drawn, true, 'active kit is ready')
+assert.equal(stance(guest, 'H')?.handsFree, false)
 
-host.bridge.setDrawn('H', true); await settle()
-assert.deepEqual([stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [true, false], 'drawn: hands busy, for everyone')
+host.bridge.setDrawn('H', false); await settle()
+assert.deepEqual([stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [true, false], 'legacy holster inert: hands busy for everyone')
 host.bridge.setGrip('H', true); await settle()
 assert.equal(stance(guest, 'H').twoHanded, true, 'versatile sword in both hands')
 
@@ -152,9 +154,9 @@ assert.equal(stance(guest, 'H').twoHanded, true, 'versatile sword in both hands'
 // keeps it holstered.
 host.bridge.setDrawn('H', false); await settle()
 host.bridge.setKit('H', 1); await settle()
-assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn], [1, false])
+assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn], [1, true])
 host.bridge.setKit('H', 0); await settle()
-assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [0, false, true])
+assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [0, true, false])
 
 host.bridge.dropItem('H', sword.id); await settle()
 assert(ground(guest).some(i => i.id === sword.id), 'the guest sees the sword on the ground')
@@ -164,6 +166,51 @@ assert(!host.items.items.some(i => i.id === sword.id), 'and the host does not')
 assert.equal([...db.item.iter()].filter(i => i.id === BigInt(sword.id)).length, 1, 'still one sword')
 assert.deepEqual(host.errors, [])
 assert.deepEqual(guest.errors, [])
+
+// What is some of a resource comes with how many units it is, on the ground
+// and in a backpack; any other item is one piece. A server from before that
+// has every item as one piece, and nothing to gather with.
+const stacked = BigInt(far.id)
+db.stack.insert({id: stacked, roomId: 'alpha', amount: 40})
+const old = await player('O', 'join', true, conn => { conn.without = ['stacksInMyRoom', 'myStacks']; delete conn.reducers.gatherIntent })
+assert.equal(host.items.items.find(i => i.id === far.id).amount, 40, 'forty units on the ground')
+assert.equal(host.items.items.find(i => i.id !== far.id).amount, 0, 'one piece')
+assert.equal(old.items.items.find(i => i.id === far.id).amount, 0)
+old.bridge.gatherIntent('O', 1, 0, 1000000); await settle()
+assert.deepEqual(old.errors, [], 'an older server is asked nothing')
+old.bridge.disconnect('O')
+const carried = db.item.id.find(BigInt(sword.id)) // the guest's
+db.stack.insert({id: carried.id, roomId: '', amount: 7})
+guest.bridge.gatherIntent('G', 1000, 0, 1000000); await settle()
+assert.equal(guest.items.items.find(i => i.id === sword.id).amount, 7, 'seven in the backpack')
+assert.deepEqual(guest.errors, [], 'a stroke at nothing is not a session error')
+assert(!host.items.items.some(i => i.amount === 7), 'and nobody else is told')
+
+// What there is to deal in goes to whoever is dealing, whole each time and once
+// for all that changes together; what they ask goes out as they were shown it.
+// The world's towns are not in this one, so what is on offer is made up here.
+let lines = []
+const line = {key: 'sell wood 10', trader: 'alpha/ember#7', side: 'sell', kind: 'resource', what: 'wood', def: 'logs', n: 10, gold: 19, have: 40, want: 140, why: ''}
+const asks = [], dealing = conn => {
+  conn.db.tradeLines.iter = () => lines[Symbol.iterator]()
+  for (const r of ['tradeWith', 'tradeIntent']) conn.reducers[r] = async p => { asks.push([r, p]); for (const f of [...listeners]) f() }
+}
+const dealer = await player('D', 'join', true, dealing)
+assert.deepEqual(dealer.trade, [[]], 'dealing with nobody')
+lines = [line, {...line, key: 'sell gems 10', what: 'gems', def: 'gems', gold: 0, have: 0, why: 'none'}]
+dealer.bridge.tradeWith('D', 1, 'alpha/ember#7'); await settle()
+assert.deepEqual(dealer.trade.slice(1), [lines], 'all of it, once')
+dealer.bridge.tradeIntent('D', 2, 'wood', 'sell', 10, 19)
+lines = []
+dealer.bridge.tradeWith('D', 3, ''); await settle()
+assert.deepEqual(asks, [['tradeWith', {sequence: 1, trader: 'alpha/ember#7'}], ['tradeIntent', {sequence: 2, what: 'wood', side: 'sell', n: 10, gold: 19}], ['tradeWith', {sequence: 3, trader: ''}]])
+assert.deepEqual(dealer.trade.at(-1), [], 'and nothing once they turned away')
+assert.deepEqual(dealer.errors, [])
+dealer.bridge.disconnect('D')
+const early = await player('E', 'join', true, conn => { conn.without = ['tradeLines']; delete conn.reducers.tradeWith; delete conn.reducers.tradeIntent })
+early.bridge.tradeWith('E', 1, 'alpha/ember#7'); early.bridge.tradeIntent('E', 2, 'wood', 'sell', 10, 19); await settle()
+assert.deepEqual([early.errors, early.trade], [[], []], 'a server from before trading is asked nothing and says nothing')
+early.bridge.disconnect('E')
 
 // A game without onItems never subscribes to the item views.
 const plain = await player('P', 'join', false)
@@ -177,4 +224,4 @@ host.conn.reducers.setDrawn = () => Promise.reject(new Error('socket closed'))
 host.bridge.setDrawn('H', true); await settle()
 assert.deepEqual(host.errors, ['Room intent rejected'])
 assert.equal(db.player.identity.find(host.conn.ctx.sender), undefined, 'a failed call disconnects the host')
-console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout')
+console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout; units on the ground and carried; what there is to deal in, and what is asked for')

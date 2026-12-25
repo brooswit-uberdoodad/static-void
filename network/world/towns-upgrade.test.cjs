@@ -7,6 +7,8 @@
 //   - buildings put into the order before others are built next, in towns that
 //     were begun without them too, on ground still free, and nothing they have
 //     moves, whatever they had by then;
+//   - towns beside those there were are founded, and what those had stays as and
+//     where it was, to the coin; a player who left off where a new one lies comes back there;
 //   - a town that no longer lies where it was, or whose blocks the game no
 //     longer has, is founded again, and only that one.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
@@ -29,7 +31,7 @@ function build(change) {
   return {out, towns}
 }
 const load = require('./test-module.cjs')
-const copy = v => typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v
+const copy = v => typeof v === 'object' && v !== null && !v.isEqual && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v
 const text = v => JSON.stringify(v, (_, x) => typeof x === 'bigint' ? x + 'n' : x)
 const who = {name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }}
 
@@ -116,6 +118,37 @@ keeps('other prices, people and looks', ({towns}, catalog) => {
   towns.towns[0].paint = {701: 9001}
 }, ({db}) => {
   for (const f of saved.folk) { const now = db.folk.key.find(f.key); if (now) assert.equal(db.npc.key.find(f.key).creature, now.unit, 'everyone keeps their trade') }
+})
+// Walls of houses with a ledge from now on, and a new building with beams too: what stands stays as it was built, what is begun next has them.
+keeps('ledges on the walls and beams in the rooms', ({towns}, catalog) => {
+  const fresh = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ledges-and-beams.json'), 'utf8'))
+  for (const o of fresh.objects) if (!catalog.definitions.some(d => d.id === o.id)) { catalog.definitions.push(o); towns.blocks[o.id] = {wood: 1, hits: 3} }
+  Object.assign(towns.tilesets, fresh.tilesets); Object.assign(towns.structures, fresh.structures)
+  const {solid} = towns.tilesets.town.frames.house
+  towns.tilesets.town.frames.house.solid = solid.map(column => [...column.slice(0, 3), 720])
+  towns.buildings.hut = {structure: 'hut'}; towns.order.push('hut', 'farm')
+}, now => {
+  const {db, out} = now, {unpackBlocks} = require(out + '/check/masonry.js'), {shapeOf} = require(out + '/check/survey.js')
+  const works = name => [...db.townWork.iter()].filter(w => w.town === 'alpha/ember' && w.name === name), plan = w => unpackBlocks(db.townPlan.key.find(w.key).blocks)
+  const rich = () => db.town.key.update({...db.town.key.find('alpha/ember'), gold: 5000, wood: 5000, raidAt: clock + 3_600_000_000n, raidUntil: 0n})
+  const until = (what, when) => { for (let m = 0; !when(); m++) { assert.ok(m < 60, what); rich(); run(now, 20) } }
+  until('the hut goes up', () => works('hut')[0]?.finished)
+  until('and a farm after it', () => works('farm').some(w => w.finished && w.index > works('hut')[0].index))
+  for (const w of [...works('hut'), ...works('farm')]) {
+    const old = saved.townPlan.find(p => p.key === w.key), ledged = plan(w).filter(c => shapeOf(c.id).ledge)
+    if (old) assert.ok(!ledged.length && old.blocks === db.townPlan.key.find(w.key).blocks, 'the old ones have none'); else assert.ok(ledged.length > 20, w.name + ' has them')
+  }
+  // One of each knocked out is put back, as any block.
+  const hut = works('hut')[0], blocks = plan(hut), {SECTION} = require(out + '/check/masonry.js'), hits = i => db.townBlocks.key.find(hut.key + '/' + Math.floor(i / SECTION)).state[i % SECTION]
+  const lost = [blocks.findIndex(c => shapeOf(c.id).ledge), blocks.findIndex(c => shapeOf(c.id).beam)]
+  for (const i of lost) {
+    assert.ok(i >= 0 && hits(i) !== '0')
+    const row = db.townBlocks.key.find(hut.key + '/' + Math.floor(i / SECTION)), state = [...row.state]; state[i % SECTION] = '0'
+    db.townBlocks.key.update({...row, state: state.join('')})
+  }
+  db.townWork.key.update({...hut, missing: 2, stamp: hut.stamp + 1n})
+  until('both are mended', () => !works('hut')[0].missing)
+  for (const i of lost) assert.notEqual(hits(i), '0')
 })
 keeps('more to build after the rest', ({towns}) => { towns.order.push('farm') })
 
@@ -280,6 +313,45 @@ keeps('homes and jobs', ({towns}) => {
   const born = worth(db), had = names.map(workers)
   assert.ok(go(20 * 60, () => names.every((n, i) => worth(db)[n].born > born[n].born && workers(n) >= Math.min(now.towns.workers, had[i] + 1))), 'and raise who is missing: ' + text(worth(db)))
 })
+
+// Two more towns come to a world that was begun with two: those two stay where they lie, with the walls
+// and holes, the stores, the people and the stumps they had, and the new ones are founded beside them.
+{
+  const stage = require('./fixtures/towns.cjs'), names = Object.keys(before), added = ['reef', 'moor'], why = 'two more towns: '
+  const from = Object.fromEntries(Object.entries(saved).map(([t, all]) => [t, all.map(copy)]))
+  assert.ok(from.town.every(t => t.gold + t.wood > 0) && from.felling.length && from.folk.length > 8, 'there are stores, people and stumps to lose')
+  from.town.forEach((t, i) => Object.assign(t, {gold: 311 + i, wood: 207 + i, warGold: 90 + i, warWood: 45 + i}))
+  from.townStock.push(...names.map((n, i) => ({key: `alpha/${n}/stock/metal`, roomId: 'alpha', town: 'alpha/' + n, resource: 'metal', amount: 17 + i, war: 5})))
+  const now = publish(({towns}) => stage.more(towns, ...added), from), {db, api} = now, sites = require(now.out + '/check/survey.js').townsOf(parseInt(from.town[0].plan)).map(t => t.site)
+  const hold = at => { for (const t of ['folk', 'town']) for (const {key} of from[t]) { const row = db[t].key.find(key); if (row) db[t].key.update({...row, nextAt: at}) } }
+  hold(clock + 60_000_000n)
+  const kept = [...tables, 'townStock', 'burden', 'npc'], theirs = r => added.some(n => (r.key + '/').startsWith(`alpha/${n}/`) || r.town === 'alpha/' + n || r.key.startsWith(`alpha/town:${n}#`))
+  const mine = t => text([...db[t].iter()].filter(r => !theirs(r)).sort((a, b) => a.key < b.key ? -1 : 1)), was = kept.map(mine)
+  const places = () => text(from.npcBody.map(b => { const {x, z} = db.npcBody.key.find(b.key); return [b.key, x, z] })), stood = places()
+  // One look by itself, before anybody acts or pays.
+  run(now, 0.5)
+  kept.forEach((t, i) => assert.ok(mine(t) === was[i], why + t + ' of the first two is as it was saved'))
+  assert.ok(places() === stood, why + 'everybody stands where they stood')
+  assert.deepEqual([...db.town.iter()].map(t => t.name), [...names, ...added])
+  // A player whose saved place is the middle of what is now a town comes back there, on its ground, and walks on.
+  const middle = {x: sites[2].x + sites[2].size / 2, z: sites[2].z + sites[2].size / 2}, a = now.client(who), at = c => { c.timestamp.microsSinceUnixEpoch = clock; return c }
+  api.leave(at({...a, connectionId: player.connectionId, sender: player.sender})); db.lastTile.identity.update({...db.lastTile.identity.find(who), ...middle})
+  const back = at(now.client(who)); api.joinRoom(back, {roomId: 'alpha', intent: 'resume'})
+  const me = () => db.player.identity.find(who), came = {...me()}
+  assert.ok(Math.hypot(came.x - middle.x, came.z - middle.z) < 12 && Math.abs(db.motion.identity.find(who).y - sites[2].base) < 1.5, why + 'a player comes back to where they were: ' + text([came, middle, db.motion.identity.find(who).y]))
+  for (let i = 1; i <= 40; i++) { clock += 50_000n; at(back); api.walkIntent(back, {sequence: i, mx: 1000, mz: 0}) }
+  assert.ok(Math.hypot(me().x - came.x, me().z - came.z) > 3, why + 'and walks on')
+  assert.ok([...db.chunk.iter()].filter(c => c.roomId === 'alpha').every(c => JSON.parse(c.payload).towns === 4), why + 'the ground they see is today\'s')
+  // Then all four go on: the damage is mended, and more goes up in each.
+  hold(clock)
+  run(now, 90)
+  const after = worth(db), mended = db.townWork.key.find(farm.key)
+  for (const n of names) for (const what of ['works', 'born', 'raids']) assert.ok(after[n][what] >= before[n][what], why + n + ' starts over')
+  assert.deepEqual([mended.missing, mended.hurt], [0, 0], why + 'the damage is mended')
+  assert.ok(db.townPlan.key.find(farm.key).blocks === from.townPlan.find(p => p.key === farm.key).blocks, why + 'to the blueprint it was built from')
+  for (const n of added) assert.ok(after[n].works > 1 && after[n].folk >= now.towns.start.workers && db.townStock.key.find(`alpha/${n}/stock/metal`)?.amount !== 17, `${why}${n} gets going: ${text(after[n])}`)
+  done.push('two more towns')
+}
 
 // Where a town lies, or what its blocks are, changed: founded again, with what a town starts with.
 function refounds(why, change, which) {

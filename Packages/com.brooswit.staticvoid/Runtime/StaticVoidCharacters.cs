@@ -10,7 +10,7 @@ namespace StaticVoid
     /// colours. Other players use kind "player", the room's creature kind
     /// "creature", the local player's first-person arms kind "viewmodel", and
     /// each NPC a spawn list placed its creature's kind "npc:NAME", else "npc"
-    /// (NpcKinds.For); a kind the set lacks keeps the engine's capsule or
+    /// (NpcKinds.For; a person's likeness is drawn as a person); a kind the set lacks keeps the engine's capsule or
     /// block, or shows no arms. Without Install nothing changes.
     public static class StaticVoidCharacters
     {
@@ -18,6 +18,9 @@ namespace StaticVoid
         /// The kind Find takes for a spawned NPC, keyed by its spawn key,
         /// whichever set kind draws it.
         public const string Npc = NpcKinds.Default;
+        /// The kind Find takes for a ridable, keyed by its row's key. The set
+        /// draws it with kind "ridable:" and its kind's name.
+        public const string Ridable = "ridable";
         /// The viewmodel draws on its own layer with its own camera so it never
         /// sinks into walls. The world camera stops drawing this layer.
         public const int ViewModelLayer = 31;
@@ -32,6 +35,7 @@ namespace StaticVoid
             if (material == null) material = Resources.Load<Material>("StaticVoidVoxel");
             Library = CharacterLibrary.Load(set, material);
             StaticVoidReplicatedMovement.CreateAvatar = CreateAvatar;
+            StaticVoidReplicatedMovement.DrawsTogether = DrawsTogether;
             if (hooked) return;
             hooked = true;
             StaticVoidSessionMenu.SessionStarted += (session, world) =>
@@ -56,6 +60,11 @@ namespace StaticVoid
             return c;
         }
 
+        /// Whether the set draws this creature and the ridable under it as one
+        /// rig (NpcKinds.Together); without it each keeps its own.
+        internal static bool DrawsTogether(string creature, string ridable) =>
+            Library != null && Library.Kind(NpcKinds.Prefix + NpcKinds.Together(creature, ridable)) != null;
+
         // StaticVoidReplicatedMovement places the returned object lift units
         // above the ground, so the character's feet go lift below it.
         static GameObject CreateAvatar(string kind, string key, float lift)
@@ -71,6 +80,7 @@ namespace StaticVoid
                 kind = NpcKinds.For(creature, name => library.Kind(name) != null);
                 shownAs = Npc;
             }
+            else if (kind.StartsWith(NpcKinds.RidablePrefix, StringComparison.Ordinal)) shownAs = Ridable;
             var k = library.Kind(kind);
             if (k == null) return null;
             var root = new GameObject();
@@ -82,7 +92,20 @@ namespace StaticVoid
             return root;
         }
 
-        internal static IEnumerable<KeyValuePair<string, VoxelCharacter>> Shown()
+        // The world as the hands of characters find it (StaticVoidHands).
+        static StreamedWorld grounded;
+        static StaticVoidHands.Ground ground;
+        internal static StaticVoidHands.Ground GroundOf(StreamedWorld world)
+        {
+            if (ground == null || grounded != world)
+            {
+                grounded = world;
+                ground = new StaticVoidHands.Ground { Columns = world.Column, Solid = world.IsSolid, Wall = world.WallHeight, Feet = world.TryFeet };
+            }
+            return ground;
+        }
+
+        internal static ICollection<KeyValuePair<string, VoxelCharacter>> Shown()
         {
             var gone = new List<string>();
             foreach (var pair in shown) if (pair.Value == null) gone.Add(pair.Key);
@@ -134,19 +157,21 @@ namespace StaticVoid
         readonly Dictionary<string, Seen> players = new Dictionary<string, Seen>();
         readonly Dictionary<string, uint> creatures = new Dictionary<string, uint>();
         readonly Dictionary<string, uint> npcs = new Dictionary<string, uint>();
+        readonly Dictionary<string, StaticVoidNpcState> walkers = new Dictionary<string, StaticVoidNpcState>();
         readonly Dictionary<VoxelCharacter, Vector3> last = new Dictionary<VoxelCharacter, Vector3>();
         readonly Dictionary<VoxelCharacter, float> speed = new Dictionary<VoxelCharacter, float>();
 
         // Install adds the driver and then sets its session, after OnEnable
         // has run, so Start binds it too.
         StaticVoidRoomSession bound;
-        void OnEnable() { Bind(); StaticVoidShots.Released += Release; }
+        void OnEnable() { Bind(); StaticVoidShots.Released += Release; uses.Happened += UseHappened; }
         void Start() { Bind(); }
         void OnDisable()
         {
             if (bound != null) Unbind(bound);
             bound = null;
             StaticVoidShots.Released -= Release;
+            uses.Happened -= UseHappened;
         }
 
         void Bind()
@@ -157,15 +182,19 @@ namespace StaticVoid
             bound.NpcsChanged += NpcsChanged;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
+            bound.LikenessesChanged += LikenessesChanged;
             bound.HitsChanged += HitsChanged;
             bound.SwingsChanged += SwingsChanged;
             bound.BlocksChanged += BlocksChanged;
             bound.AttacksChanged += AttacksChanged;
+            bound.RidablesChanged += RidablesChanged;
+            bound.UsesChanged += Apply;
             attackSeen.Clear();
             AttacksChanged(new StaticVoidAttackFrame { roomId = session.RoomId, rows = bound.Attacks, initial = true });
             blockSeq.Clear();
             foreach (var b in bound.Blocks ?? Array.Empty<StaticVoidBlock>()) if (!string.IsNullOrEmpty(b.identity)) blockSeq[b.identity] = b.seq;
             hitSeq.Clear();
+            knockdowns.Read(new StaticVoidHitFrame { rows = bound.Hits, initial = true }, Time.time);
             foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
             swingSeq.Clear();
             foreach (var w in bound.Swings) if (!string.IsNullOrEmpty(w.identity)) swingSeq[w.identity] = w.seq;
@@ -173,14 +202,41 @@ namespace StaticVoid
             carriers.Clear();
             Carried(bound.Items);
             NpcsChanged(new StaticVoidNpcFrame { roomId = session.RoomId, rows = session.Npcs });
+            ridden.Clear();
+            RidablesChanged(new StaticVoidRidableFrame { roomId = session.RoomId, rows = session.Ridables });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
+            Apply(new StaticVoidUseFrame { roomId = session.RoomId, rows = session.Uses, initial = true });
         }
 
         void Unbind(StaticVoidRoomSession s)
         {
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
-            s.AttacksChanged -= AttacksChanged;
+            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged; s.UsesChanged -= Apply;
+            s.LikenessesChanged -= LikenessesChanged;
+        }
+
+        // A ridable's own hurt, like an NPC's, and the way it faces standing.
+        readonly Dictionary<string, (int health, Vector3 face)> ridden = new Dictionary<string, (int, Vector3)>();
+        void RidablesChanged(StaticVoidRidableFrame frame)
+        {
+            var before = new Dictionary<string, (int health, Vector3 face)>(ridden);
+            ridden.Clear();
+            foreach (var row in frame?.rows ?? Array.Empty<StaticVoidRidable>())
+            {
+                if (string.IsNullOrEmpty(row.key)) continue;
+                ridden[row.key] = (row.health, new Vector3((float)row.fx, 0, (float)row.fz));
+                if (!before.TryGetValue(row.key, out var was) || row.health >= was.health || row.health <= 0) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Ridable, row.key);
+                if (c != null && !IsReaction(c.State)) c.Play("hurt");
+            }
+        }
+
+        // The rig of what somebody rides, when it is drawn apart from them.
+        VoxelCharacter Mount(string rider, out StaticVoidRidableKind kind)
+        {
+            kind = default(StaticVoidRidableKind);
+            return bound != null && bound.TryRidden(rider, out var row, out kind) ? StaticVoidCharacters.Find(StaticVoidCharacters.Ridable, row.key) : null;
         }
 
         // An NPC whose health dropped (and is still standing) plays hurt,
@@ -192,11 +248,28 @@ namespace StaticVoid
         {
             var present = new HashSet<string>();
             facing.Clear();
+            var previousKits = new Dictionary<string, StaticVoidNpcState>(walkers);
+            walkers.Clear();
             foreach (var row in frame?.rows ?? Array.Empty<StaticVoidNpcState>())
             {
                 if (string.IsNullOrEmpty(row.key)) continue;
                 present.Add(row.key);
-                if (row.walks) facing[StaticVoidCharacters.Npc + "\n" + row.key] = new Vector3((float)row.fx, 0, (float)row.fz);
+                if (row.walks)
+                {
+                    facing[StaticVoidCharacters.Npc + "\n" + row.key] = new Vector3((float)row.fx, 0, (float)row.fz);
+                    walkers[row.key] = row;
+                }
+                // The active-kit view can change before the first climb step.
+                var changed = !previousKits.TryGetValue(row.key, out var oldKit) || oldKit.activeKit != row.activeKit || oldKit.kitDisarmed != row.kitDisarmed;
+                var avatar = StaticVoidCharacters.Find(StaticVoidCharacters.Npc, row.key);
+                if (changed && avatar != null)
+                {
+                    if (carriers.TryGetValue(row.key, out var gear)) avatar.Apply(LookOfNpc(row.key, gear));
+                    else if (row.activeKit != 0 || row.kitDisarmed || oldKit.activeKit != 0 || oldKit.kitDisarmed)
+                    {
+                        avatar.Apply(LookOfNominalNpc(row));
+                    }
+                }
                 bool known = npcs.TryGetValue(row.key, out var before);
                 npcs[row.key] = row.health;
                 if (!known || row.health >= before || row.health == 0) continue;
@@ -212,6 +285,20 @@ namespace StaticVoid
         // appeared: one that dropped everything shows nothing, not its kind's
         // items again. The server owns an NPC's item as "npc:KEY".
         readonly Dictionary<string, List<KeyValuePair<string, string>>> carriers = new Dictionary<string, List<KeyValuePair<string, string>>>();
+        CharacterLook LookOfNominalNpc(StaticVoidNpcState row)
+        {
+            var library = StaticVoidCharacters.Library;
+            var k = library?.Kind(NpcKinds.For(row.creature, name => library.Kind(name) != null));
+            var look = CharacterLook.FromKind(k);
+            if (row.activeKit != 0) { look.mainHand = look.offHand = string.Empty; look.grip = 1; }
+            if (row.kitDisarmed) look.drawn = false;
+            return look;
+        }
+        CharacterLook LookOfNpc(string key, List<KeyValuePair<string, string>> carried)
+        {
+            walkers.TryGetValue(key, out var npc);
+            return CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items, npc.activeKit, !npc.kitDisarmed);
+        }
         void Carried(StaticVoidItemsFrame frame)
         {
             const string npc = "npc:";
@@ -283,10 +370,40 @@ namespace StaticVoid
                 c.Apply(StaticVoidCharacters.LookFor(p, bound));
                 c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
             }
+            if (bound != null) uses.Carried(bound.Identity, frame?.items);
             Carried(frame);
             foreach (var pair in carriers)
                 StaticVoidCharacters.Find(StaticVoidCharacters.Npc, pair.Key)
-                    ?.Apply(CharacterLook.FromCarried(pair.Value, StaticVoidCharacters.Library?.items));
+                    ?.Apply(LookOfNpc(pair.Key, pair.Value));
+            DressAll();
+        }
+
+        // A likeness carries nothing. It shows what the one it is of does, for
+        // as long as it is there.
+        void LikenessesChanged(StaticVoidLikenessesFrame frame) => DressAll();
+        void DressAll()
+        {
+            foreach (var row in bound != null ? bound.Likenesses : Array.Empty<StaticVoidLikeness>())
+            {
+                if (string.IsNullOrEmpty(row.key) || string.IsNullOrEmpty(row.of)) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Npc, row.key);
+                if (c != null) Dress(c, row.of);
+            }
+        }
+
+        void Dress(VoxelCharacter c, string of)
+        {
+            const string npc = "npc:", player = "player:";
+            if (of.StartsWith(npc, StringComparison.Ordinal))
+            {
+                if (carriers.TryGetValue(of.Substring(npc.Length), out var carried))
+                    c.Apply(LookOfNpc(of.Substring(npc.Length), carried));
+                return;
+            }
+            if (!of.StartsWith(player, StringComparison.Ordinal)) return;
+            var id = of.Substring(player.Length);
+            foreach (var p in latest?.players ?? Array.Empty<StaticVoidPlayerState>())
+                if (p.identity == id) { c.Apply(StaticVoidCharacters.LookFor(p, bound)); return; }
         }
 
         // A new reaction (a new row, or its seq went up) plays once. Rows
@@ -296,6 +413,7 @@ namespace StaticVoid
         void HitsChanged(StaticVoidHitFrame frame)
         {
             if (frame == null) return;
+            knockdowns.Read(frame, Time.time);
             var rows = frame.rows ?? Array.Empty<StaticVoidHitState>();
             var present = new HashSet<string>();
             foreach (var h in rows)
@@ -311,7 +429,9 @@ namespace StaticVoid
                 if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
                 if ((h.cause == "bash" || h.cause == "kick") && !string.IsNullOrEmpty(h.by))
                 {
-                    var attacker = StaticVoidCharacters.Find(StaticVoidCharacters.Player, h.by);
+                    // by: a player's identity, or "npc:" and an NPC's key.
+                    bool npc = h.by.StartsWith("npc:", StringComparison.Ordinal);
+                    var attacker = StaticVoidCharacters.Find(npc ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player, npc ? h.by.Substring(4) : h.by);
                     if (attacker != null) attacker.Play(attacker.Has(h.cause) ? h.cause : "attack");
                 }
             }
@@ -343,6 +463,34 @@ namespace StaticVoid
             foreach (var key in gone) swingSeq.Remove(key);
         }
 
+        /// Where every character's latest use of an item stands: the item in
+        /// the off hand of each one using one, moved as it is drunk, read,
+        /// thrown or put down.
+        public void Apply(StaticVoidUseFrame frame)
+        {
+            uses.Uses(frame);
+            if (bound != null) uses.Carried(bound.Identity, bound.Items?.items);
+        }
+
+        readonly UseEvents uses = new UseEvents();
+        void UseHappened(UseEvent e)
+        {
+            var c = !e.by.StartsWith("player:", StringComparison.Ordinal) ? StaticVoidCharacters.Find(StaticVoidCharacters.Npc, e.by.Substring(e.by.IndexOf(':') + 1))
+                : bound != null ? StaticVoidCombatSounds.PlayerNamed(bound, e.by) : null;
+            if (c != null) PlayUse(c, e);
+            Used?.Invoke(e);
+        }
+
+        /// One step of using an item, for the first-person view model.
+        public static event Action<UseEvent> Used;
+
+        internal static void PlayUse(VoxelCharacter c, UseEvent e)
+        {
+            if (e.kind == UseEvent.Cast) c.CastItem(e.def, e.motion, e.cast);
+            else if (e.kind == UseEvent.Use) c.UseItem(e.def, e.motion, e.recover);
+            else if (e.kind == UseEvent.Broken) c.EndUse();
+        }
+
         /// A confirmed melee swing, for the first-person view model.
         public static event Action<StaticVoidSwing> SwingConfirmed;
 
@@ -361,6 +509,17 @@ namespace StaticVoid
                 bool known = attackSeen.TryGetValue(a.key, out var before);
                 attackSeen[a.key] = (a.seq, a.phase);
                 if (known && before.seq == a.seq && before.phase == a.phase) continue;
+                // Up on one that fights with its own weapon, that is what draws
+                // back and looses, for the player it carries here too.
+                var riding = default(StaticVoidRidableKind);
+                var mount = a.target == "creature" ? null : Mount((a.target == "npc" ? "npc:" : "player:") + a.who, out riding);
+                if (mount != null && !string.IsNullOrEmpty(riding.weapon))
+                {
+                    var its = a;
+                    its.target = StaticVoidCharacters.Ridable;
+                    PlayAttack(mount, its, known && before.seq == a.seq, frame.initial, bound);
+                    continue;
+                }
                 var c = StaticVoidCharacters.Find(AttackKind(a), a.who);
                 if (c != null) PlayAttack(c, a, known && before.seq == a.seq, frame.initial, bound);
             }
@@ -407,6 +566,7 @@ namespace StaticVoid
                     else c.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
                     break;
                 case "cancel":
+                case "loaded":
                     c.EndWindUp();
                     break;
                 case "strike":
@@ -450,7 +610,7 @@ namespace StaticVoid
         internal static bool IsReaction(string state) => state == "flinch" || state == "stagger" || state == "knockdown";
 
         // flinch, stagger or knockdown (held down for its duration), or hurt on
-        // a rig without that clip. A shove with no reaction (a kick) is a hurt.
+        // a rig without that clip. An older server's shove with no reaction is a hurt.
         static void PlayReaction(VoxelCharacter c, string state, float seconds)
         {
             if (IsReaction(state) && c.Has(state)) c.Play(state, state == "knockdown" ? seconds : 0);
@@ -497,6 +657,7 @@ namespace StaticVoid
                 c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
                 if (known && p.health < was.health && p.health > 0 && !IsReaction(c.State)) c.Play("hurt");
             }
+            DressAll();
             var swinger = CharacterEvents.ConfirmedSwing(steps, creatureHit);
             if (swinger == null) return;
             // A sweep's own swing (SwingsChanged) already shows it.
@@ -542,7 +703,15 @@ namespace StaticVoid
                     if (e != null && e.roomId == id) c.SetDead(e.health == 0);
             }
             else if (kind == StaticVoidCharacters.Npc && carriers.TryGetValue(id, out var carried))
-                c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
+                c.Apply(LookOfNpc(id, carried));
+            else if (kind == StaticVoidCharacters.Npc)
+            {
+                if (walkers.TryGetValue(id, out var npc) && (npc.activeKit != 0 || npc.kitDisarmed))
+                    c.Apply(LookOfNominalNpc(npc));
+                if (bound != null)
+                    foreach (var row in bound.Likenesses)
+                        if (row.key == id && !string.IsNullOrEmpty(row.of)) Dress(c, row.of);
+            }
         }
 
         // A player's crouch, and the start of a jump, from their motion row.
@@ -552,9 +721,57 @@ namespace StaticVoid
             if (session == null || !key.StartsWith(StaticVoidCharacters.Player + "\n")) return;
             if (!session.TryMotion(key.Substring(key.IndexOf('\n') + 1), out var row)) return;
             c.SetCrouching(row.crouch);
+            c.SetSliding(row.ride == StaticVoidMovementState.GroundSlide && row.vy == 0);
             airborne.TryGetValue(c, out var was);
-            if (row.vy > 0 && !was) c.Play("jump");
+            if (row.vy > 0 && !was && !StaticVoidWalk.Climbing(row.grip % 16)) c.Play("jump");
             airborne[c] = row.vy != 0;
+        }
+
+        // Everybody else's hands and feet on walls, ledges and climbs
+        // (StaticVoidGrasp), NPCs' too, but for those who are knocked down.
+        readonly Dictionary<VoxelCharacter, StaticVoidGrasp> hands = new Dictionary<VoxelCharacter, StaticVoidGrasp>();
+        readonly StaticVoidKnockdowns knockdowns = new StaticVoidKnockdowns();
+
+        // After every character has been moved (Update) and posed by its clips.
+        void LateUpdate()
+        {
+            var world = session != null ? session.world : null;
+            if (world == null) return;
+            var ground = StaticVoidCharacters.GroundOf(world);
+            foreach (var pair in StaticVoidCharacters.Shown())
+            {
+                var c = pair.Value;
+                var root = c.transform.parent;
+                if (root == null) continue;
+                var npc = pair.Key.StartsWith(StaticVoidCharacters.Npc + "\n");
+                if (!npc && !pair.Key.StartsWith(StaticVoidCharacters.Player + "\n")) continue;
+                var id = pair.Key.Substring(pair.Key.IndexOf('\n') + 1);
+                var row = default(StaticVoidMotionState);
+                var walker = default(StaticVoidNpcState);
+                if (npc ? !walkers.TryGetValue(id, out walker) : !session.TryMotion(id, out row)) continue;
+                hands.TryGetValue(c, out var its);
+                // A town's worth of them on the ground costs nothing.
+                if (npc && walker.grip == 0 && walker.rideWall == 0 && (its == null || its.Hands.Idle)) { its?.Hands.Reset(); continue; }
+                if (its == null) hands[c] = its = new StaticVoidGrasp();
+                var forward = world.transform.InverseTransformDirection(root.forward);
+                forward.y = 0;
+                forward = forward.normalized;
+                var feet = world.transform.InverseTransformPoint(c.transform.position);
+                // An NPC's row holds on to nothing with its hands full.
+                if (npc) its.Follow(ground, walker, StaticVoidGrasp.Able(walker.health, true, knockdowns.Down("npc", id, Time.time)), feet, forward, Time.deltaTime);
+                else its.Follow(ground, row, StaticVoidGrasp.Able(players.TryGetValue(id, out var player) ? player.health : 1,
+                    !session.TryStance(id, out var stance) || stance.handsFree, knockdowns.Down("player", id, Time.time)), feet, forward, Time.deltaTime);
+                its.Hands.Pose(c.Bone, world.transform);
+            }
+            if (hands.Count > StaticVoidCharacters.Shown().Count) Forget();
+        }
+
+        // Hands of characters that are gone.
+        void Forget()
+        {
+            var gone = new List<VoxelCharacter>();
+            foreach (var c in hands.Keys) if (c == null) gone.Add(c);
+            foreach (var c in gone) hands.Remove(c);
         }
 
         void Update()
@@ -577,9 +794,15 @@ namespace StaticVoid
                 speed.TryGetValue(c, out var s);
                 s = Mathf.Lerp(s, v, 1 - Mathf.Exp(-dt * 10));
                 speed[c] = s;
-                c.Speed = s;
+                // In a saddle of its own it is the one below that walks.
+                var colon = pair.Key.IndexOf('\n');
+                var type = pair.Key.Substring(0, colon);
+                var id = pair.Key.Substring(colon + 1);
+                c.Speed = (type == StaticVoidCharacters.Player || type == StaticVoidCharacters.Npc) && Mount(type + ":" + id, out _) != null ? 0 : s;
                 Vector3 face = moved;
-                if (moved.sqrMagnitude < 1e-6f && facing.TryGetValue(pair.Key, out var way))
+                if (moved.sqrMagnitude < 1e-6f && type == StaticVoidCharacters.Ridable && ridden.TryGetValue(id, out var beast))
+                    face = root.parent != null ? root.parent.TransformDirection(beast.face) : beast.face;
+                else if (moved.sqrMagnitude < 1e-6f && facing.TryGetValue(pair.Key, out var way))
                     face = root.parent != null ? root.parent.TransformDirection(way) : way;
                 else if (moved.sqrMagnitude < 1e-6f && viewer.HasValue && (pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n")
                                                                        || pair.Key.StartsWith(StaticVoidCharacters.Npc + "\n")))
@@ -587,6 +810,9 @@ namespace StaticVoid
                     face = viewer.Value - at;
                     face.y = 0;
                 }
+                // One on a ledge faces it, however it got there.
+                if (hands.TryGetValue(c, out var its) && its.Hands.Holding(out var ledge))
+                    face = root.parent != null ? root.parent.TransformDirection(ledge) : ledge;
                 if (face.sqrMagnitude > 1e-6f)
                     root.rotation = Quaternion.Slerp(root.rotation, Quaternion.LookRotation(face), 1 - Mathf.Exp(-dt * 12));
             }
@@ -636,6 +862,7 @@ namespace StaticVoid
             StaticVoidCharacterDriver.Shot += Shoot;
             StaticVoidCharacterDriver.BlockConfirmed += Blocked;
             StaticVoidCharacterDriver.AttackChanged += Attacks;
+            StaticVoidCharacterDriver.Used += Used;
             session.WindUpSent += WindUpSent;
             session.CancelSent += CancelSent;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
@@ -651,6 +878,7 @@ namespace StaticVoid
                 session.WindUpSent -= WindUpSent; session.CancelSent -= CancelSent;
             }
             StaticVoidCharacterDriver.AttackChanged -= Attacks;
+            StaticVoidCharacterDriver.Used -= Used;
             StaticVoidCharacterDriver.Swung -= Swing;
             StaticVoidCharacterDriver.SwingConfirmed -= Sweep;
             StaticVoidCharacterDriver.Shot -= Shoot;
@@ -675,6 +903,12 @@ namespace StaticVoid
             if (arms != null && session != null && block.identity == session.Identity) arms.Jolt(StaticVoidCharacterDriver.BlockHitState);
         }
 
+        // An item I use: itself in my off hand, and the hand back as it was.
+        void Used(UseEvent e)
+        {
+            if (arms != null && session != null && e.by == CombatEvents.Player(session.Identity)) StaticVoidCharacterDriver.PlayUse(arms, e);
+        }
+
         void Sweep(StaticVoidSwing swing)
         {
             if (arms != null && session != null && swing.identity == session.Identity)
@@ -685,23 +919,23 @@ namespace StaticVoid
         }
 
         // The press shows in view at once, before the server's row arrives:
-        // drawn back toward the side the last confirmed attack said, for as
-        // long as the drawn weapon's wind-up runs (its swing timing, else the
-        // last confirmed wind-up). During a wind-up or a swing the press is
+        // drawn back toward the side after the last confirmed attack's, for as
+        // long as the wind-up of the weapon that cuts from there runs (its swing
+        // timing, else its last confirmed wind-up). During a wind-up or a swing the press is
         // buffered, and the server's row says when its wind-up begins, so
         // nothing is predicted then. Only on a server that sends attack rows.
         bool predicted;
-        float predictedAt, lastWindup = .2f, lastArc = 90;
-        bool nextRightToLeft = true;
+        float predictedAt;
+        readonly StaticVoidNextCut next = new StaticVoidNextCut();
         uint ownSeq;
-        string ownPhase, ownWeapon;
+        string ownPhase;
         const float PredictionTimeout = .6f;
         void WindUpSent(uint sequence)
         {
             if (arms == null || session == null || !session.AttacksSeen || arms.Swinging || arms.WindingUp) return;
-            float windup = lastWindup;
-            if (!string.IsNullOrEmpty(ownWeapon) && session.TryMeleeTiming(ownWeapon, out var t)) windup = t.WindupSeconds;
-            arms.WindUp(lastArc, nextRightToLeft, windup);
+            float windup = next.WindupSeconds;
+            if (next.Weapon.Length > 0 && session.TryMeleeTiming(next.Weapon, out var t)) windup = t.WindupSeconds;
+            arms.WindUp(next.Arc, next.RightToLeft, windup);
             predicted = true;
             predictedAt = Time.unscaledTime;
         }
@@ -725,15 +959,12 @@ namespace StaticVoid
                 if (a.target != "player" || a.who != session.Identity) continue;
                 bool same = a.seq == ownSeq;
                 if (same && a.phase == ownPhase) continue;
+                if (same && a.phase == "cancel" && a.side != "shot" && (ownPhase == "windup" || ownPhase == "release")) next.Dropped();
                 ownSeq = a.seq; ownPhase = a.phase;
-                if (a.arc > 0) lastArc = (float)a.arc;
-                if (a.windup > 0) lastWindup = (float)(a.windup / 1e6);
-                if (!string.IsNullOrEmpty(a.weapon)) ownWeapon = a.weapon;
                 if (a.phase == "windup" || a.phase == "release")
                 {
                     bool rightToLeft = a.side != "lr";
-                    // The swing after this one goes the other way.
-                    nextRightToLeft = !rightToLeft;
+                    if (a.side != "shot") next.Saw(a.side, a.weapon, (float)a.arc, (float)(a.windup / 1e6));
                     if (same) arms.WindUpSide(rightToLeft);
                     else if (predicted && a.delay <= 0)
                     {
@@ -745,7 +976,7 @@ namespace StaticVoid
                     else arms.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
                     predicted = false;
                 }
-                else if (a.phase == "cancel") { predicted = false; arms.EndWindUp(); }
+                else if (a.phase == "cancel" || a.phase == "loaded") { predicted = false; arms.EndWindUp(); }
             }
         }
 
@@ -779,6 +1010,21 @@ namespace StaticVoid
             bob += dt * speed * 2.2f;
             var sway = Mathf.Min(speed / 4f, 1f);
             arms.transform.localPosition = offset + new Vector3(Mathf.Sin(bob) * .012f, Mathf.Abs(Mathf.Cos(bob)) * .015f, 0) * sway;
+            Reach();
+        }
+
+        // The hands on the wall, the ledge or the climb itself, over the clips.
+        readonly StaticVoidHands hands = new StaticVoidHands();
+        StaticVoidFirstPerson walker;
+        void Reach()
+        {
+            if (walker == null) walker = GetComponent<StaticVoidFirstPerson>();
+            var world = session != null ? session.world : null;
+            if (world == null || walker == null || !walker.TryBody(out var body, out var feet, out var walls, out var able)) { hands.Reset(); return; }
+            var forward = world.transform.InverseTransformDirection(transform.right);
+            hands.Follow(StaticVoidCharacters.GroundOf(world), new StaticVoidHands.Body { x = body.x, z = body.z, y = body.y, vy = body.vy, crouch = body.crouch,
+                grip = body.grip, able = able, walls = walls, slides = walker.Slides, feet = feet, forward = new Vector3(-forward.z, 0, forward.x).normalized }, Time.deltaTime);
+            hands.View(arms.Bone, world.transform);
         }
     }
 }

@@ -10,7 +10,17 @@
 //   5. a soldier with a foe right in the door, as near as two bodies come: they
 //      hit them, and their next foe behind the wall beside it as well;
 //   6. two who meet over one step of a stair with room for one: one goes back off
-//      it, the other gets by, and both go on.
+//      it, the other gets by, and both go on;
+//   7. three at the head of a stair with room for one, the lowest over its top
+//      step: whatever way each is bound and whoever came to town first, they are
+//      off it within half a minute, on their own feet.
+//   8. somebody at rest on the one step out of a door, with others beside them, and
+//      one inside bound past the jamb: the one at rest leaves that step, and the
+//      other is out within seconds.
+//   9. somebody over the top step of a stair, held up by the edge of the landing, which
+//      somebody else has: down they go;
+//  10. somebody who came down on somebody's head, with one more in the way they would slip
+//      off by: they get off it by another side.
 // Every tick nobody is nearer to anybody on their floor than two bodies are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 'use strict'
@@ -204,6 +214,72 @@ function town(name, change) {
     assert.equal(stayed, 0, 'never both out of the way at once')
     said.push(which + ' of two on one step went back ' + off.toFixed(1) + ', and the other was by and both at something in ' + time + ' s')
   }
+
+  // ---- 7. Three at the head of the stair ----
+  // One on the step, one behind them and one before them over its lower edge, as near as bodies come.
+  // Whoever has their feet over that edge is still on the step and finds a way from it.
+  const on = (k, side) => ({x: step.x + k * dx + side * dz, z: step.z + k * dz + side * dx, y: step.y + Math.max(-0.5, Math.min(0.5, k))})
+  const turns = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+  let slowest = 0, tried = 0
+  for (const [i, goals] of [[start, null, top], [start, start, top], [start, top, start], [top, null, start]].entries()) for (const [j, order] of turns.entries()) {
+    const trio = order.map(k => workers[k]), off = (i + j) % 2 ? 0.955 : 0.9
+    // With a player in sight they take ten looks a second and otherwise one, each worth as long a walk.
+    const near = i % 2 === 0, most = near ? 0.6 : 4.2; stand(0, near ? {x: step.x + 60, z: step.z} : {x: 300, z: 300})
+    workers.forEach((f, k) => put(f, {x: 200 + 2 * k, z: 200, y: 0}))
+    trio.forEach((f, k) => {
+      const along = off + [0.514, 0, -0.514][k], goal = goals[k]
+      put(f, on(along, k === 1 ? -0.17 : 0.17), goal ? {job: 'gate'} : {}); if (!goal) return
+      const c = {x: Math.round(on(along, 0).x), z: Math.round(on(along, 0).z)}; c.y = standAt(ground, c.x, c.z, on(along, 0).y) ?? step.y
+      T.db.route.insert({key: f.key, roomId: 'alpha', legs: JSON.stringify(findPath(ground, c, [goal]).flatMap(l => [l.x, l.z, l.y, l.move]))})
+    })
+    let was = trio.map(f => ({...body(f)}))
+    const clear = () => trio.every(f => Math.hypot(body(f).x - step.x, body(f).z - step.z) > 2.5)
+    const time = run(30, () => {
+      const is = trio.map(f => ({...body(f)}))
+      is.forEach((b, k) => assert.ok(Math.hypot(b.x - was[k].x, b.z - was[k].z) < most && Math.abs(b.y - was[k].y) < (near ? 1.1 : 4.1), 'on their own feet: ' + [was[k].x, was[k].z, was[k].y, 'to', b.x, b.z, b.y]))
+      was = is; return clear()
+    })
+    assert.ok(clear(), 'three at the head of a stair are stuck: ' + JSON.stringify([i, order, trio.map(f => [folkOf(f).job, body(f).x, body(f).z, body(f).y])]))
+    slowest = Math.max(slowest, time); tried++
+  }
+  stand(0, {x: 300, z: 300})
+  said.push('three at the head of a stair, ' + tried + ' ways, all off it within ' + slowest + ' s')
+
+  // ---- 9. Over the top step ----
+  // The edge of the landing holds them up to a third of a cell over the stair, which is the one way they have.
+  const last = up.findIndex((q, i) => i > n && up[i + 1] && q.y < up[i + 1].y && up[i + 1].y - q.y < 0.6 && standAt(ground, up[i + 1].x, up[i + 1].z, up[i + 1].y) === up[i + 1].y && !ground.columns(up[i + 1].x, up[i + 1].z).spans.some(s => s.ramp && Math.abs(s.hi - up[i + 1].y) < 1.1))
+  assert.ok(last > 0, 'a stair with a landing')
+  const head = up[last], landing = up[last + 1], [hx, hz] = [landing.x - head.x, landing.z - head.z], still = {nextAt: T.now() + 9_000_000_000n}
+  const beside = []
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (standAt(ground, head.x + i, head.z + j, landing.y) === landing.y) beside.push({x: head.x + i, z: head.z + j, y: landing.y})
+  let longest = 0
+  for (const near of [true, false]) for (const k of [0.25, 0.35, 0.45]) {
+    stand(0, near ? {x: head.x + 60, z: head.z} : {x: 300, z: 300})
+    workers.forEach((f, i) => { put(f, {x: 200 + 2 * i, z: 200, y: 0}); T.db.folk.key.update({...folkOf(f), ...still}) })
+    const [who, ...others] = workers; assert.ok(beside.length <= others.length)
+    beside.forEach((p, i) => put(others[i], {...p, x: p.x + 0.15 * hx, z: p.z + 0.15 * hz}, still))
+    put(who, {x: head.x + k * hx, z: head.z + k * hz, y: landing.y})
+    const down = () => body(who).y < landing.y - 1.5, time = run(20, down)
+    assert.ok(down(), 'stuck over the top step of a stair: ' + JSON.stringify([k, folkOf(who).job, folkOf(who).tries, body(who).x - head.x, body(who).z - head.z, body(who).y - landing.y]))
+    longest = Math.max(longest, time)
+  }
+  said.push('from the edge of a taken landing down its stair within ' + longest + ' s')
+
+  // ---- 10. On somebody's head ----
+  const [low, high, by] = workers, spot = start; longest = 0
+  for (const crouch of [false, true]) for (const near of [true, false]) {
+    stand(0, near ? {x: spot.x + 60, z: spot.z} : {x: 300, z: 300})
+    workers.forEach((f, i) => { put(f, {x: 200 + 2 * i, z: 200, y: 0}); T.db.folk.key.update({...folkOf(f), ...still}) })
+    put(low, spot, still); T.db.npcBody.key.update({...body(low), crouch})
+    put(by, {...spot, x: spot.x - 0.65}, still)
+    const y = spot.y + (crouch ? 0.9 : 1.8) + 1 / 8192
+    put(high, {x: spot.x - 1 / 64, z: spot.z, y}); T.db.npcBody.key.update({...body(high), vy: -1 / 4096})
+    const off = () => body(high).y < y - 0.5, time = run(15, off)
+    assert.ok(off(), 'still on their head: ' + JSON.stringify([crouch, near, body(high).x - spot.x, body(high).z - spot.z, body(high).y - spot.y]))
+    longest = Math.max(longest, time)
+  }
+  stand(0, {x: 300, z: 300})
+  said.push('off the head of somebody within ' + longest + ' s')
 }
 {
   const T = town('two', pack => {
@@ -252,5 +328,32 @@ function town(name, change) {
     assert.equal(swings, 1, what + ': by the first swing')
     said.push('a foe ' + what + ' hit from ' + d.toFixed(2) + ' off after ' + time + ' s')
   }
+
+  // ---- 8. On the doorstep ----
+  // Whoever comes out goes past the jamb by that step: beside it is as near as they get to it while somebody
+  // is on it, and the jamb is between there and the rest of their way. A soldier at rest there makes way, off that
+  // step, and does not just wander off it some time.
+  const broke = () => T.db.town.key.update({...T.db.town.key.find('alpha/ember'), gold: 0, wood: 0}) // or whoever comes out finds work inside
+  let longest = 0
+  for (const [cell, mate] of [doors[0], [...doors[0]].reverse()]) for (const near of [true, false]) {
+    const side = {x: cell.x - mate.x, z: cell.z - mate.z}
+    const spot = (k, s) => { const x = cell.x - k * cell.dx + s * side.x, z = cell.z - k * cell.dz + s * side.z; return {x, z, y: floor(Math.round(x), Math.round(z))} }
+    aside(); put(foe, {x: 400, z: 400, y: 0}, never); stand(0, near ? {x: cell.x + 60, z: cell.z} : {x: 300, z: 300})
+    const [who, ...rest] = workers, idle = {job: 'rest', nextAt: T.now() + 9_000_000_000n}
+    for (const f of workers) T.db.folk.key.update({...folkOf(f), nextAt: idle.nextAt})
+    put(fighter, spot(0.94, -0.05), idle); [[1, -1], [2, -1]].forEach(([k, s], n) => put(rest[n], spot(k, s), idle))
+    broke(); put(who, spot(0.38, 0.17), {job: 'gate', tries: 4, legAt: T.now()})
+    const path = [[0, 0], [1, 0], [1, 1], [1, 2], [1, 3], [1, 4]].map(([k, s]) => spot(k, s))
+    assert.ok(path.every(p => !solid(Math.round(p.x), p.y + 0.5, Math.round(p.z)) && Math.abs(p.y - path[0].y) < 0.6), 'a way past the jamb')
+    T.db.route.insert({key: who.key, roomId: 'alpha', legs: JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, 'walk']))})
+    const past = () => (body(who).x - cell.x) * side.x + (body(who).z - cell.z) * side.z > 1.5
+    const step = {...body(fighter)}
+    let made = false
+    const time = run(20, () => { broke(); made ||= folkOf(fighter).job === 'aside' && Math.hypot(body(fighter).x - step.x, body(fighter).z - step.z) > 0.7; return past() })
+    assert.ok(made, 'whoever rests on the doorstep makes way')
+    assert.ok(past(), 'out by the doorstep that somebody rests on: ' + JSON.stringify([who, fighter].map(f => [folkOf(f).job, body(f).x, body(f).z])))
+    longest = Math.max(longest, time)
+  }
+  said.push('out past a soldier at rest on the doorstep within ' + longest + ' s')
 }
 console.log('PASS ' + said.join('; '))

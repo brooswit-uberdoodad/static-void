@@ -27,13 +27,22 @@ namespace StaticVoid
         /// face. Empty for a flat tile. rgb colours the cube's faces. A block
         /// with boxes is drawn as those instead, from the bottom of its cube
         /// (a table, a rack). It still stops people as the whole cube, so the
-        /// boxes should reach its sides and its top.
+        /// boxes should reach its sides and its top. "beam" is a bar through
+        /// the middle of its cube.
         public string shape;
         public int height, rgb;
+        /// Optional different material on the top of a full block, e.g. finished flooring.
+        public int capRgb;
+        /// Optional game-defined terrain material, from paid town surface records.
+        public int terrainPaint;
         /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
         /// (walk.ts climbFaces), drawn in climbRgb (0: a darker rgb).
         public string[] climb;
         public int climbRgb;
+        /// A block's ledge, and what a beam is. Drawn plain in rgb, unless it
+        /// has boxes: those are then all of it, and reach as far as it does.
+        public TileLedge ledge;
+        public TileBeam beam;
     }
     [Serializable] public sealed class WorldCatalog
     {
@@ -57,7 +66,7 @@ namespace StaticVoid
     }
     [Serializable] public sealed class ChunkData
     {
-        public int format, cx, cz;
+        public int format, cx, cz, natural;
         public long seed;
         public string roomId;
         public float[] heights;
@@ -87,7 +96,7 @@ namespace StaticVoid
     // Receive only complete SDK frames; the server chooses all vertices,
     // placements, rotations and building tiles. The seed only names the world:
     // this client never generates anything from it.
-    public sealed partial class StreamedWorld : MonoBehaviour
+    public sealed partial class StreamedWorld : MonoBehaviour, IWalkTerrain
     {
         [Serializable] sealed class Frame
         {
@@ -137,12 +146,20 @@ namespace StaticVoid
         // Keep ownership of the generated mesh, not a potentially reassigned sharedMesh.
         readonly Dictionary<Vector2Int,(GameObject tile, Mesh mesh, Mesh cubes)> cache =
             new Dictionary<Vector2Int,(GameObject, Mesh, Mesh)>();
+        // A chunk's ground as drawn, where floors lie in it (GroundCut).
+        readonly Dictionary<Vector2Int,Mesh> cuts = new Dictionary<Vector2Int,Mesh>();
+        // Every floor on screen, by the height of its top: a tower's, a building's, a town's.
+        readonly HashSet<(int x, int y, int z)> floors = new HashSet<(int, int, int)>();
+        // Chunks whose ground is to be drawn again.
+        readonly HashSet<Vector2Int> recut = new HashSet<Vector2Int>();
         // Heights of the resident chunks, so players and creatures stand on the ground.
         readonly Dictionary<Vector2Int,float[]> heights = new Dictionary<Vector2Int,float[]>();
         // Cells under each resident chunk's solid tiles, as the world server
         // counts them for walking (network/world/survey.ts solidCells). A
         // footprint can reach into a neighbouring chunk.
         readonly Dictionary<Vector2Int,HashSet<Vector2Int>> solids = new Dictionary<Vector2Int,HashSet<Vector2Int>>();
+        // How high the solid tiles over those cells stand on their ground.
+        readonly Dictionary<Vector2Int,Dictionary<Vector2Int,float>> walls = new Dictionary<Vector2Int,Dictionary<Vector2Int,float>>();
         // Towers over each resident chunk, for floor-aware walking: their
         // regions, and the spans of every cell that holds cubes
         // (network/world/survey.ts towersOf).
@@ -177,7 +194,7 @@ namespace StaticVoid
                 if (chunk == null || chunk.format != 2 || chunk.roomId != frame.roomId ||
                     chunk.catalog != catalogHash || chunk.heights?.Length != stride*stride ||
                     chunk.tiles == null || chunk.tiles.Length > Size*Size ||
-                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed || chunk.steep != frame.chunks[0].steep ||
+                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed || chunk.steep != frame.chunks[0].steep || chunk.natural != frame.chunks[0].natural ||
                     chunk.cx < cx-1 || chunk.cx > cx+1 || chunk.cz < cz-1 || chunk.cz > cz+1)
                     return false;
                 var key = new Vector2Int(chunk.cx,chunk.cz);
@@ -202,7 +219,8 @@ namespace StaticVoid
                         if (r == null || r.minX > r.maxX || r.minZ > r.maxZ ||
                             (r.IsTower && (Math.Abs(r.@base) > CubeLimit || r.storeys < 1 || r.storeyHeight < 1))) return false;
                 }
-                // A column holds flat tiles or cubes, never both, and one cube per cell.
+                // A column holds flat tiles or cubes, never both but for a floor
+                // in the ground under a flat tile, and one cube per cell.
                 if (chunk.cubes != null && chunk.cubes.Length > 0)
                 {
                     if (chunk.cubes.Length > Size*Size*64) return false;
@@ -211,7 +229,8 @@ namespace StaticVoid
                         if (c == null || !definitions.TryGetValue(c.id, out var d) || !IsCube(d) ||
                             c.turns < 0 || c.turns > 3 || Math.Abs(c.y) > CubeLimit ||
                             ChunkAt(c.x) != chunk.cx || ChunkAt(c.z) != chunk.cz ||
-                            occupied.Contains(new Vector2Int(c.x,c.z)) || !cells.Add((c.x,c.y,c.z))) return false;
+                            (occupied.Contains(new Vector2Int(c.x,c.z)) && !(d.shape == "floor" && LiesAt(chunk, c.x, c.z, c.y))) ||
+                            !cells.Add((c.x,c.y,c.z))) return false;
                 }
             }
 
@@ -242,6 +261,7 @@ namespace StaticVoid
             if (seed != Seed) foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             Seed = seed;
             steepest = frame.chunks[0].steep;
+            naturalTerrain = frame.chunks[0].natural == 1;
             foreach (var key in new List<Vector2Int>(cache.Keys))
                 if (!window.ContainsKey(key)) Retire(key);
             foreach (var chunk in frame.chunks)
@@ -249,6 +269,7 @@ namespace StaticVoid
                 if (!cache.ContainsKey(new Vector2Int(chunk.cx,chunk.cz))) Place(chunk);
             }
             ShowTowns();
+            while (recut.Count > 0) CutNext();
             Positioned?.Invoke(frame.x,frame.z);
             WindowApplied?.Invoke(new WorldWindow { RoomId = frame.roomId, X = frame.x, Z = frame.z, Seed = seed, Chunks = frame.chunks });
         }
@@ -268,6 +289,7 @@ namespace StaticVoid
             tile.AddComponent<MeshCollider>().sharedMesh = mesh;
             tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
             var solid = new HashSet<Vector2Int>();
+            var wall = new Dictionary<Vector2Int,float>();
             foreach (var p in chunk.tiles)
             {
                 var d = definitions[p.id];
@@ -280,7 +302,13 @@ namespace StaticVoid
                 int hx = turn?d.halfZ:d.halfX, hz = turn?d.halfX:d.halfZ;
                 box.size = new Vector3(2*hx+1, d.solidHeight+1, 2*hz+1);
                 for (int sx = p.x-hx; sx <= p.x+hx; sx++)
-                    for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
+                    for (int sz = p.z-hz; sz <= p.z+hz; sz++)
+                    {
+                        var cell = new Vector2Int(sx,sz);
+                        solid.Add(cell);
+                        wall.TryGetValue(cell, out var high);
+                        wall[cell] = Mathf.Max(high, d.solidHeight);
+                    }
             }
             // Deep water holds a walker back like a solid tile (survey.ts waterOf).
             if (chunk.HasLand)
@@ -291,7 +319,8 @@ namespace StaticVoid
             Mesh cubeMesh = null;
             if (chunk.cubes != null && chunk.cubes.Length > 0)
             {
-                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, c => Shown(c, chunk)), Filled(chunk));
+                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, c => new Cube { d = definitions[c.id], x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1 }), Filled(chunk));
+                foreach (var c in chunk.cubes) if (definitions[c.id].shape == "floor") Floor(c.x, c.y, c.z, true);
                 var built = new GameObject("Cubes");
                 built.transform.SetParent(tile.transform,false);
                 built.transform.localPosition = new Vector3(-chunk.cx*Size,0,-chunk.cz*Size);
@@ -300,8 +329,10 @@ namespace StaticVoid
                 built.AddComponent<MeshRenderer>().sharedMaterial = surface;
             }
             cache.Add(key,(tile,mesh,cubeMesh));
+            recut.Add(key);
             heights.Add(key,chunk.heights);
             solids.Add(key,solid);
+            walls.Add(key,wall);
             towers.Add(key,Columns(chunk));
             Stumps(chunk,tile.transform);
             Placed?.Invoke(chunk,tile.transform,definitions);
@@ -335,6 +366,7 @@ namespace StaticVoid
 
         // How steep the ground may be in the world shown; 0 for as it likes.
         double steepest;
+        bool naturalTerrain;
 
         /// Whether this world has ground too steep to stand on.
         public bool HasSlopes => steepest > 0;
@@ -349,6 +381,19 @@ namespace StaticVoid
             return StaticVoidWalk.Held(x, z, reach, Size,
                 (cx, cz) => solids.ContainsKey(new Vector2Int(cx, cz)),
                 (cx, cz, cellX, cellZ) => solids[new Vector2Int(cx, cz)].Contains(new Vector2Int(cellX, cellZ)));
+        }
+
+        /// How high the solid tile over a world cell stands on its ground, in
+        /// cells, as the server has it for a wallrun (walk.ts Wallrun): 0 where
+        /// there is none, and in a chunk that is not loaded.
+        public double WallHeight(int x, int z)
+        {
+            float high = 0;
+            var cell = new Vector2Int(x, z);
+            for (int cx = ChunkAt(x - reach); cx <= ChunkAt(x + reach); cx++)
+                for (int cz = ChunkAt(z - reach); cz <= ChunkAt(z + reach); cz++)
+                    if (walls.TryGetValue(new Vector2Int(cx, cz), out var chunk) && chunk.TryGetValue(cell, out var here)) high = Mathf.Max(high, here);
+            return high;
         }
 
         /// Ground height anywhere on the surface, in this component's local
@@ -373,7 +418,30 @@ namespace StaticVoid
             return true;
         }
 
-        /// The column of a world cell inside a tower or a town, or of a stump, for floor-aware walking
+        // Same triangle interpolation as TryGround, using doubles over the
+        // streamed float vertices so server and predictor quantize alike.
+        double? IWalkTerrain.GroundAt(double x,double z)
+        {
+            if (!naturalTerrain) return null;
+            int x0=(int)Math.Floor(x), z0=(int)Math.Floor(z);
+            double fx=x-x0, fz=z-z0;
+            if (!TryHeight(x0,z0,out var h00) || !TryHeight(x0+1,z0+1,out var h11)) return null;
+            double a=h00, c=h11;
+            if(fz>=fx)
+            {
+                if(!TryHeight(x0,z0+1,out var h01)) return null;
+                double b=h01;
+                return a+fz*(b-a)+fx*(c-b);
+            }
+            else
+            {
+                if(!TryHeight(x0+1,z0,out var h10)) return null;
+                double b=h10;
+                return a+fx*(b-a)+fz*(c-b);
+            }
+        }
+
+        /// The column of a world cell inside a tower or a town, of a stump, or of a town's outpost, for floor-aware walking
         /// (StaticVoidWalk.Climb), or null on open terrain or in a chunk that
         /// is not loaded. Same as the server's (network/world/index.ts walk).
         public WalkColumn Column(int x, int z)
@@ -383,11 +451,59 @@ namespace StaticVoid
             {
                 if (!r.Contains(x, z)) continue;
                 t.columns.TryGetValue(new Vector2Int(x, z), out var column);
-                if (column == null && !empty.TryGetValue(r.@base, out column))
-                    empty.Add(r.@base, column = new WalkColumn { Base = r.@base, Spans = Array.Empty<WalkSpan>() });
-                return WithTown(column, x, z);
+                return WithTown(column ?? Bare(r.@base), x, z);
             }
-            return StumpColumn(x, z);
+            return StumpColumn(x, z) ?? RaisedColumn(x, z);
+        }
+
+        // A column with nothing in it, ground so high.
+        WalkColumn Bare(int ground)
+        {
+            if (!empty.TryGetValue(ground, out var column))
+                empty.Add(ground, column = new WalkColumn { Base = ground, Spans = Array.Empty<WalkSpan>() });
+            return column;
+        }
+
+        // Whether something solid is so high in a cell; ground that is not loaded is.
+        bool Shut(int x, int z, double h)
+        {
+            var column = Column(x, z);
+            float ground = 0;
+            return column == null && !TryHeight(x, z, out ground) || StaticVoidAim.Shut(column, ground, WallHeight(x, z), h);
+        }
+
+        readonly List<WorldTile> about = new List<WorldTile>();
+        readonly List<StaticVoidAim.Thing> things = new List<StaticVoidAim.Thing>();
+
+        /// The object a stroke that way (whole numbers, as they are sent) is
+        /// for, by somebody whom the server has at x, z and y: of those within
+        /// the reach asked for each (0 for one nobody is after), and no tree
+        /// that has been felled. The server chooses by the same rule
+        /// (StaticVoidAim; townsfolk.ts near).
+        public bool TryObject(double x, double z, double y, int ax, int az, Func<int, double> reachOf, out WorldTile found)
+        {
+            found = null;
+            if (!TryFeet(x, z, y, out var feet)) return false;
+            about.Clear(); things.Clear();
+            int far = Mathf.CeilToInt(reach) + 3;
+            for (int cx = ChunkAt(StaticVoidWalk.CellOf(x) - far); cx <= ChunkAt(StaticVoidWalk.CellOf(x) + far); cx++)
+                for (int cz = ChunkAt(StaticVoidWalk.CellOf(z) - far); cz <= ChunkAt(StaticVoidWalk.CellOf(z) + far); cz++)
+                {
+                    if (!sent.TryGetValue(new Vector2Int(cx, cz), out var chunk)) continue;
+                    foreach (var p in chunk.tiles)
+                    {
+                        var within = reachOf(p.id);
+                        if (within <= 0 || Math.Abs(p.x - x) > within || Math.Abs(p.z - z) > within || stumps.ContainsKey(new Vector2Int(p.x, p.z))) continue;
+                        var column = Column(p.x, p.z);
+                        float ground = 0;
+                        if (column == null && !TryHeight(p.x, p.z, out ground)) continue;
+                        about.Add(p);
+                        things.Add(new StaticVoidAim.Thing { X = p.x, Z = p.z, Reach = within, Ground = column != null ? column.Base : ground });
+                    }
+                }
+            var at = StaticVoidAim.Aimed(things, x, z, feet, ax, az, Shut);
+            if (at >= 0) found = about[at];
+            return found != null;
         }
 
         /// Where to draw a walker's feet, in this component's local space: its
@@ -404,8 +520,7 @@ namespace StaticVoid
 
         // Cube heights in cells stay well inside float precision.
         const int CubeLimit = 4096;
-        static bool IsCube(TileDefinition d) =>
-            d.shape == "floor" || d.shape == "ramp" || (d.shape == "block" && d.height >= 1 && d.height <= 8);
+        static bool IsCube(TileDefinition d) => TileShapes.IsCube(d.shape, d.height, d.beam);
 
         // survey.ts towersOf / spanOf: the tower regions over a chunk and the
         // spans each cell's cubes fill, in payload order.
@@ -428,29 +543,111 @@ namespace StaticVoid
             return (regions, columns);
         }
 
-        static WalkSpan SpanOf(TileDefinition d, WorldCube c)
+        static WalkSpan SpanOf(TileDefinition d, WorldCube c) =>
+            TileShapes.Span(d.shape, d.height, d.climb, d.ledge, d.beam, c.x, c.y, c.z, c.turns);
+
+        static bool LiesAt(ChunkData chunk, int x, int z, int y) =>
+            Mathf.Abs(chunk.heights[(z - chunk.cz*Size)*(Size+1) + x - chunk.cx*Size] - y) < .01f;
+
+        // A floor came on screen or went. If it lies in the ground, the ground
+        // isn't drawn there; a cell on a chunk's edge is half its neighbour's.
+        void Floor(int x, int y, int z, bool there) => Lies(floors, x, y, z, there);
+        void Lies(HashSet<(int x, int y, int z)> among, int x, int y, int z, bool there)
         {
-            if (d.shape == "block") return new WalkSpan { Lo = c.y, Hi = c.y + d.height, Climb = StaticVoidWalk.ClimbFaces(d.climb, c.turns) };
-            if (d.shape == "floor") return new WalkSpan { Lo = c.y - StaticVoidWalk.Slab, Hi = c.y };
-            return new WalkSpan { Lo = c.y, Hi = c.y + 1, Ramp = true, X = c.x, Z = c.z,
-                Dx = Rise[c.turns & 3, 0], Dz = Rise[c.turns & 3, 1] };
+            if (!(there ? among.Add((x, y, z)) : among.Remove((x, y, z)))) return;
+            for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++)
+                recut.Add(new Vector2Int(ChunkAt(x + dx), ChunkAt(z + dz)));
         }
 
-        // One cube to draw: where it is, how high its bottom, how much higher to
-        // draw a slab's top (a road or a floor over the ground it lies in), and how much of
+        // Draw one chunk's ground again, without what floors lie in.
+        void CutNext()
+        {
+            Vector2Int key = default;
+            foreach (var k in recut) { key = k; break; }
+            recut.Remove(key);
+            if (!cache.TryGetValue(key, out var owned) || !owned.tile) return;
+            var ground = heights[key];
+            var cut = GroundCut.Of(Size, (x, z) =>
+            {
+                float h = ground[z*(Size+1)+x];
+                int y = Mathf.RoundToInt(h);
+                if (Mathf.Abs(h - y) < .01f && floors.Contains((key.x*Size + x, y, key.y*Size + z))) return new GroundCut.Bed(y - StaticVoidWalk.Slab, y);
+                return town?.Bed(key.x*Size + x, key.y*Size + z, h, Drawn);
+            }, (x, z) => ground[z*(Size+1)+x], (x,z) => town?.PaintAt(key.x*Size+x,key.y*Size+z) != null);
+            Mesh drawn = null;
+            if (cut != null)
+            {
+                Vector3[] corners = owned.mesh.vertices, facing = owned.mesh.normals;
+                var paint = owned.mesh.colors;
+                var at = cut.Points.ConvertAll(p => (corners[p.a] + corners[p.b]) * .5f);
+                var normals = cut.Points.ConvertAll(p => (facing[p.a] + facing[p.b]).normalized);
+                var colors = cut.Points.ConvertAll(p => Color.Lerp(paint[p.a], paint[p.b], .5f));
+                var triangles = cut.Triangles;
+                var hints = new List<Vector2>();
+                for (int i = 0; i < at.Count; i++) hints.Add(Vector2.zero);
+                // At the half-cell boundaries we duplicate only visual vertices, so
+                // adjacent terrain materials never smear together. Their heights and
+                // normals come from the very same original terrain triangles.
+                for (int i = 0; i < cut.PaintCorners.Count; i++)
+                {
+                    int c = cut.PaintCorners[i];
+                    if (c < 0) continue;
+                    var marked = town?.PaintAt(key.x*Size+c%(Size+1),key.y*Size+c/(Size+1));
+                    if (!marked.HasValue) continue;
+                    var b = marked.Value;
+                    int rgb = definitions[b.Id].rgb;
+                    var color = new Color(((rgb >> 16) & 255)/255f, ((rgb >> 8) & 255)/255f, (rgb & 255)/255f);
+                    for (int k = i*3; k < i*3+3; k++)
+                    {
+                        int a = triangles[k];
+                        triangles[k] = at.Count;
+                        at.Add(at[a]); normals.Add(normals[a]); colors.Add(color);
+                        hints.Add(new Vector2(b.Paint,0));
+                    }
+                }
+                // Earth, a little darker than what grows on it.
+                for (int i = 0; i < cut.Sides.Count; i += 3)
+                {
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var side = cut.Sides[i + k];
+                        triangles.Add(at.Count);
+                        at.Add(new Vector3((float)side.X, (float)side.Y, (float)side.Z));
+                        colors.Add(Color.Lerp(Color.black, paint[side.Corner], .7f));
+                        hints.Add(Vector2.zero);
+                    }
+                    int last = at.Count - 1;
+                    var normal = Vector3.Cross(at[last - 1] - at[last - 2], at[last] - at[last - 2]).normalized;
+                    for (int k = 0; k < 3; k++) normals.Add(normal);
+                }
+                drawn = new Mesh { indexFormat = at.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
+                    vertices = at.ToArray(), normals = normals.ToArray(), colors = colors.ToArray(), triangles = triangles.ToArray() };
+                drawn.SetUVs(1, hints);
+                drawn.RecalculateBounds();
+            }
+            owned.tile.GetComponent<MeshFilter>().sharedMesh = drawn ? drawn : owned.mesh;
+            Uncut(key);
+            if (drawn) cuts.Add(key, drawn);
+        }
+
+        void Uncut(Vector2Int key)
+        {
+            if (!cuts.TryGetValue(key, out var old)) return;
+            cuts.Remove(key);
+            if (Application.isPlaying) Destroy(old); else DestroyImmediate(old);
+        }
+
+        // One cube to draw: where it is, how high its bottom, and how much of
         // its colour is left (a damaged block's is darker).
         struct Cube
         {
             public TileDefinition d;
-            public int x, z, turns;
-            public float y, raise, tone;
+            public int x, z, turns, topPaint, topRgb;
+            public float y, tone;
         }
-        Cube Shown(WorldCube c, ChunkData chunk)
-        {
-            var d = definitions[c.id];
-            bool laid = d.shape == "floor" && chunk.regions != null && Array.Exists(chunk.regions, r => r.IsTower && r.@base == c.y && r.Contains(c.x, c.z));
-            return new Cube { d = d, x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1, raise = laid ? Road : 0 };
-        }
+
+        // A floor lies in the top of the block under it and is what is seen there: it covers that block's top, and so much over it.
+        const float Skin = .001f;
 
         // Whether it fills its cube to look at, so what touches it can't be seen.
         static bool Hides(TileDefinition d) => d.shape == "block" && (d.boxes == null || d.boxes.Length == 0);
@@ -462,10 +659,11 @@ namespace StaticVoid
             foreach (var c in chunk.cubes)
             {
                 var d = definitions[c.id];
-                if (!Hides(d)) continue;
+                bool lies = d.shape == "floor";
+                if (!lies && !Hides(d)) continue;
                 var cell = new Vector2Int(c.x, c.z);
                 if (!filled.TryGetValue(cell, out var list)) filled.Add(cell, list = new List<(float, float)>());
-                list.Add((c.y, c.y + d.height));
+                list.Add(lies ? (c.y, c.y + Skin) : (c.y, c.y + d.height));
             }
             return (x, z, lo, hi) =>
             {
@@ -483,12 +681,16 @@ namespace StaticVoid
             var points = new List<Vector3>();
             var normals = new List<Vector3>();
             var colors = new List<Color>();
+            var styles = new List<Vector2>();
             var triangles = new List<int>();
+            int currentStyle = 0, currentRgb = 0;
             void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 e, Vector3 normal, Color color)
             {
                 int i = points.Count;
                 points.Add(a); points.Add(b); points.Add(c); points.Add(e);
-                for (int k = 0; k < 4; k++) { normals.Add(normal); colors.Add(color); }
+                bool painted = currentStyle > 0 && normal.y > .55f;
+                if (painted) color = Paint(currentRgb);
+                for (int k = 0; k < 4; k++) { normals.Add(normal); colors.Add(color); styles.Add(new Vector2(painted ? currentStyle : 0,0)); }
                 // Unity draws a triangle's front where its corners run clockwise,
                 // which is where Cross(b-a, c-a) points.
                 bool flip = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) < 0;
@@ -499,20 +701,30 @@ namespace StaticVoid
             {
                 int i = points.Count;
                 points.Add(a); points.Add(b); points.Add(c);
-                for (int k = 0; k < 3; k++) { normals.Add(normal); colors.Add(color); }
+                for (int k = 0; k < 3; k++) { normals.Add(normal); colors.Add(color); styles.Add(Vector2.zero); }
                 bool flip = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) < 0;
                 triangles.Add(i); triangles.Add(flip ? i+2 : i+1); triangles.Add(flip ? i+1 : i+2);
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
             Color Paint(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
-            // Slabs laid in the ground, side by side: only what is over it shows.
-            var laid = new HashSet<(int, float, int)>();
-            foreach (var c in cubes) if (c.raise > 0) laid.Add((c.x, c.y, c.z));
+            // hidden: sides to leave out, as bits like Climb's.
+            void Solid(Vector3 low, Vector3 high, Color tint, bool bottom, int hidden)
+            {
+                Vector3 At(int px, int py, int pz) => new Vector3(px == 0 ? low.x : high.x, py == 0 ? low.y : high.y, pz == 0 ? low.z : high.z);
+                Face(At(0, 1, 0), At(0, 1, 1), At(1, 1, 1), At(1, 1, 0), Vector3.up, tint);
+                if (bottom) Face(At(0, 0, 0), At(1, 0, 0), At(1, 0, 1), At(0, 0, 1), Vector3.down, Shade(tint, .6f));
+                if ((hidden & 1) == 0) Face(At(1, 0, 0), At(1, 0, 1), At(1, 1, 1), At(1, 1, 0), Vector3.right, Shade(tint, .85f));
+                if ((hidden & 2) == 0) Face(At(0, 0, 0), At(0, 1, 0), At(0, 1, 1), At(0, 0, 1), Vector3.left, Shade(tint, .85f));
+                if ((hidden & 4) == 0) Face(At(0, 0, 1), At(1, 0, 1), At(1, 1, 1), At(0, 1, 1), Vector3.forward, Shade(tint, .75f));
+                if ((hidden & 8) == 0) Face(At(0, 0, 0), At(0, 1, 0), At(1, 1, 0), At(1, 0, 0), Vector3.back, Shade(tint, .75f));
+            }
+            var parts = new List<TileShapes.Part>();
             foreach (var c in cubes)
             {
                 var d = c.d;
+                currentStyle = c.topPaint; currentRgb = c.topRgb;
                 var color = Shade(Paint(d.rgb), c.tone);
-                if (d.shape == "block" && !Hides(d))
+                if ((d.shape == "block" || d.shape == "beam") && d.boxes != null && d.boxes.Length > 0)
                 {
                     foreach (var b in d.boxes)
                     {
@@ -520,16 +732,17 @@ namespace StaticVoid
                         float bx = b.x, bz = b.z, hx = b.width / 2, hz = b.depth / 2;
                         for (int k = c.turns & 3; k > 0; k--) { (bx, bz) = (-bz, bx); (hx, hz) = (hz, hx); }
                         Vector3 low = new Vector3(c.x + bx - hx, c.y + b.@base, c.z + bz - hz), high = low + new Vector3(2 * hx, b.height, 2 * hz);
-                        var tint = Shade(Paint(b.rgb), c.tone);
-                        Vector3 At(int px, int py, int pz) => new Vector3(px == 0 ? low.x : high.x, py == 0 ? low.y : high.y, pz == 0 ? low.z : high.z);
-                        Face(At(0, 1, 0), At(0, 1, 1), At(1, 1, 1), At(1, 1, 0), Vector3.up, tint);
-                        if (b.@base > 0) Face(At(0, 0, 0), At(1, 0, 0), At(1, 0, 1), At(0, 0, 1), Vector3.down, Shade(tint, .6f));
-                        Face(At(1, 0, 0), At(1, 0, 1), At(1, 1, 1), At(1, 1, 0), Vector3.right, Shade(tint, .85f));
-                        Face(At(0, 0, 0), At(0, 1, 0), At(0, 1, 1), At(0, 0, 1), Vector3.left, Shade(tint, .85f));
-                        Face(At(0, 0, 1), At(1, 0, 1), At(1, 1, 1), At(0, 1, 1), Vector3.forward, Shade(tint, .75f));
-                        Face(At(0, 0, 0), At(0, 1, 0), At(1, 1, 0), At(1, 0, 0), Vector3.back, Shade(tint, .75f));
+                        Solid(low, high, Shade(Paint(b.rgb), c.tone), b.@base > 0, 0);
                     }
                     continue;
+                }
+                if (d.shape == "beam" || TileShapes.Has(d.ledge))
+                {
+                    parts.Clear();
+                    TileShapes.Parts(TileShapes.Span(d.shape, d.height, null, d.ledge, d.beam, c.x, 0, c.z, c.turns), parts);
+                    foreach (var p in parts)
+                        Solid(new Vector3(c.x + (float)p.X0, c.y + (float)p.Lo, c.z + (float)p.Z0), new Vector3(c.x + (float)p.X1, c.y + (float)p.Hi, c.z + (float)p.Z1), color, true, p.Hidden);
+                    if (d.shape == "beam") continue;
                 }
                 float x0 = c.x - .5f, x1 = c.x + .5f, z0 = c.z - .5f, z1 = c.z + .5f;
                 if (d.shape == "ramp")
@@ -562,31 +775,30 @@ namespace StaticVoid
                     continue;
                 }
                 float lo = d.shape == "block" ? c.y : c.y - (float)StaticVoidWalk.Slab;
-                float hi = d.shape == "block" ? c.y + d.height : c.y + c.raise;
+                float hi = d.shape == "block" ? c.y + d.height : c.y;
                 // Climbable faces stand out: their own colour, or a darker one.
                 var climb = d.shape == "block" ? StaticVoidWalk.ClimbFaces(d.climb, c.turns) : 0;
                 var climbColor = d.climbRgb != 0
                     ? Shade(Paint(d.climbRgb), c.tone)
                     : Shade(color, .5f);
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
-                if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")
-                    Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
-                bool Joined(int x, int z) => c.raise > 0 && laid.Contains((x, c.y, z));
-                if (c.raise <= 0)
-                    Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
-                if (!Joined(c.x + 1, c.z) && !Covered(c.x + 1, c.z, lo, hi))
+                if (!Covered(c.x, c.z, hi, hi + Skin) || d.shape != "block")
+                    Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, d.capRgb != 0 && d.shape == "block" ? Shade(Paint(d.capRgb), c.tone) : color);
+                Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
+                if (!Covered(c.x + 1, c.z, lo, hi))
                     Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Side(1, .85f));
-                if (!Joined(c.x - 1, c.z) && !Covered(c.x - 1, c.z, lo, hi))
+                if (!Covered(c.x - 1, c.z, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x0, lo, z1), Vector3.left, Side(2, .85f));
-                if (!Joined(c.x, c.z + 1) && !Covered(c.x, c.z + 1, lo, hi))
+                if (!Covered(c.x, c.z + 1, lo, hi))
                     Face(new Vector3(x0, lo, z1), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x0, hi, z1), Vector3.forward, Side(4, .75f));
-                if (!Joined(c.x, c.z - 1) && !Covered(c.x, c.z - 1, lo, hi))
+                if (!Covered(c.x, c.z - 1, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x1, hi, z0), new Vector3(x1, lo, z0), Vector3.back, Side(8, .75f));
             }
             var mesh = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.SetVertices(points);
             mesh.SetNormals(normals);
             mesh.SetColors(colors);
+            mesh.SetUVs(1,styles);
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateBounds();
             return mesh;
@@ -619,8 +831,12 @@ namespace StaticVoid
         {
             var owned = cache[key];
             cache.Remove(key);
+            if (sent[key].cubes != null)
+                foreach (var c in sent[key].cubes) if (definitions[c.id].shape == "floor") Floor(c.x, c.y, c.z, false);
+            Uncut(key);
             heights.Remove(key);
             solids.Remove(key);
+            walls.Remove(key);
             towers.Remove(key);
             sent.Remove(key);
             if (owned.tile) owned.tile.SetActive(false);
@@ -641,6 +857,7 @@ namespace StaticVoid
             foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             room = null;
             Seed = -1;
+            naturalTerrain = false;
             ShowTowns();
         }
 

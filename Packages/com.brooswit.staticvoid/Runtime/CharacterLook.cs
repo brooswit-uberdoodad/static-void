@@ -30,11 +30,13 @@ namespace StaticVoid
     /// separated by '/' and run back to front (z), and each character is one
     /// voxel along x: '.' or ' ' is empty, any other character is a palette key.
     /// palette entries are "k=#rrggbb". pivot is the point, in voxels, that sits
-    /// on the bone or socket.
+    /// on the bone or socket. voxel is the size of one of its voxels where it
+    /// isn't the set's (0), for a small thing drawn finely.
     [Serializable]
     public sealed class VoxelModelData
     {
         public string id;
+        public float voxel;
         public float[] pivot;
         public string[] palette;
         public string[] layers;
@@ -44,8 +46,8 @@ namespace StaticVoid
     /// its parent's space, rest its resting rotation (Euler degrees). Parts are
     /// the replaceable body-part meshes, each bound to one bone; the parts and
     /// sockets a rig lists are the only ones it supports. states maps animation
-    /// states to clip names. The engine plays idle, walk, run, crouch and
-    /// crouchWalk as locomotion, death as a held pose, and attack, hurt and
+    /// states to clip names. The engine plays idle, walk, run, crouch,
+    /// crouchWalk and slide (along the ground; crouch without one) as locomotion, death as a held pose, and attack, hurt and
     /// jump as one-shots over the locomotion; any other state a game names
     /// (a swing direction, a recoil, a flinch) plays the same way through
     /// VoxelCharacter.Play. block is held over the locomotion while a shield
@@ -140,14 +142,26 @@ namespace StaticVoid
         /// Put before a creature name for that creature's own kind ("npc:trader").
         public const string Prefix = "npc:";
 
-        /// "npc:" + creature when the set has that kind, else "npc" when it has
-        /// that, else null (the NPC keeps the engine's plain block).
+        /// The creature name of a person's likeness, which their own kind draws.
+        public const string Person = "player";
+
+        /// "npc:" + creature when the set has that kind, else a person's own for
+        /// a person's likeness, else "npc" when it has that, else null (the NPC
+        /// keeps the engine's plain block).
         public static string For(string creature, Func<string, bool> has)
         {
             if (has == null) return null;
             if (!string.IsNullOrEmpty(creature) && has(Prefix + creature)) return Prefix + creature;
+            if (creature == Person && has(Person)) return Person;
             return has(Default) ? Default : null;
         }
+
+        /// Put before a ridable's kind for that ridable's own ("ridable:steed").
+        public const string RidablePrefix = "ridable:";
+
+        /// The creature name one rig draws somebody and what they ride under
+        /// ("raider+steed", so kind "npc:raider+steed").
+        public static string Together(string creature, string ridable) => creature + "+" + ridable;
 
         /// The creature name in a kind the session asks to draw ("npc:trader"
         /// gives "trader"), or null for any other kind.
@@ -214,7 +228,7 @@ namespace StaticVoid
         /// counts. Items in armour slots are worn after the string's worn ids,
         /// in slot order; the backpack and the other kit don't show. The hands
         /// show what the server attacks with: the active kit while it is drawn,
-        /// else the string's weapon, else the kit holstered.
+        /// else the string's legacy weapon, else the temporarily disarmed kit.
         public static CharacterLook FromItems(IEnumerable<KeyValuePair<string, string>> carried, uint activeKit,
                                               bool drawn, bool twoHanded, string equipment,
                                               IReadOnlyDictionary<string, ItemLookData> items)
@@ -246,17 +260,17 @@ namespace StaticVoid
         }
 
         /// What an NPC with items of its own wears and holds: those and nothing
-        /// else, its first kit always drawn, in two hands when that is how the
+        /// else, its selected kit, in two hands when that is how the
         /// weapon is held. With nothing left (it fell and dropped it all) it
         /// is bare: it doesn't go back to the items its kind shows.
         public static CharacterLook FromCarried(IReadOnlyCollection<KeyValuePair<string, string>> carried,
-                                                IReadOnlyDictionary<string, ItemLookData> items)
+                                                IReadOnlyDictionary<string, ItemLookData> items, int activeKit = 0, bool drawn = true)
         {
             bool twoHanded = false;
             foreach (var pair in carried ?? Array.Empty<KeyValuePair<string, string>>())
-                if (pair.Key == "kit0.mainHand" && pair.Value != null && items != null && items.TryGetValue(pair.Value, out var held))
+                if (pair.Key == "kit" + activeKit + ".mainHand" && pair.Value != null && items != null && items.TryGetValue(pair.Value, out var held))
                     twoHanded = held.grip == 2;
-            return FromItems(carried, 0, true, twoHanded, string.Empty, items);
+            return FromItems(carried, (uint)activeKit, drawn, twoHanded, string.Empty, items);
         }
 
         public static CharacterLook FromKind(CharacterKindData kind)

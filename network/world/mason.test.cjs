@@ -44,6 +44,8 @@ for (const [name, plan] of Object.entries(plans)) {
     // under whatever stands on it, so it has a place of its own.
     const places = new Set(b.cubes.map(c => [c.x, c.y, c.z, shapeOf(c.id).shape === 'floor'].join()))
     assert.equal(places.size, b.cubes.length, name + ' ' + seed + ' puts one block in each place')
+    // Every storey's floor is the same slab, the ground's too: under all of it.
+    assert.equal(b.cubes.filter(c => c.id === set.floor && c.y === 0).length, b.width * b.depth, name + ' ' + seed + ' has a floor on the ground')
     for (const c of b.cubes) assert(c.x >= 0 && c.x < b.width && c.z >= 0 && c.z < b.depth && c.y >= 0 && c.y <= b.height)
     // Every destination it was asked for is there.
     for (const o of plan.openings) assert(b.spots.some(s => s.name === o.name), name + ' has its ' + o.name)
@@ -83,6 +85,34 @@ assert.equal(blueprint(set, {...plans.farm, width: 1, depth: 1}, 1, shapeOf), un
 assert.throws(() => checkStructure('bad', {...plans.farm, openings: []}, data.tilesets), /front door/)
 assert.throws(() => checkMason('bad', {...set, tiles: set.tiles.map(t => t.name === 'pillars' ? {...t, rows: ['..PP..', ...t.rows.slice(1)]} : t)},
   id => objects.has(id), shapeOf), /in the way|open side/)
+
+// --- places to work at ------------------------------------------------------
+{
+  const at = {council: ['desk', 'post', 'post'], stores: ['desk'], chamber: ['desk', 'desk'], armory: ['drill', 'drill', 'drill'], granary: ['bench', 'post']}, cells = [[2, 4], [2, 3], [3, 2]]
+  const given = of => ({...set, tiles: set.tiles.map(t => at[t.room] ? {...t, stations: of(t)} : t)}), usual = t => at[t.room].map((kind, i) => ({kind, x: cells[i][0], z: cells[i][1]}))
+  const rooms = given(usual), ok = s => checkMason('bad', s, id => objects.has(id), shapeOf)
+  ok(rooms)
+  let count = 0
+  for (const name of ['hall', 'barracks', 'farm']) for (const [i, seed] of seeds.entries()) {
+    const {stations, ...b} = blueprint(rooms, plans[name], seed, shapeOf), {stations: none, ...was} = made[name][i]
+    assert.deepEqual(none, []); assert.deepEqual({...b, spots: b.spots.map(s => s.name)}, {...was, spots: was.spots.map(s => s.name)}, 'a seed lays out ' + name + ' as it did without')
+    // Every room it has brings its own, each on a cell to itself, and all of them can be walked to with somebody at every other.
+    assert.equal(stations.length, b.spots.reduce((n, s) => n + (at[s.name]?.length ?? 0), 0))
+    const cell = s => [s.x, s.z, s.y].join(), taken = new Set(stations.map(cell)), columns = columnsOf(b.cubes, b.width, b.depth, shapeOf)
+    assert.equal(taken.size, stations.length)
+    for (const s of stations) {
+      assert.ok(!b.spots.some(o => cell(o) === cell(s)), 'nobody works in the middle of a room')
+      const others = new Set(stations.filter(o => o !== s).map(cell))
+      const full = (x, z) => { const c = columns(x, z), here = stations.filter(o => o.x === x && o.z === z && others.has(cell(o))); return here.length ? {...c, spans: [...c.spans, ...here.map(o => ({lo: o.y, hi: o.y + BODY}))]} : c }
+      const by = findPath({columns: full, solid: () => false}, b.spots[0], [s], {inside: (x, z) => x >= -3 && z >= -3 && x <= 30 && z <= 30, hands: true})
+      assert.ok(by && by.at(-1).x === s.x && by.at(-1).z === s.z, name + ' ' + seed + ': a way to the ' + s.name + ' at ' + cell(s)); count++
+    }
+  }
+  const bad = (stations, why) => assert.throws(() => ok(given(t => t.room === 'council' ? stations : usual(t))), why)
+  bad([{kind: 'Desk', x: 2, z: 3}], /small letters/); bad([{kind: 'desk', x: 0, z: 3}], /off its sides/); bad([{kind: 'desk', x: 1, z: 3}], /something on it/)
+  bad([{kind: 'desk', x: 3, z: 3}], /in the middle/); bad([{kind: 'desk', x: 2, z: 3}, {kind: 'post', x: 2, z: 3}], /two stations/); bad([{kind: 'desk', x: 2, z: 4}, {kind: 'desk', x: 3, z: 4}], /no way through/); bad([{kind: 'desk', x: 2, z: 2}, {kind: 'desk', x: 2, z: 3}, {kind: 'desk', x: 3, z: 2}], /past the others/)
+  notes.push('places to work at (' + count + ' reached past all the others)')
+}
 
 // --- walks -----------------------------------------------------------------
 const open = () => false
@@ -135,7 +165,7 @@ assert.equal(go(rungs, ladder.spots[0], ladder.ways[0].to, false), undefined, 'f
     extra.push({id: set.frames.house.solid[0][0], x, y, z: 0, turns: 0})
   assert(extra.length >= 4, 'the door is bricked up')
   assert.equal(go(columns(), outside, room), undefined, 'and nobody gets in')
-  const gone = b.cubes.filter(c => c.x === b.width - 1 && c.z === 3 && c.y < 2)
+  const gone = b.cubes.filter(c => c.x === b.width - 1 && c.z === 3 && c.y < 2 && shapeOf(c.id).shape === 'block')
   assert.equal(gone.length, 2)
   const breached = columnsOf([...b.cubes.filter(c => !gone.includes(c)), ...extra], b.width, b.depth, shapeOf)
   const round = go(breached, outside, room)

@@ -34,7 +34,7 @@ const {towerLayout, checkTower} = require(out + '/check/tower.js')
 const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
-const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
 const {climb, settle, reseat, cellOf, BODY} = walk
 const size = survey.size
 const def = world.structures.find(s => s.tower)
@@ -58,27 +58,53 @@ for (let seed = 1; seed <= 12; seed++) {
 }
 assert(plans.size >= 11, 'different seeds give different mazes: ' + plans.size + ' of 12')
 notes.push('layout (deterministic, ' + plans.size + ' of 12 seeds distinct)')
-assert.throws(() => checkTower('bad', set, width, depth, 1, shapeOf), /storeys/)
+for (const n of [0, 9, 1.5]) assert.throws(() => checkTower('bad', set, width, depth, n, shapeOf), /storeys/)
+
+// A small one: one storey, down to a single tile, from a tileset that needs no stairs.
+const {stairs, ...low} = set
+low.tiles = set.tiles.filter(t => t.name !== stairs.foot && t.name !== stairs.head).concat(
+  {name: 'cell', sockets: [set.border, set.border, set.entrance, set.border], rows: ['######', '#....#', '#....#', '#....#', '#....#', '##..##']})
+for (const [w, d] of [[1, 1], [1, 3], [3, 3]]) {
+  checkTower('low', low, w, d, 1, shapeOf)
+  const looks = new Set()
+  for (let seed = 1; seed <= 12; seed++) {
+    const t = towerLayout(low, w, d, 1, seed, shapeOf)
+    assert(t && !t.stairs.length && t.storeys === 1, w + ' by ' + d + ' tiles, seed ' + seed)
+    assert(t.cubes.every(c => c.y < set.storeyHeight), 'has one storey')
+    looks.add(JSON.stringify(t.cubes))
+  }
+  if (w === 3) assert(looks.size >= 8, 'and not always the same: ' + looks.size + ' of 12')
+}
+checkTower('low', set, 1, 1, 1, shapeOf)
+assert.throws(() => checkTower('bad', low, 3, 3, 2, shapeOf), /needs stairs/)
+assert.throws(() => checkTower('bad', set, 1, 3, 2, shapeOf), /2\.\.8 tiles for more/)
+notes.push('one storey, one tile')
 assert.throws(() => checkTower('bad', {...set, floor: set.legend['#'].id}, width, depth, storeys, shapeOf), /floor/)
 
-// With a ground object: the same tower, and a slab of it on every cell of the
-// ground storey that nothing stands on.
+// Drawn as a stack of single blocks (tall), or as a last one with more of it below (under), a wall is the same wall.
 {
-  const {ground, ...bare} = set, laid = {...bare, ground: set.floor}
-  checkTower('fixture', laid, width, depth, storeys, shapeOf)
-  assert.throws(() => checkTower('bad', {...set, ground: set.legend['#'].id}, width, depth, storeys, shapeOf), /ground object must have shape floor/)
-  for (let seed = 1; seed <= 12; seed++) {
-    const was = towerLayout(bare, width, depth, storeys, seed, shapeOf), now = towerLayout(laid, width, depth, storeys, seed, shapeOf)
-    const slab = c => c.y === 0 && c.id === set.floor
-    assert(!was.cubes.some(slab))
-    assert.deepEqual(now.cubes.filter(c => !slab(c)), was.cubes, 'the same tower stands on it')
-    assert.deepEqual(now.stairs, was.stairs)
-    const cells = new Set(now.cubes.filter(c => c.y === 0).map(c => c.x + ',' + c.z))
-    assert.equal(cells.size, now.width * now.depth, 'seed ' + seed + ': no cell of the ground storey is bare')
-    assert.equal(now.cubes.filter(c => c.y === 0).length, cells.size, 'and none has two objects at its foot')
+  const wall = set.legend['#'].id, high = shapeOf(wall).height, one = 9001, of = id => id === one ? {shape: 'block', height: 1} : shapeOf(id)
+  const cut = list => list.flatMap(c => c.id === wall ? Array.from({length: high}, (_, h) => ({...c, id: one, y: c.y + h, turns: 0})) : [c])
+  const drawn = entry => ({...set, legend: {...set.legend, '#': entry}})
+  for (const entry of [{id: one, tall: high}, {id: one, y: high - 1, under: one}]) {
+    checkTower('stacked', drawn(entry), width, depth, storeys, of)
+    for (const seed of [1, 2, 3]) assert.deepEqual(towerLayout(drawn(entry), width, depth, storeys, seed, of).cubes.map(c => c.id === one ? {...c, turns: 0} : c),
+      cut(towerLayout(set, width, depth, storeys, seed, shapeOf).cubes), 'seed ' + seed + ' ' + JSON.stringify(entry))
   }
-  notes.push('laid ground')
+  assert.throws(() => checkTower('bad', drawn({id: one, tall: set.storeyHeight + 1}), width, depth, storeys, of), /taller than its storey/)
+  assert.throws(() => checkTower('bad', drawn({id: one, y: 1, under: set.floor}), width, depth, storeys, of), /one cube tall under/)
 }
+notes.push('walls stacked of single blocks')
+
+// Every storey has the same floor, the ground storey too: a slab on every cell
+// that nothing stands on, and never two things at the foot of one cell.
+for (let seed = 1; seed <= 12; seed++) {
+  const t = towerLayout(set, width, depth, storeys, seed, shapeOf), foot = t.cubes.filter(c => c.y === 0)
+  assert.equal(new Set(foot.map(c => c.x + ',' + c.z)).size, t.width * t.depth, 'seed ' + seed + ': no cell of the ground storey is bare')
+  assert.equal(foot.length, t.width * t.depth, 'and none has two objects at its foot')
+  assert(foot.some(c => c.id === set.floor) && foot.every(c => c.id === set.floor || shapeOf(c.id).shape !== 'floor'))
+}
+notes.push('ground floors')
 
 // --- walking spans on their own ---------------------------------------------
 // One cell with a ramp rising north from 0 to 1, and a ceiling.
@@ -107,21 +133,21 @@ assert.equal(settle(() => undefined, 0, 0, 3, 1, 0), 0, 'open terrain stands at 
 notes.push('spans (ramp, wall, beam, lintel, ledge, reseat)')
 
 // --- the streamed tower -----------------------------------------------------
-function streamed(roomId, seed) {
+function streamed(roomId, seed, from = survey) {
   const chunks = new Map()
   for (let cz = -2; cz <= 1; cz++) for (let cx = -2; cx <= 1; cx++)
-    chunks.set(cx + ':' + cz, survey.materialize(roomId, seed, cx, cz))
+    chunks.set(cx + ':' + cz, from.materialize(roomId, seed, cx, cz))
   const of = (x, z) => chunks.get(Math.floor(x / size) + ':' + Math.floor(z / size))
-  const region = [...chunks.values()].flatMap(c => survey.towersOf(c).regions)[0]
+  const region = [...chunks.values()].flatMap(c => from.towersOf(c).regions)[0]
   assert(region, 'seed ' + seed + ' streams a tower')
   const columns = (x, z) => {
     const payload = of(x, z)
     if (!payload) return undefined
-    const t = survey.towersOf(payload)
+    const t = from.towersOf(payload)
     const r = t.regions.find(r => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)
     return r ? {base: r.base, spans: t.spans.get(x + ',' + z) ?? []} : undefined
   }
-  const solid = (x, z) => { const payload = of(x, z); return !payload || survey.solidCells(payload).has(x + ',' + z) }
+  const solid = (x, z) => { const payload = of(x, z); return !payload || from.solidCells(payload).has(x + ',' + z) }
   return {chunks, region, columns, solid}
 }
 
@@ -266,6 +292,29 @@ for (const [roomId, seed, laid] of [['alpha', world.seeds[0]], ['alpha', world.s
 }
 assert.equal(seen.size, 4, 'a new seed changes the tower')
 
+// --- small ones, many to a world -------------------------------------------
+// Tents of one tile round a camp, streamed and walked into like the tower.
+{
+  const pack = {...world, tilesets: {low}, structures: [
+    {id: 1, name: 'camp', root: true, radius: 10, landmark: {min: 20, max: 24}, flatten: true,
+      children: [{structure: 'tent', x: -5, z: 0}, {structure: 'tent', x: 5, z: 0, turns: 1}]},
+    {id: 2, name: 'tent', radius: 4, flatten: true, tower: {tileset: 'low', width: 1, depth: 1, storeys: 1}}]}
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-low-')), file = path.join(small, 'world.json')
+  fs.writeFileSync(file, JSON.stringify(pack))
+  stage(small, {...options, world: file})
+  ts.createProgram([small + '/src/survey.ts'], {skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: small + '/check'}).emit()
+  const from = require(small + '/check/survey.js')
+  for (const seed of world.seeds) {
+    const w = streamed('alpha', seed, from), tents = new Map([...w.chunks.values()].flatMap(c => from.towersOf(c).regions).map(r => [r.minX + ',' + r.minZ, r]))
+    assert.equal(tents.size, 2, 'seed ' + seed + ' has both tents')
+    for (const region of tents.values()) {
+      assert.equal(region.name, 'tent'); assert.equal(region.storeys, 1)
+      assert(search({...w, region}).reached, 'seed ' + seed + ': walks into the tent')
+    }
+  }
+  notes.push('tents of one tile round a camp')
+}
+
 // --- the world server: leaving upstairs and coming back -------------------
 // The module's own reducers over in-memory tables (test-module.cjs). A player
 // who disconnects on the top floor resumes on that floor, not at its foot; a
@@ -317,6 +366,71 @@ assert.equal(seen.size, 4, 'a new seed changes the tower')
   a = client('A')
   assert.throws(() => api.joinRoom(at(a), {roomId: 'alpha', intent: 'resume'}), 'no resume into a changed world')
   notes.push('resume upstairs (same seed keeps the floor, a taken spot moves along it, fresh join and new seed start on the ground)')
+}
+
+// --- into a ramp from its side ----------------------------------------------
+// A body beside a ramp has its edge over the ramp's cell already, so that cell alone doesn't stop it: neither its own
+// steps nor anything it leans on may bring its middle in under the slope. On open ground, on a tower's floor and beside a stair, for all four turns.
+{
+  const {footing, topOf, RADIUS, STEP_UP, BODY: tall} = walk
+  const up = ([dx, dz]) => ({x: 0, z: 0, dx, dz}), dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]]
+  const places = {
+    'on open ground': (x, z, d) => x === 0 && z === 0 ? {base: 7, spans: [{lo: 7, hi: 8, ramp: up(d)}]} :
+      x === d[0] && z === d[1] ? {base: 7, spans: [{lo: 7, hi: 8}]} : undefined,
+    'on a floor': (x, z, d) => Math.max(Math.abs(x), Math.abs(z)) > 3 ? undefined : {base: 0, spans: x === 0 && z === 0 ? [{lo: 0, hi: 1, ramp: up(d)}] :
+      x === d[0] && z === d[1] ? [{lo: 0, hi: 1}] : []},
+    'beside a stair': (x, z, d) => {
+      const on = x * d[0] + z * d[1], off = x * d[1] - z * d[0]
+      if (Math.abs(off) > 1 || on < 0 || on > 3) return undefined
+      return {base: 2, spans: off === 1 ? [] : on === 3 ? [{lo: 2, hi: 5}] : [...on ? [{lo: 2, hi: 2 + on}] : [], {lo: 2 + on, hi: 3 + on, ramp: {x, z, dx: d[0], dz: d[1]}}]}
+    }
+  }
+  let rng = 11
+  const next = () => (rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) / 4294967296
+  // Whether something fills the place of a body's shins at a point.
+  const inside = (c, x, z, y) => !!c && c.spans.some(s => s.lo < y + tall && topOf(s, x, z) > y + STEP_UP)
+  let walked = 0, climbed = 0, freed = 0
+  for (const [name, place] of Object.entries(places)) for (const d of dirs) {
+    const columns = (x, z) => place(x, z, d), lines = ['case']
+    for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) {
+      const c = columns(x, z)
+      if (!c) continue
+      lines.push('col ' + x + ' ' + z + ' ' + c.base)
+      for (const s of c.spans) lines.push(s.ramp ? 'rp ' + [x, z, s.lo, s.hi, s.ramp.x, s.ramp.z, s.ramp.dx, s.ramp.dz].join(' ') : 'sp ' + [x, z, s.lo, s.hi].join(' '))
+    }
+    const go = (p, ticks, turn) => {
+      let a = next() * 7
+      lines.push('t ' + p.x + ' ' + p.z + ' ' + p.y)
+      for (let i = 0; i < ticks; i++) {
+        if (next() < turn) a = next() * 7
+        const mx = Math.round(Math.cos(a) * 1000), mz = Math.round(Math.sin(a) * 1000), from = p
+        p = climb(p.x, p.z, reseat(columns, p.x, p.z, p.y), mx, mz, () => false, columns)
+        lines.push('ti ' + mx + ' ' + mz + ' ' + p.x + ' ' + p.z + ' ' + p.y); walked++
+        const c = columns(cellOf(p.x), cellOf(p.z))
+        assert(!inside(c, p.x, p.z, p.y), name + ', uphill ' + d + ': walked in under the slope from ' + JSON.stringify([from, mx, mz, p]))
+        if (c && c.spans.some(s => s.ramp) && p.y > c.base + 0.7) climbed++
+      }
+    }
+    for (let run = 0; run < 400; run++) {
+      const x = walk.quantize(next() * 6 - 3), z = walk.quantize(next() * 6 - 3), c = columns(cellOf(x), cellOf(z)), y = c ? reseat(columns, x, z, c.base) : 0
+      // From where a body has room.
+      const clear = [-RADIUS, 0, RADIUS].every(a => [-RADIUS, 0, RADIUS].every(b => {
+        const o = columns(cellOf(x + a), cellOf(z + b))
+        return !inside(o, x + a, z + b, c ? y : o ? o.base : 0)
+      }))
+      if (clear) go({x, z, y}, 40, 0.15)
+    }
+    // One that is in there from before comes out on the slope at once, and walks on.
+    const c = columns(0, 0), x = 0.3 * d[0], z = 0.3 * d[1]
+    assert(inside(c, x, z, c.base))
+    const y = reseat(columns, x, z, c.base)
+    assert.equal(y, walk.quantize(c.base + 0.8), name + ', uphill ' + d + ': out of the ramp onto its slope')
+    assert.notEqual(footing(c, y, x, z).at, -2)
+    go({x, z, y: c.base}, 40, 0.15); freed++
+    cases.push(...lines)
+  }
+  assert(climbed > 500, 'and the ramps are walked up as before: ' + climbed)
+  notes.push('ramps from the side (' + walked + ' ticks in 12 places, ' + climbed + ' of them high on a ramp, none under it; ' + freed + ' bodies out of one)')
 }
 
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')

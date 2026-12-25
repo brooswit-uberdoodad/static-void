@@ -43,7 +43,7 @@ namespace StaticVoid
         {
             if (string.IsNullOrEmpty(id)) return null;
             if (meshes.TryGetValue(id, out var mesh)) return mesh;
-            mesh = models.TryGetValue(id, out var model) ? VoxelMeshBuilder.Build(model, Voxel) : null;
+            mesh = models.TryGetValue(id, out var model) ? VoxelMeshBuilder.Build(model, model.voxel > 0 ? model.voxel : Voxel) : null;
             meshes[id] = mesh;
             return mesh;
         }
@@ -162,7 +162,7 @@ namespace StaticVoid
         // rest, its follow-through, over swingRecovery. 0: the clip as authored.
         float swingActive, swingRecovery;
         const float TimedFadeIn = .015f, TimedRecoilBack = .15f;
-        bool dead, crouching, guarding;
+        bool dead, crouching, sliding, guarding;
         float guardWeight;
         // A telegraphed melee attack's wind-up (WindUp): the clip it poses
         // from, whether that is the swing clip held at its start, which way the
@@ -180,6 +180,12 @@ namespace StaticVoid
         // An additive one-shot (Jolt) over everything else.
         string joltState;
         float joltTime;
+        // An item being used in the off hand (Use), and what shows it there: a
+        // renderer of its own in the off hand's socket, so what the hand holds
+        // otherwise is never touched.
+        readonly UseMotion use = new UseMotion();
+        MeshFilter used;
+        string usedMesh = "";
         public float Speed { get; set; }
 
         public static VoxelCharacter Create(CharacterLibrary library, string rigId, Transform parent, string name, int layer = 0)
@@ -255,6 +261,8 @@ namespace StaticVoid
             if (look == null) look = new CharacterLook();
             if (Look != null && Look.SameAs(look)) return;
             Look = look;
+            // The hand is wanted for what the server says is in it now.
+            if (look.drawn && (look.offHand.Length > 0 || look.grip == 2 && look.mainHand.Length > 0)) use.End();
             CharacterLookResolver.Resolve(Rig, Library.items, look, partModels, socketModels);
             HeldPoses(look);
             foreach (var pair in parts)
@@ -328,6 +336,58 @@ namespace StaticVoid
 
         public bool HasPart(string name) => parts.ContainsKey(name);
         public bool HasSocket(string name) => sockets.ContainsKey(name);
+
+        /// The off hand begins using an item (its cast), then uses it
+        /// (UseItem): the item itself in the hand, moved by the rig's clip for
+        /// the motion (UseMotion.State), on the bones that clip poses and no
+        /// others, so the main hand keeps its weapon and the legs go on. A rig
+        /// without the clip still shows the item in the hand.
+        public void CastItem(string item, string motion, float seconds)
+        {
+            if (dead || !Uses(item, motion, out var length, out var marker)) return;
+            use.Begin(motion, item, length, marker, seconds);
+        }
+
+        /// It takes effect, and the hand goes back over seconds.
+        public void UseItem(string item, string motion, float seconds)
+        {
+            if (dead || !Uses(item, motion, out var length, out var marker)) return;
+            use.Used(motion, item, length, marker, seconds);
+        }
+
+        /// Broken off: the hand goes back at once.
+        public void EndUse() => use.End();
+
+        /// Where a used item sits, for a rig that holds it another way round
+        /// than a weapon (the side to read towards the reader); else the off
+        /// hand's own socket.
+        public const string UseSocket = "use.l";
+
+        /// The item the off hand is using now ("" for none), for checks.
+        public string UsedItem => use.Holding ? use.Item : "";
+
+        bool Uses(string item, string motion, out float length, out float marker)
+        {
+            var clip = Clip(UseMotion.State(motion));
+            length = clip != null ? clip.length : 1;
+            marker = clip == null || clip.active <= 0 || clip.active >= length ? length / 2 : clip.active;
+            return !string.IsNullOrEmpty(item) && !string.IsNullOrEmpty(motion);
+        }
+
+        void ShowUsed()
+        {
+            string want = use.Holding && Library.items.TryGetValue(use.Item, out var item) ? item.held ?? "" : "";
+            if (want == usedMesh) return;
+            usedMesh = want;
+            if (used == null)
+            {
+                if (!sockets.TryGetValue(UseSocket, out var socket) && !sockets.TryGetValue(CharacterLookResolver.OffSocket, out socket)) return;
+                used = Renderer(Child("used", socket));
+            }
+            var mesh = want.Length > 0 ? Library.Mesh(want) : null;
+            used.sharedMesh = mesh;
+            used.GetComponent<MeshRenderer>().enabled = mesh != null;
+        }
 
         /// One-shot states (attack, hurt, jump) play over the locomotion.
         /// hold: seconds to stay in it at least; a clip shorter than that
@@ -528,12 +588,16 @@ namespace StaticVoid
             swinging = false;
             swingActive = swingRecovery = 0;
             joltState = null;
+            if (value) use.Clear();
             windupState = null;
             windupWeight = 0;
             SetBase(dead ? "death" : "idle");
         }
 
         public void SetCrouching(bool value) => crouching = value;
+        /// Sliding along the ground, crouched: the rig's slide pose, or without
+        /// one its crouch held still.
+        public void SetSliding(bool value) => sliding = value;
 
         ClipData Clip(string state)
         {
@@ -562,7 +626,8 @@ namespace StaticVoid
             {
                 float walk = Rig.walkSpeed > 0 ? Rig.walkSpeed : .3f, run = Rig.runSpeed > 0 ? Rig.runSpeed : 4.5f;
                 string want = Speed >= run ? "run" : Speed >= walk ? "walk" : "idle";
-                if (crouching) want = want == "idle" ? "crouch" : "crouchWalk";
+                if (crouching) want = sliding ? "slide" : want == "idle" ? "crouch" : "crouchWalk";
+                if (Clip(want) == null && want == "slide") want = "crouch";
                 if (Clip(want) == null && want == "crouchWalk") want = "crouch";
                 if (Clip(want) == null && want == "run") want = "walk";
                 SetBase(want);
@@ -602,6 +667,9 @@ namespace StaticVoid
                 jolt = Clip(joltState);
                 if (jolt == null || joltTime >= jolt.length) { joltState = null; jolt = null; }
             }
+            use.Step(dt);
+            ShowUsed();
+            var useClip = use.Active ? Clip(UseMotion.State(use.Motion)) : null;
             for (int i = 0; i < boneList.Length; i++)
             {
                 var name = boneList[i].name;
@@ -630,6 +698,12 @@ namespace StaticVoid
                 {
                     rot = Quaternion.Slerp(rot, rg, guardWeight);
                     pos = Vector3.Lerp(pos, pg, guardWeight);
+                }
+                // An item in use, on the arm its clip poses.
+                if (useClip != null && Tracks(useClip, name) && Sample(useClip, name, use.ClipTime, out var ru, out var pu))
+                {
+                    rot = Quaternion.Slerp(rot, ru, use.Weight);
+                    pos = Vector3.Lerp(pos, pu, use.Weight);
                 }
                 // The wind-up, under any one-shot: its own clip played once and
                 // held, or the swing's first pose, with the swing bone turned

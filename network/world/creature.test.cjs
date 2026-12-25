@@ -19,12 +19,12 @@ const ts=require('typescript')
 
 const world=__dirname
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'creature-'))
-// block-rules.ts with a timed sword that has Impact and a 600 ms creature tell.
+// block-rules.ts with a timed sword and a 600 ms creature tell.
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("cleave?:number}>","cleave?:number, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 edit("  mace: {hand:'one', equipment:'sword', impact:1},\n","")
-edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', impact:2, swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
+edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
 fs.writeFileSync(path.join(out,'rules.ts'),fixture+'\nexport const counterWindupMicros = 600_000n;\nexport const counterActiveMicros = 120_000n;\n')
 // The tower fixture's world with one camp, for an NPC with a body.
 const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
@@ -121,19 +121,20 @@ for (const [what,act,gap,kit] of [['swing',swing,1,0],['shot',shoot,3,1]]) {
     const end=onCreature.at(-1)
     assert.ok(end.health<20,what+' wounds the creature')
     assert.equal(onCreature.find(t=>t.hit)?.hit.state,state,what+' causes '+state)
-    assert.equal(end.z,gap+(state==='stagger'?1:0),'a stagger knocks it back a cell')
+    assert.equal(end.z,gap+({stagger:1,knockdown:2}[state]??0),state+' throws it back')
     assert.deepEqual(onNpc,onPlayer,what+' '+state+': an NPC as a player')
     assert.deepEqual(onCreature,onPlayer,what+' '+state+': the creature as a player')
   }
 }
 
-// ---- 2. Knocked back only onto a free cell ----
+// ---- 2. Knocked back only as far as there is room ----
 api.setKit(a,{kit:0})
 for (const [target,other] of [[C,N],[C,B],[N,C],[B,C],[B,N]]) {
   rest(); target.set({x:0,z:1,health:20}); other.set({x:0,z:2,health:20}); rolls.push(0.4,0.99)
   swing(); for (let i=0; i<10; i++) tick()
   assert.equal(hitOf(target.key)?.state,'stagger')
-  assert.deepEqual([target.row().x,target.row().z],[0,1],target.key+' stays: '+other.key+' stands behind it')
+  assert.ok(target.row().z>=1&&target.row().z+0.6<=2,target.key+' stops at '+other.key+' behind it: '+target.row().z)
+  assert.deepEqual([target.row().health,other.row().health],[18,19],'which hurts both')
 }
 
 // ---- 3. The counter ----
@@ -158,6 +159,8 @@ assert.deepEqual(counter(),[{phase:'windup',at:0,seq:0,health:20},{phase:'strike
 // Whom the blow landed on, and where they stood, is a strike of its own.
 const landed=()=>[...db.strike.iter()].filter(s=>!s.by).map(({swing,place,target,outcome,x,z})=>({swing,place,target,outcome,x,z}))
 assert.deepEqual(landed(),[{swing:attack().seq,place:0,target:A.key,outcome:'hit',x:0,z:1}])
+const told=()=>[...api.blowsInMyRoom(b)].filter(r=>r.target==='creature').sort((x,y)=>x.seq-y.seq).slice(-1).map(({key,part,outcome,swing})=>[key,part,outcome,swing])
+assert.deepEqual(told(),[[CREATURE,'main','hit',attack().seq]],'and so is the blow itself')
 assert.deepEqual([hitOf(A.key),db.block.identity.find(a.sender),db.reaction.roomId.find('alpha')],[undefined,undefined,undefined],'spent')
 // The blow is a hit like any other: it can stagger, from where the creature stands.
 let steps=counter({during:i=>{ if (i===1) { rolls.length=0; rolls.push(0.4) } }})
@@ -172,6 +175,7 @@ assert.equal(me(a).health,20)
 // A step out of its reach: it still swings, at nothing.
 assert.deepEqual(counter({during:i=>{ if (i===3) A.set({x:0,z:-1,health:20}) }}).map(s=>[s.phase,s.health]),[['windup',20],['strike',20]],'a miss')
 assert.deepEqual(landed(),[],'which strikes nobody')
+assert.deepEqual(told(),[[CREATURE,'main','miss',attack().seq]])
 // Killed while it winds up: nothing of it is left to land.
 steps=counter({during:i=>{ if (i===4) { C.set({x:0,z:2,health:1}); db.explorer.identity.update({...A.clocks(),readyAt:0n}); db.attack.key.delete(A.key); swing() } }})
 assert.equal(slime().health,0,'it dies')
@@ -183,7 +187,7 @@ for (let i=0; i<20 && slime().health===20; i++) tick()
 assert.equal(attack().phase,'windup')
 for (let i=0; i<16; i++) { api.setGuard(b,{blocking:true,ax:0,az:1_000_000}); tick() }
 { const {by,cause,swing,fromX,fromZ}=db.block.identity.find(b.sender); assert.deepEqual([attack().phase,me(b).health,by,cause,swing,fromX,fromZ],['strike',20,'','counter',0,0,1],'blocked') }
-assert.deepEqual(landed().map(s=>[s.target,s.outcome]),[[B.key,'blocked']])
+assert.deepEqual(landed().map(s=>[s.target,s.outcome]),[[B.key,'blocked']]); assert.deepEqual(told()[0].slice(0,3),[CREATURE,'main','blocked'])
 
 // ---- 4. Its rows and views ----
 const [seen]=api.attacksInMyRoom(b).filter(r=>r.key===CREATURE)

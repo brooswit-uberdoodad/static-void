@@ -15,13 +15,45 @@ namespace UnityEngine
         public void SetActive(bool b) { activeSelf = b; }
     }
     public class Transform {
-        public Vector3 forward, right, localEulerAngles, position, localScale;
+        public Vector3 position, localScale;
+        public Quaternion localRotation = Quaternion.identity;
+        public Vector3 localEulerAngles { get { return localRotation.eulerAngles; } set { localRotation = Quaternion.Euler(value.x, value.y, value.z); } }
+        public Vector3 forward => localRotation * new Vector3(0,0,1);
+        public Vector3 right => localRotation * new Vector3(1,0,0);
+        public Vector3 up => localRotation * new Vector3(0,1,0);
         public int childCount;
         public GameObject gameObject => new GameObject();
-        public void Rotate(float x,float y,float z,Space s) {}
+        public void Rotate(float x,float y,float z,Space s) { localRotation = Quaternion.Euler(x,y,z) * localRotation; }
         public void SetParent(Transform t,bool b) {}
         public Vector3 TransformPoint(Vector3 v) => v;
         public Vector3 InverseTransformDirection(Vector3 v) => v;
+        public Vector3 InverseTransformPoint(Vector3 v) => v;
+    }
+    // Rolls about z first, then pitches about x, then turns about y, as Unity does.
+    public struct Quaternion {
+        public float x,y,z,w;
+        public Quaternion(float x,float y,float z,float w) { this.x=x; this.y=y; this.z=z; this.w=w; }
+        public static Quaternion identity => new Quaternion(0,0,0,1);
+        public static Quaternion Euler(float x,float y,float z) {
+            System.Func<float,double> half = a => a*System.Math.PI/360;
+            var qx = new Quaternion((float)System.Math.Sin(half(x)),0,0,(float)System.Math.Cos(half(x)));
+            var qy = new Quaternion(0,(float)System.Math.Sin(half(y)),0,(float)System.Math.Cos(half(y)));
+            var qz = new Quaternion(0,0,(float)System.Math.Sin(half(z)),(float)System.Math.Cos(half(z)));
+            return qy * qx * qz;
+        }
+        public static Quaternion operator *(Quaternion a,Quaternion b) => new Quaternion(
+            a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y, a.w*b.y+a.y*b.w+a.z*b.x-a.x*b.z,
+            a.w*b.z+a.z*b.w+a.x*b.y-a.y*b.x, a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z);
+        public static Vector3 operator *(Quaternion q,Vector3 v) => new Vector3(
+            (1-2*(q.y*q.y+q.z*q.z))*v.x+2*(q.x*q.y-q.w*q.z)*v.y+2*(q.x*q.z+q.w*q.y)*v.z,
+            2*(q.x*q.y+q.w*q.z)*v.x+(1-2*(q.x*q.x+q.z*q.z))*v.y+2*(q.y*q.z-q.w*q.x)*v.z,
+            2*(q.x*q.z-q.w*q.y)*v.x+2*(q.y*q.z+q.w*q.x)*v.y+(1-2*(q.x*q.x+q.y*q.y))*v.z);
+        public Vector3 eulerAngles { get {
+            var f = this * new Vector3(0,0,1);
+            System.Func<double,float> turn = a => (float)((a*180/System.Math.PI+360)%360);
+            return new Vector3(turn(System.Math.Asin(System.Math.Max(-1,System.Math.Min(1,-f.y)))), turn(System.Math.Atan2(f.x,f.z)),
+                turn(System.Math.Atan2(2*(x*y+w*z),1-2*(x*x+z*z))));
+        } }
     }
     public enum PrimitiveType { Capsule }
     public enum Space { World }
@@ -60,11 +92,11 @@ namespace UnityEngine
             return m < 1e-12 ? 0f : (float)(System.Math.Acos(System.Math.Max(-1, System.Math.Min(1, (a.x*b.x+a.y*b.y+a.z*b.z)/m)))*180/System.Math.PI);
         }
     }
-    public static class Time { public static float time, unscaledTime, deltaTime = .016f; }
+    public static class Time { public static float time, unscaledTime, deltaTime = .016f; public static double realtimeSinceStartupAsDouble; }
     public static class Input {
-        public static float vertical = 1, horizontal, mouseY;
+        public static float vertical = 1, horizontal, mouseX, mouseY;
         public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
-        public static float GetAxis(string s) => s == "Mouse Y" ? mouseY : 0;
+        public static float GetAxis(string s) => s == "Mouse Y" ? mouseY : s == "Mouse X" ? mouseX : 0;
         public static bool GetKeyDown(KeyCode k) => false;
         public static readonly System.Collections.Generic.HashSet<KeyCode> held = new System.Collections.Generic.HashSet<KeyCode>();
         public static bool GetKey(KeyCode k) => held.Contains(k);

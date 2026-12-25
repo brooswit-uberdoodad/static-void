@@ -61,16 +61,27 @@ function goTo(p,x,z) {
   }
 }
 const nextToSlime=p=>goTo(p,slime().x-1,0)
-// A three-cube wall east of the walker: free hands mantle onto it, busy ones don't.
+// A three-cube wall east of the walker, by a jump toward it with Space held on:
+// free hands catch its top and hang there, however long that press lasts, and
+// climb onto it on a fresh press; busy ones do neither.
 const three=(x,z)=>x>=-6&&x<=12&&z>=-6&&z<=6?{base:0,spans:x>=2?[{lo:0,hi:3}]:[]}:undefined
 const climb=hands=>{
   let w={x:1.5-walk.RADIUS,z:0,y:0,vy:0,crouch:false,grip:0}
-  w=move(w,1000,0,walk.JUMP|walk.HOLD,()=>false,three,hands)
-  for (let i=0; i<40; i++) w=move(w,1000,0,walk.HOLD,()=>false,three,hands)
-  return w.y
+  const press=()=>{
+    w=move(w,1000,0,walk.JUMP|walk.HOLD,()=>false,three,hands)
+    for (let i=0; i<40; i++) w=move(w,1000,0,walk.HOLD,()=>false,three,hands)
+    return {y:w.y,hanging:walk.hanging(w.grip??0)}
+  }
+  const held=press()
+  // Let go for a tick, then press again.
+  w=move(w,1000,0,0,()=>false,three,hands)
+  return {held,fresh:press()}
 }
-assert.equal(climb(true),3)
-assert.equal(climb(false),0)
+const free=climb(true)
+assert.equal(free.held.hanging,true,'a held press settles into the hang')
+assert(free.held.y>0&&free.held.y<3,'below the top: '+free.held.y)
+assert.deepEqual(free.fresh,{y:3,hanging:false},'and a fresh one climbs onto the wall')
+assert.deepEqual(climb(false),{held:{y:0,hanging:false},fresh:{y:0,hanging:false}},'busy hands stay on the ground')
 
 // A new player: loadout and equipment picks do nothing in a kits-only game.
 const a=client(id('A'))
@@ -138,13 +149,15 @@ shoot(a2)
 assert.equal(shots().length,1,'the drawn bow shoots')
 // Holstered, nothing fights and the hands are free again.
 api.setDrawn(a2,{drawn:false})
+assert.equal(stance(a2).handsFree,false)
+api.moveItem(a2,{itemId:bow.id,to:"pack:0"})
 nextToSlime(a2)
 const after=slime().health
 act(a2,0)
-assert.equal(slime().health,after,'a holstered kit doesn\'t attack')
+assert.equal(slime().health,after,'an empty kit does not attack')
 step(a2,0)
-assert.equal(handsSeen,true,'holstered, the hands are free')
+assert.equal(handsSeen,true,'empty selected kit, the hands are free')
 
 console.log('PASS kits: kits-only ignores loadout picks, a legacy manual-equipment resume shows no equipment, ' +
   'attacks and shoots with nothing and mantles with free hands, loadout games still use it, ' +
-  'a drawn kit sword attacks and blocks the mantle, a drawn kit bow shoots, holstered does neither')
+  'a drawn kit sword attacks and blocks the mantle, a drawn kit bow shoots, empty kit does neither')

@@ -14,14 +14,12 @@ namespace StaticVoid
         const int Lot = 512;
         // Meshes made again in one frame, so a town coming into view doesn't stop it.
         const int LotsPerFrame = 3;
-        /// How far over the ground it lies in a road is drawn.
-        const float Road = .03f;
 
         /// Draws the towns' blocks; without one they use surface.
         public Material masonry;
         /// One block was placed (Was 0), mended (Now higher), damaged or knocked
         /// out (Now 0), while this player was near. Not raised for what already
-        /// stood when they came, nor for the floor laid with a building.
+        /// stood when they came.
         public event Action<TownBlocks.Change> BlockChanged;
         /// A tree near this player fell, and left a stump at its cell.
         public event Action<int,int> TreeFelled;
@@ -40,6 +38,9 @@ namespace StaticVoid
         readonly Dictionary<Vector2Int,WalkColumn> stumpColumns = new Dictionary<Vector2Int,WalkColumn>();
         readonly Queue<(TownBlocks.Work work, int lot)> remake = new Queue<(TownBlocks.Work, int)>();
         readonly HashSet<(TownBlocks.Work, int)> waiting = new HashSet<(TownBlocks.Work, int)>();
+        // The low blocks of the works that are drawn, which the ground under them is drawn by: at twice their height,
+        // and one more for all but a floor, which may lie under one of the same height.
+        readonly HashSet<(int x, int y, int z)> beds = new HashSet<(int, int, int)>();
         // Chunks that were here at the last frame: a stump in another was there before us.
         readonly HashSet<Vector2Int> seen = new HashSet<Vector2Int>();
 
@@ -63,17 +64,27 @@ namespace StaticVoid
         public void ApplyTowns(StaticVoidTownsFrame frame)
         {
             if (frame == null) return;
-            if (town == null) town = new TownBlocks(TownSpan);
+            if (town == null) town = new TownBlocks(TownSpan, id => definitions.TryGetValue(id, out var d) && d.capRgb != 0, id => definitions.TryGetValue(id, out var p) ? p.terrainPaint : 0);
             var added = new List<TownBlocks.Work>();
             var removed = new List<TownBlocks.Work>();
             var changes = new List<TownBlocks.Change>();
             town.Apply(frame, added, removed, changes);
-            foreach (var w in removed) Drop(w);
+            foreach (var w in removed)
+            {
+                RecutWork(w);
+                foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b);
+                Drop(w);
+            }
             foreach (var w in added)
+            {
+                RecutWork(w);
+                foreach (var b in w.Blocks) if (b.Paint > 0 && b.Hits > 0) PaintChanged(b);
                 for (int lot = 0; lot * Lot < w.Blocks.Length; lot++) Remake(w, lot);
+            }
             foreach (var c in changes)
             {
                 var b = c.Work.Blocks[c.Block];
+                if (b.Paint > 0) PaintChanged(b);
                 Remake(c.Work, c.Block / Lot);
                 if ((c.Was == 0) == (c.Now == 0)) continue;
                 // Its neighbours' faces show or hide with it.
@@ -85,8 +96,33 @@ namespace StaticVoid
             seen.Clear();
             seen.UnionWith(cache.Keys);
             ShowTowns();
-            if (!Application.isPlaying) while (remake.Count > 0) RemakeNext();
-            foreach (var c in changes) if (!c.Work.Blocks[c.Block].Laid) BlockChanged?.Invoke(c);
+            if (!Application.isPlaying)
+            {
+                while (remake.Count > 0) RemakeNext();
+                while (recut.Count > 0) CutNext();
+            }
+            foreach (var c in changes) BlockChanged?.Invoke(c);
+        }
+
+        // Plans can excavate a cellar before there are any drawn blocks,
+        // so their arrival/removal must recut the terrain independently.
+        void RecutWork(TownBlocks.Work work)
+        {
+            if (work.Index < TownBlocks.Outside) return;
+            for (int cx = ChunkAt(work.MinX - 1); cx <= ChunkAt(work.MaxX); cx++)
+                for (int cz = ChunkAt(work.MinZ - 1); cz <= ChunkAt(work.MaxZ); cz++)
+                    recut.Add(new Vector2Int(cx, cz));
+        }
+
+        // A coloured cell straddles up to four chunks. Its appearance is
+        // rebuilt only when the placement state (or its frame) changes.
+        void PaintChanged(TownBlocks.Block b)
+        {
+            for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++)
+                recut.Add(new Vector2Int(ChunkAt(b.X + dx),ChunkAt(b.Z + dz)));
+            if (town != null) foreach (var w in town.Works)
+                foreach (int i in w.At(b.X,b.Z))
+                    if (w.Blocks[i].Paint == 0) Remake(w,i / Lot);
         }
 
         // Trees that fell since the last frame, or that stand again in a new world.
@@ -164,6 +200,15 @@ namespace StaticVoid
         WalkColumn StumpColumn(int x, int z) =>
             stumpColumns.Count > 0 && stumpColumns.TryGetValue(new Vector2Int(x, z), out var column) ? column : null;
 
+        // Where an outpost or its road is laid out, over open ground (index.ts columnsFor).
+        WalkColumn RaisedColumn(int x, int z)
+        {
+            if (town == null || !TryHeight(x, z, out var ground)) return null;
+            var low = town.Raised(x, z, ground);
+            if (low == null) return null;
+            return WithTown(Bare(low.Value), x, z);
+        }
+
         void Remake(TownBlocks.Work work, int lot)
         {
             if (waiting.Add((work, lot))) remake.Enqueue((work, lot));
@@ -172,6 +217,8 @@ namespace StaticVoid
         void LateUpdate()
         {
             for (int n = 0; n < LotsPerFrame && remake.Count > 0; n++) RemakeNext();
+            // The ground in the same frame as the floors that now lie in it, or no longer do.
+            while (recut.Count > 0) CutNext();
         }
 
         void RemakeNext()
@@ -195,10 +242,14 @@ namespace StaticVoid
             for (int i = lot * Lot; i < Math.Min(work.Blocks.Length, (lot + 1) * Lot); i++)
             {
                 var b = work.Blocks[i];
-                if (b.Hits == 0) continue;
                 var d = definitions[b.Id];
+                if (b.Paint > 0) continue; // paint is drawn on the ground, not a cube
+                if (Low(work, b)) Lies(beds, b.X, Bedded(b), b.Z, b.Hits > 0);
+                if (b.Hits == 0) continue;
+                var paint = town.PaintAt(b.X,b.Z);
+                bool top = paint.HasValue && Hides(d) && b.Y+d.height == paint.Value.Y;
                 cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full),
-                    raise = d.shape == "floor" && Grounded(b) ? Road : 0 });
+                    topPaint = top ? paint.Value.Paint : 0, topRgb = top ? definitions[paint.Value.Id].rgb : 0 });
             }
             var (part, old) = lots.parts[lot];
             if (cubes.Count == 0)
@@ -211,7 +262,9 @@ namespace StaticVoid
                 foreach (int i in work.At(x, z))
                 {
                     var b = work.Blocks[i];
+                    if (b.Paint > 0) continue;
                     if (b.Hits > 0 && !b.Span.Ramp && b.Span.Lo <= lo && b.Span.Hi >= hi && Hides(definitions[b.Id])) return true;
+                    if (b.Hits > 0 && b.Y == lo && hi <= lo + Skin && definitions[b.Id].shape == "floor") return true;
                 }
                 return false;
             });
@@ -231,29 +284,37 @@ namespace StaticVoid
             lots.parts[lot] = (part, mesh);
         }
 
-        // A slab right on the town's ground, which would flicker with it.
-        bool Grounded(TownBlocks.Block b)
-        {
-            if (!towers.TryGetValue(new Vector2Int(ChunkAt(b.X), ChunkAt(b.Z)), out var t) || t.regions == null) return true;
-            foreach (var r in t.regions) if (r.Contains(b.X, b.Z)) return r.@base == b.Y;
-            return false;
-        }
-
         // Blocks over ground that isn't there would hang in the air.
         void ShowTowns()
         {
             if (townRoot) townRoot.gameObject.SetActive(cache.Count > 0);
         }
 
+        // Whether the ground under a block may be drawn otherwise with it than without (TownBlocks.Bed).
+        bool Low(TownBlocks.Work work, TownBlocks.Block b)
+        {
+            var d = definitions[b.Id];
+            if (b.Paint > 0) return false;
+            if (d.shape != "floor" && d.shape != "ramp" && !Hides(d)) return false;
+            foreach (int i in work.At(b.X, b.Z)) if (work.Blocks[i].Y < b.Y - TownBlocks.Pile) return false;
+            return true;
+        }
+
+        int Bedded(TownBlocks.Block b) => 2 * b.Y + (definitions[b.Id].shape == "floor" ? 0 : 1);
+        // One that isn't in its mesh yet leaves the ground as it was.
+        bool Drawn(TownBlocks.Block b) => beds.Contains((b.X, Bedded(b), b.Z));
+
         void Drop(TownBlocks.Work work)
         {
             if (!drawn.TryGetValue(work, out var lots)) return;
             drawn.Remove(work);
+            foreach (var b in work.Blocks) if (Low(work, b)) Lies(beds, b.X, Bedded(b), b.Z, false);
             if (Application.isPlaying) Destroy(lots.root); else DestroyImmediate(lots.root);
         }
 
         void ClearTowns()
         {
+            if (town != null) foreach (var w in town.Works) foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b);
             foreach (var w in new List<TownBlocks.Work>(drawn.Keys)) Drop(w);
             town?.Clear();
             stumps.Clear();

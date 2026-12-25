@@ -53,6 +53,7 @@ const before = clone(pack)
 before.seeds = former
 delete before.formerSeeds
 delete before.terrain.profile
+if (before.towns?.natural) { delete before.towns.natural; delete before.towns.ring?.land } // new with those seeds
 const first = build(before, engine && path.join(path.resolve(engine), 'network/world')), second = build(pack)
 // Plain names for players, equal when the same.
 if (!String.prototype.isEqual)
@@ -91,7 +92,11 @@ function saved(roomId, index, stays) {
   return {old, host, seed, chunks}
 }
 
-const rooms = require(second.out + '/check/survey.js').rooms
+const {rooms, townsOf} = require(second.out + '/check/survey.js')
+/** Where players begin: at the origin, or at a town where the pack's towns keep scores. */
+const begins = ({x, z}, seed) => pack.towns?.reputation
+  ? townsOf(seed).some(({site: s}) => Math.hypot(s.x + s.size / 2 - x, s.z + s.size / 2 - z) < s.size / 2 + 45)
+  : Math.abs(x) <= 1 && Math.abs(z) <= 1
 let walked = 0
 const uses = [[rooms[0], 0], [rooms[1], 0], [rooms[1], Math.min(3, former.length - 1)], [rooms[0], former.length]]
 // And a place in the old list whose next in the new one is the same seed, if there is any.
@@ -141,7 +146,7 @@ for (const [roomId, index] of uses) {
     assert.ok(!more.length && next !== seed && pack.seeds.includes(next), why + ': switches to ' + next)
     assert.equal(db.roomSeed.roomId.find(roomId).seed, next)
     const together = [...db.player.iter()].filter(p => p.roomId === roomId)
-    assert.ok(together.every(p => Math.abs(p.x) <= 1 && Math.abs(p.z) <= 1), why + ': back at the start')
+    assert.ok(together.every(p => begins(p, next)), why + ': back at the start')
     assert.equal(new Set(together.map(p => p.x + ',' + p.z)).size, together.length, why + ': side by side')
     assert.ok(![...db.item.iter()].some(i => i.roomId === roomId && i.x === 2 && i.z === -1), why + ': the old ground is cleared')
 
@@ -170,7 +175,7 @@ for (const [roomId, index] of uses) {
   // --- The next list change: the room knows its seed, formerSeeds or not ----
   api.walkIntent(at(c), {sequence: 1, mx: 1000, mz: 0})
   api.leave(at(c))
-  for (const formerSeeds of [former, undefined]) {
+  for (const formerSeeds of pack.towns?.natural ? [former] : [former, undefined]) { // natural seeds need the list (pack.ts)
     const later = clone(pack)
     later.seeds = [...pack.seeds].reverse()
     later.formerSeeds = formerSeeds
@@ -211,7 +216,7 @@ for (const [roomId, index] of uses) {
   const {compile} = require(second.out + '/check/pack.js'), {catalog} = require(second.out + '/check/catalog.js')
   const defs = new Map(catalog.definitions.map(d => [d.id, d]))
   const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
-  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
   const check = edit => { const p = clone(pack); edit(p); return compile(p, id => defs.has(id), shapeOf, solid) }
   check(() => {})
   assert.throws(() => check(p => { p.formerSeeds = [] }), RangeError)
