@@ -300,6 +300,7 @@ const SOUGHT = 3000;
 // And on the first day of one on land left as it is, while nobody lives there yet to take a turn: people come sooner.
 const FOUNDING = 4 * SOUGHT;
 const SCOUT = 'scout:';          // or where the next outpost goes was looked into: what for, and whether there was a place, after this, its key the town's and /scout
+const FULL = ':full';            // and this after what for, where that was for what a town's hall has no room for
 const KNOWN = 'known:';          // which stays, as this, once it has been learnt
 const RIDE = 'ride:';            // or something to ride that is being made, its kind after this, its key the work's and this after it
 const RIDDEN = 'ridden:';        // or that a unit has what it rides made for it, its creature after this, its key the town's, /ridden/ and the creature
@@ -1890,14 +1891,17 @@ export function townsfolk(h: Hooks) {
   const leftToBuild = (here: TownHere, all = townwide(here)) => leftOfOrder(ownOrder(),here.outposts ?? [],all);
   const hallExhausted = (ctx:Context,town:Town,here:TownHere) => !!here.natural && ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none';
   const planOf = (town: Town, here: TownHere) => here.natural ? {begun: 2 * (townwide(here) ? ownOrder().length-leftToBuild(here).length : plotsOf(here).length), all: 2 * ownOrder().length} : {begun: town.next, all: here.plan.works.length};
-  /** Whether there is room for no more of what its plan names: none at its hall, nor, where that may go to its outposts too, at any it has or for another. */
+  /** Whether there is room for no more of what its plan names: none at its hall, nor, where that may go to its outposts too, at any it has or for another.
+   * For another that was looked into since its hall had none (FULL): that there was no place before says nothing about what is left to build now. */
   const exhausted = (ctx: Context, town: Town, here: TownHere) => {
     if (!hallExhausted(ctx, town, here) || !townwide(here)) return hallExhausted(ctx, town, here);
-    const {most, grows} = towns!.outposts!, posts = outpostsOf(here), none = (key: string) => !!ctx.db.training.key.find(key)?.unit.endsWith('none');
-    return posts.every(o => plotsOf(here, o).filter(p => p !== o).length >= grows!.most || none(plotKey(town, o))) && (posts.length >= most || none(town.key + '/scout'));
+    const {most, grows} = towns!.outposts!, posts = outpostsOf(here), said = (key: string, what: string) => !!ctx.db.training.key.find(key)?.unit.endsWith(what);
+    return posts.every(o => plotsOf(here, o).filter(p => p !== o).length >= grows!.most || said(plotKey(town, o), 'none')) && (posts.length >= most || said(town.key + '/scout', FULL + ':none'));
   };
-  /** The buildings a town's plan names, those it has among them, as often as it names each. None where there is room for no more. */
-  const planned = (ctx: Context, town: Town, here: TownHere): string[] => !here.natural ? here.plan.works.map(w => w.name) : !exhausted(ctx, town, here) ? ownOrder() : [];
+  /** The buildings a town's plan names, those it has among them, as often as it names each. Where there is room for no more, those it has laid out, whether they
+   * stand yet or not. */
+  const planned = (ctx: Context, town: Town, here: TownHere): string[] => !here.natural ? here.plan.works.map(w => w.name) : !exhausted(ctx, town, here) ? ownOrder()
+    : (here.outposts ?? []).flatMap(o => isPlot(o) ? o.name! : []);
   /** Whether it is still to have more homes: whether that names more of any building with beds than have stood. */
   const grows = (plan: string[], works: Work[]) => [...new Set(plan)].some(name => { const b = towns!.buildings[name];
     return !!b && (!!b.homes || hasBeds(towns!, b)) && plan.filter(o => o === name).length > works.filter(w => w.name === name && w.finished).length; });
@@ -1981,7 +1985,7 @@ export function townsfolk(h: Hooks) {
     const wants: Want[] = [...left].map(([what, spots]) => ({what, spots, need: (1 + kept[what] + chest(ctx, town)[what]) / (1 + has[what])}));
     // The same reasons have the same answer.
     const roomNeeded = townwide(here) && hallExhausted(ctx,town,here) ? leftToBuild(here).filter(name => (towns!.buildings[name].needs ?? []).every(met)) : [];
-    const why = share(JSON.stringify([posts.map(p => [p.faction, p.x, p.z, p.stands]), wants.map(w => [w.what, w.spots.length >> 3]), press.length, town.plan,...roomNeeded.length?[roomNeeded]:[]])).toString(36);
+    const why = share(JSON.stringify([posts.map(p => [p.faction, p.x, p.z, p.stands]), wants.map(w => [w.what, w.spots.length >> 3]), press.length, town.plan,...roomNeeded.length?[roomNeeded]:[]])).toString(36) + (roomNeeded.length ? FULL : '');
     // What it has begun to look into it looks into to the end, whatever has changed since, and there it goes. But if anybody
     // has begun anything near that place by then it looks afresh, no sooner than ever.
     let scout = scouts.get(town.key);

@@ -3085,7 +3085,8 @@ fence and its custodian. It sends nobody away, so whoever a town starts with sta
 A shopkeeper comes last whatever becomes of its raids, in a town at peace too, for as long as there are homes to build:
 everybody else has a bed before anybody sells. That ends when its homes stand, and also when there is no ground left for
 another, at its hall and, where its plan may go up there (`fillPlanAtOutposts`), at every outpost it has or may still
-have. With no more homes to come there are no beds to wait for, and all of them come all the same.
+have. Homes it has laid out by then it still waits for, until they stand or are called off. With no more homes to come
+there are no beds to wait for, and all of them come all the same.
 `towns-shops-last.test.cjs`, `towns-raid-beds.test.cjs`, `towns-no-raid.test.cjs`, `towns-first-raid.test.cjs` and
 `towns-no-ground.test.cjs` live with it.
 
