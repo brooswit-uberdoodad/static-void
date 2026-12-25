@@ -76,6 +76,7 @@ sealed class AppPage : Page, IDraws
         Text(In(at), text, style.fontSize / scale, style.normal.textColor.Rgb, (Align)(a % 3), style.fontStyle == FontStyle.Bold, style.wordWrap);
         if (style.wordWrap != a < 3) throw new Exception("one line is in the middle of its box, more start at its top: " + text);
     }
+    void IDraws.Label(string text) => throw new Exception("the editor has its own look: " + text);
     void IDraws.Clip(Rect at) => Clip(In(at));
     string IDraws.Typed => typing;
 

@@ -6,8 +6,9 @@ the engine's own rules decide what is valid. It knows no game.
 
 **Now there is** the editor for one game that is named as it starts: its data,
 saving, the whole window with its lists, forms and pickers, a picture to drag
-boxes in, and beside it the tile as the engine draws it. What is missing is
-asking which game to open, and playing the edited game from here.
+boxes in, and beside it the tile as the engine draws it. What it saved can be
+played, by a command of its own (below). What is missing is asking which game
+to open, and a button in the window for playing.
 
 ## Starting it
 
@@ -25,6 +26,32 @@ computer, for as long as that program runs. The game itself is only read.
 In Unity's own editor there is no page: set `SV_EDITOR_LINK` to that link before
 Unity starts, put an `EditorApp` on an empty object in an empty scene, and play.
 
+## Playing what it saved
+
+Build the player once. It knows no game either:
+
+    tools/build-player.sh /abs/new/player
+
+Then, for any game's directory, an edited copy or not:
+
+    NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/play.cjs GAME --player /abs/new/player/unity/out --out NEWFOLDER --trust-rules
+    npx electron@45.8.2 NEWFOLDER
+
+and **Play solo** in the window that opens. `NEWFOLDER` is the desktop app that
+every game gets (`packaging/desktop`), with the world server built from the game's
+rules, world and tiles, and its tiles, characters and items beside the page. It
+needs what the server's build needs ([its README](../network/world/README.md)):
+Linux, `bwrap`, `SPACETIMEDB_283` and `STATIC_VOID_SDK_ROOT`. The game's directory
+is only read. As with every new version of a game, each edit starts in a new
+world of its own, apart from those of the game as it was released.
+
+It is the engine's runtime and the same server as in the game's own build, but
+only what the engine does with data by itself. What a game does with code or
+Unity files of its own isn't in it: tiles without a `shape`, its models, materials
+and sounds, and controls such as its attacks.
+
+## Saving
+
 **Only tiles can be saved.** Every other kind of data can be looked at and no
 more, until there is a way to tell whether a change to it is right. See "What
 can be saved" below.
@@ -36,6 +63,7 @@ can be saved" below.
 | Host | `project/host.cjs` and what it uses | Finds and opens a directory, copies it, runs the engine's check, saves |
 | Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
 | Window | `EditorScreen` and what it uses, there too | Browser, forms, dialogs, pictures to work in |
+| Player | `Packages/com.brooswit.staticvoid.player`, and `project/play.cjs` | Plays any game's directory with the data that it finds beside its page |
 | App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
 
 Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
@@ -148,4 +176,7 @@ own `StreamedWorld`, on a small stand-in for Unity (`AppStubs.cs`) that has its
 events, its web requests and a camera that draws a mesh's colours. That shows
 that the app asks Unity for the right things, as far as the stand-in is right
 about Unity. Whether Unity compiles it, and what it looks like there, only Unity
-can say.
+can say. The player runs on it in the same way, with the page that `play.cjs`
+makes: what is made up there (`pretend.cjs`) is the player's build, the server's
+and its client's. So that shows that a game's own tiles, the ones that its server
+has, reach the engine, and not that anybody can walk on them.
