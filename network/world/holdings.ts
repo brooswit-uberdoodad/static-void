@@ -54,8 +54,6 @@ export const onTheWay = (ctx: Reading, town: string, people: readonly string[]):
 };
 /** The building a piece waits in for somebody to fetch it, or undefined where it doesn't. */
 export const waitsAt = (i: {owner: string}): string | undefined => i.owner.startsWith('bound:') ? i.owner.slice('bound:'.length) : undefined;
-/** Whether somebody is on the way to that building with one in their hands. */
-export const carriedTo = (ctx: Reading, work: string, item: string): boolean => [...ctx.db.item.iter()].some(i => i.slot === work && i.def === item && i.owner.startsWith(loadBy('')));
 /** A piece that wasn't there before. Only for what somebody has just paid for and made. slot: the building whose shelf it
  * is for, and at the one it was made in. Made in another, it waits there to be carried over. */
 export function made(ctx: Context, roomId: string, town: string, def: string, slot: string, at = slot): bigint {
