@@ -60,6 +60,22 @@ function begun({load}, seed, index = 0) {
   console.log('PASS ' + not + ' of 8 barracks that would lose blocks get no new lot, and any begun before stay block for block')
 }
 
+// ---- What asking takes ----
+// A layout found at the first try takes no turn of its own, so what follows comes when it always did. Any more go one a turn, and
+// one that comes to nothing ends the turn too.
+{
+  const t = load('towns'), {towns: def, shapeOf} = load('survey'), {blueprint} = load('mason'), at = Array(65).fill(0)
+  for (const structure of ['farm', 'barracks', 'tight', 'never']) for (let seed = 100; seed < 112; seed++) {
+    const plan = def.structures[structure], door = t.doorway(plan), openings = plan.openings.map((o, i) => i ? o : {...o, at: door})
+    let tries = 0, turns = 0, step; while (tries < 64 && !blueprint(def.tilesets.town, {...plan, openings}, seed, shapeOf, tries + 1)) tries++
+    const asked = t.seekingStands(def, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns: 0, door}, shapeOf)
+    while (!(step = asked.next()).done) { assert.equal(step.value, -3000); turns++ }
+    assert.equal(step.value, tries < 64); assert.equal(turns, tries, structure + ' ' + seed); at[tries]++
+  }
+  assert.ok(at[0] >= 12 && at[64] >= 12 && 48 - at[0] - at[64] > 2, 'some of each: ' + at)
+  console.log('PASS a layout found at once takes no turn (' + at[0] + ' of 48), any other takes one for each try before it')
+}
+
 // ---- 2. A town goes on without what there is no place for, and nothing is spent on it ----
 {
   const w = stage.open('alpha'), who = w.sites[0].name, key = 'alpha/' + who, lots = () => [...w.db.lot.iter()].filter(l => l.town === key)

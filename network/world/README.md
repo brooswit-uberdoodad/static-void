@@ -1685,10 +1685,12 @@ a building along a road) first asks `seekingStands` whether that very building
 has a layout there that stands, whatever its plan has. If not, it looks at the
 next lot. `raise` then gives that same layout. Those attempts count apart from
 the search over the land, up to the same bound, and one is tried a turn: for a
-town's hall too, so founding never holds up the server. Until its hall is found
-a town counts as lying at the first place that would be tried. A lot saved
-before that was asked is kept as it is; if it has no layout, the town passes
-over it and no work is made of it, before the town begins or after.
+town's hall too, so founding never holds up the server. Only the first try of a
+plain plan takes no turn of its own; most need no other, and the town goes on
+as fast as if nobody had asked. Until its hall is found a town counts as lying
+at the first place that would be tried. A lot saved before that was asked is
+kept as it is; if it has no layout, the town passes over it and no work is made
+of it, before the town begins or after.
 
 The result is a `Blueprint`: a list of blocks and where everything is. Nothing
 in `mason.ts` places it: a town's workers do, block by block (Autonomous towns,

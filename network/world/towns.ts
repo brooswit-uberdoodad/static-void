@@ -1353,9 +1353,21 @@ export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: 
  * Whatever plan it has: any with rooms may come to nothing. raise() takes the very same layout afterwards, so what is asked here
  * holds then. It takes the first there is even if that would not stand, for the sake of those begun before anybody asked. */
 export function* seekingStands(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Seeking<boolean> {
-  const made = yield* seekingLayout(def, town, work, shapeOf, true);
-  return !!made && (made.checked || supportsBlueprint(def, town, made.blueprint, shapeOf));
+  const asked = seekingLayout(def, town, work, shapeOf, true);
+  let step = asked.next();
+  // Most plain plans have one at the first try, which is then all it takes: such a building goes up no turn later than it did before anybody asked.
+  const free = !step.done && !strict(def, work.structure);
+  if (free) step = asked.next();
+  while (!step.done) { yield step.value; step = asked.next(); }
+  const made = step.value, stands = !!made && (made.checked || supportsBlueprint(def, town, made.blueprint, shapeOf));
+  if (free && !stands) yield -3000; // but never two in one turn that come to nothing
+  return stands;
 }
+/** Whether only a layout that stands will do for a building out in the country: one with a cellar, a level smaller than what it stands on, or a smaller one instead of another. */
+const strict = (def: TownsDef, structure: string): boolean => {
+  const plan = def.structures[structure];
+  return !!plan.basement || plan.levels.some(l => l.footprints) || Object.values(def.compactStructures ?? {}).includes(structure);
+};
 /** Whether finding a plan's layout may take a great many tries: a cellar, a level smaller than what it stands on, or rooms it must have on more than one. */
 export const intricate = (plan: StructurePlan): boolean => !!plan.basement || plan.levels.some(l => l.footprints) || plan.levels.filter(l => l.rooms?.length).length > 1;
 /** The layout a building has, by its seed. checked: whether only one that stands will do. */
