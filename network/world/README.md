@@ -3077,7 +3077,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   unit with the role `folk`, which is food.
 - **No more people than jobs.** A town has as many jobs as the buildings it uses have `places`, `jobs` of a building included, with
   workers up to `workers` and one master for each building that has them, and what its outposts have places for, also one that is
-  still being built. A job whose `needs` don't stand isn't counted. **One with no `places` has no end**: while such a building
+  still being built. A job whose `needs` don't stand isn't counted, nor
+  one nobody can come to: guards taken `from` the militia need two places for militia, since the last one stays (`attainable`
+  in `steps.ts`). Whoever has such a job already keeps it, and counts besides. **One with no `places` has no end**: while such a building
   stands, only beds, food and `idle` hold a town back, so a game that wants its soldiers counted gives them a number. Whoever lives
   there already stays, in a saved town with more people than jobs too, and nobody new comes until a job has no one for it.
 - `grows` is a field: `each` food at a time, ripe again `again` seconds after it was

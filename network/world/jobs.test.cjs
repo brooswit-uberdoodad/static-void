@@ -9,12 +9,13 @@ const path = require('node:path')
 const ts = require('typescript')
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs-'))
-const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname, f + '.ts')),
+const program = ts.createProgram(['ledger', 'jobs', 'steps'].map(f => path.join(__dirname, f + '.ts')),
   {strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out})
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
 const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, unpaid, waitingFor} = require(out + '/jobs.js')
+const {attainable} = require(out + '/steps.js')
 
 // ---- What it owns ----
 assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food', 'fiber', 'cloth'])
@@ -201,7 +202,7 @@ assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3
 {
   const of = (creature, role, at, more = {}) => ({creature, role, at, cost: {}, seconds: 1, ...more}), none = of('none', 'folk', 'hall')
   const hand = of('hand', 'worker', 'hall'), club = of('club', 'militia', 'yard', {places: 3, also: {hall: 2}}), guard = of('guard', 'guard', 'post', {places: 2, needs: ['yard']})
-  const by = (jobs, stands, more = {}) => employs(jobs, {offered: (_, b) => stands[b] ?? 0, met: b => !!stands[b], workers: 4, posts: 0, places: {}, ...more})
+  const by = (jobs, stands, more = {}, have = []) => { const town = {offered: (_, b) => stands[b] ?? 0, met: b => !!stands[b], workers: 4, hands: 0, posts: 0, places: {}, ...more}; return employs(jobs, town, attainable(jobs, town, 'none'), have) }
   assert.equal(by([none], {hall: 1}), 0, 'nobody is needed to have no job')
   assert.equal(by([none, hand], {hall: 1}), 4); assert.equal(by([none, hand], {}), 0, 'nor where no building stands')
   assert.equal(by([none, hand, club], {hall: 1}), 4 + 2); assert.equal(by([none, hand, club], {hall: 1, yard: 2}), 4 + 2 + 6)
@@ -209,12 +210,31 @@ assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3
   assert.equal(by([hand, of('mason', 'worker', 'hall', {places: 2})], {hall: 1}), 4, 'workers of whatever kind up to the most there are'); assert.equal(by([of('mason', 'worker', 'hall', {places: 2})], {hall: 1}), 2)
   // One more for the master of a trade, and none for that of those who ride.
   const rider = of('rider', 'rider', 'stable', {places: 2, mounts: true})
-  assert.equal(by([club, of('club-master', 'militia', 'yard', {places: 1, master: 'club'})], {yard: 2}), 6 + 2); assert.equal(by([rider, of('rider-master', 'rider', 'stable', {places: 1, master: 'rider'})], {stable: 1}), 2)
+  assert.equal(by([club, of('club-master', 'militia', 'yard', {places: 1, master: 'club', from: ['club']})], {yard: 2}), 6 + 2); assert.equal(by([rider, of('rider-master', 'rider', 'stable', {places: 1, master: 'rider', from: ['rider']})], {stable: 1}), 2)
   // An outpost's are besides those, more workers too.
   const places = {hand: 2, guard: 1, club: 1}
   assert.equal(by([hand, club, guard], {hall: 1}, {posts: 2, places}), 4 + 2 + 2 * 3, 'a guard needs a yard there as well'); assert.equal(by([hand, club, guard], {hall: 1, yard: 1}, {posts: 1, places}), 4 + 2 + 3 + 4)
   // A job with no number of places has no end, once it is there to have.
   const any = of('sword', 'soldier', 'barracks'); assert.equal(by([hand, any], {hall: 1}), 4); assert.equal(by([hand, any], {hall: 1, barracks: 1}), Infinity)
+  // Places nobody can ever come to are no work: the last militia member never goes to be a guard, so with one place for militia there are no guards.
+  const pair = of('hand', 'worker', 'hall', {places: 2}), lone = places => of('club', 'militia', 'yard', {places}), up = (more = {}) => of('guard', 'guard', 'post', {places: 3, from: ['club'], ...more})
+  const all = {hall: 1, yard: 1, post: 1, shop: 1}
+  assert.equal(by([pair, lone(1), up()], all, {hands: 2}), 2 + 1, 'nor anybody for them'); assert.equal(by([pair, lone(2), up()], all, {hands: 2}), 2 + 2 + 3, 'with two, one goes and another follows, again and again')
+  assert.equal(by([pair, lone(1), up()], {...all, yard: 2}, {hands: 2}), 2 + 2 + 3, 'also where they are at two buildings'); assert.equal(by([pair, lone(1), up()], {hall: 1, post: 1}, {hands: 2}), 2, 'and none with no militia at all')
+  assert.equal(by([pair, lone(1), up(), of('knight', 'soldier', 'shop', {from: ['guard'], places: 4})], all, {hands: 2}), 3, 'nor whoever would come from a guard')
+  assert.equal(by([pair, lone(2), up(), of('knight', 'soldier', 'shop', {from: ['guard'], places: 4})], all, {hands: 2}), 2 + 2 + 3 + 4)
+  assert.equal(by([pair, lone(2), up(), of('captain', 'guard', 'post', {from: ['guard'], places: 4})], all, {hands: 2}), 2 + 2 + 3, 'nobody goes further twice at one kind of building')
+  assert.equal(by([pair, lone(2), up(), of('captain', 'guard', 'post', {from: ['guard', 'club'], places: 4})], all, {hands: 2}), 2 + 2 + 3 + 4, 'but straight from the militia they can')
+  assert.equal(by([pair, lone(1), of('club-master', 'militia', 'yard', {places: 1, master: 'club', from: ['club']})], all, {hands: 2}), 2 + 1 + 1, 'the last of a trade may be its master')
+  assert.equal(by([pair, of('smith', 'militia', 'yard', {from: ['hand'], places: 2})], all, {hands: 2}), 2, 'workers a town cannot do without stay'); assert.equal(by([pair, of('smith', 'militia', 'yard', {from: ['hand'], places: 2})], all, {hands: 1}), 2 + 2)
+  assert.equal(by([pair, lone(1)], all, {hands: 3}), 2, 'and with places for too few of those nobody does anything else')
+  const keeper = of('keeper', 'shopkeeper', 'shop', {places: 1}); assert.equal(by([pair, keeper], all, {hands: 2}), 2, 'nobody keeps a shop with nobody in arms to run to'); assert.equal(by([keeper, pair, lone(1)], all, {hands: 2}), 2 + 1 + 1)
+  // Who has such a job already has it besides those there are to fill: a guard of before, and still one for the militia.
+  const has = (...of) => of.map(creature => ({creature, out: false})); assert.equal(by([none, pair, lone(1), up()], all, {hands: 2}, has('hand', 'hand', 'guard')), 3 + 1); assert.equal(by([none, pair, lone(2), up()], all, {hands: 2}, has('guard', 'club', 'none')), 2 + 2 + 3, 'and one there is a place for is one of those')
+  assert.equal(by([none, pair, lone(1), up()], all, {hands: 2, posts: 1, places: {club: 1, guard: 1}}, [{creature: 'guard', out: true}]), 2 + 1 + 3 + 1 + 1)
+  // Out there only those of that very outpost go further, and who is at one counts among those who have the job.
+  assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {guard: 1}}), 2); assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 1, guard: 1}}), 2 + 1)
+  assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 2, guard: 1}}), 2 + 3); assert.equal(by([pair, lone(1), up()], all, {hands: 2, posts: 1, places: {club: 1}}), 2 + 1 + 3 + 1)
 }
 
 fs.rmSync(out, {recursive: true, force: true})

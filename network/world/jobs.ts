@@ -225,16 +225,28 @@ export function waitingFor(jobs: readonly Job[], places: Readonly<Record<string,
   const last = all.reduce((n, o, i) => o.deals && o.left ? i : n, -1);
   return all.slice(0, last + 1).reduce((n, o) => n + o.left, 0);
 }
+/** What a town has to give out jobs with, whoever has them now. */
+export interface Employer {
+  offered(j: Job, building: string): number; // how many buildings of that name offer that job now
+  met(building: string): boolean;            // whether one of the `needs` is
+  workers: number;                           // the most workers it keeps
+  hands: number;                             // and how many it cannot do without
+  posts: number;                             // how many outposts stand or are being built
+  places: Readonly<Record<string, number>>;  // what each of those has places for
+}
+/** How many may hold a job in the town itself, its outposts left out. */
+export const placesOf = (j: Job, town: Pick<Employer, 'offered'>): number => roomFor(j, b => town.offered(j, b));
 /** How many people a town has work for, whoever has it now: every place of every job at the buildings that offer it, workers up to
  * the most it keeps, and what its outposts have places for besides. No end to it where a job says no number of places, a soldier's
  * say: whoever wants a town to stop there says how many each building has.
- * offered: how many buildings of that name offer that job now. posts: how many outposts stand or are being built, each with these `places`. */
-export function employs(jobs: readonly Job[], town: {offered(j: Job, building: string): number, met(building: string): boolean, workers: number,
-    posts: number, places: Readonly<Record<string, number>>}): number {
-  const all = jobs.filter(j => j.role !== 'folk' && (j.needs ?? []).every(town.met)), sum = (of: Job[]) => of.reduce((n, j) => n + roomFor(j, b => town.offered(j, b)), 0);
+ * reach: the jobs somebody can come to, in the town and at its outposts (steps.ts attainable). Places nobody can ever fill are no work.
+ * have: what those who live there do already. Whoever has a job nobody could come to now keeps it, and takes no place from the next one. */
+export function employs(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[] = []): number {
+  const sum = (of: Job[]) => of.reduce((n, j) => n + placesOf(j, town), 0), works = (j: Job) => ROLES[j.role].works;
   // Whoever is the master of those who ride has one of their places, and is nobody more.
-  const own = all.filter(j => !jobs.some(o => o.mounts && o.creature === j.master)), works = (j: Job) => ROLES[j.role].works;
-  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * all.reduce((n, j) => n + (town.places[j.creature] ?? 0), 0);
+  const own = jobs.filter(j => reach.home.has(j.creature) && !jobs.some(o => o.mounts && o.creature === j.master));
+  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
+    + have.filter(h => !(h.out ? reach.out : reach.home).has(h.creature) && jobs.some(j => j.creature === h.creature && j.role !== 'folk')).length;
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */

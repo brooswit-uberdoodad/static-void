@@ -4,6 +4,7 @@
 //   saved   A room saved with more people than there are jobs keeps every one of them and raises nobody, until so many have
 //           fallen that a job has no one.
 //   posts   What an outpost has places for counts from when it is begun, so that there is somebody for it once it stands.
+//   stuck   Places nobody can ever come to raise nobody: a guard who has to have been a militia member, with one place for militia.
 //   first   With beds to walk up to, who is there on the first day is no more than the jobs there are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-people-jobs.test.cjs
 'use strict'
@@ -55,6 +56,27 @@ assert.equal(most, JOBS); notes.push(JOBS + ' jobs, ' + most + ' people, ' + bed
   })
   m.run(100, () => { top = Math.max(top, all(m, ember)) }); assert.equal(top, JOBS + 2); assert.ok(early > JOBS, 'some are raised while it is built')
   notes.push('2 more for an outpost')
+}
+
+// ---- stuck ----
+{
+  const game = places => homes({metal: 9000, stations: true, change: p => {
+    few(p); p.towns.workers = 2; delete p.towns.buildings.hall.jobs
+    for (const t of p.towns.towns) {
+      t.units = t.units.filter(u => u.role !== 'soldier'); const of = role => t.units.find(u => u.role === role)
+      of('militia').places = places[t.name]; Object.assign(of('guard'), {from: [of('militia').creature], places: 3})
+    }
+  }})
+  const m = game({ember: 1, tide: 2}).open('alpha')
+  let top = 0
+  m.until('where two can be militia, three go on to be guards', 1500, () => m.people(tide, 'guard').length === 3 && m.people(tide, 'militia').length === 2, () => { top = Math.max(top, all(m, ember)) })
+  m.run(200, () => { top = Math.max(top, all(m, ember)); assert.ok(all(m, tide) <= 2 + 2 + 3) })
+  assert.equal(m.people(ember, 'militia').length, 1); assert.equal(m.people(ember, 'guard').length, 0); assert.equal(top, 2 + 1, 'where only one can, nobody is raised to wait for good')
+  // Guards of before, whom nobody could follow now, take no place from the militia.
+  const later = game({ember: 1, tide: 1}).open('alpha', {from: m}), of = role => later.people(tide, role)
+  for (const f of of('militia')) later.kill(f)
+  later.until('one more comes for the militia', 300, () => of('militia').length === 1 && !idle(later, tide)); later.run(150); assert.deepEqual([of('worker').length, of('militia').length, of('guard').length, all(later, tide)], [2, 1, 3, 6])
+  notes.push('none for 3 places out of reach')
 }
 
 // ---- first ----

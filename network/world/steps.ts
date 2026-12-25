@@ -17,7 +17,7 @@
 //             goes on being done. Whoever rides keeps what they ride
 //
 // Pure: no tables. townsfolk.ts keeps the rows, and asks here.
-import {ROLES, holds, mounted, type JobRole} from './jobs';
+import {ROLES, holds, inArms, mounted, offeredAt, placesAt, placesOf, trades, type Job, type JobRole, type Employer} from './jobs';
 import type {Loadout} from './goods';
 
 /** What a unit says of how it is come to (towns.ts TownUnit). */
@@ -52,6 +52,36 @@ export interface Muster {
  * the master of it, and it never goes below the workers it cannot do without, and the last who hold it never go for a job that doesn't. */
 export const spares = (from: JobRole, to: JobRole, town: Muster, master = false): boolean =>
   (master || town.same > 1) && !(ROLES[from].works && !ROLES[to].works && town.workers <= town.hands) && !(holds(from) && !holds(to) && town.holding <= 1);
+
+/** The jobs somebody can come to in a town with all of its places filled that can be, by whoever steps up and whoever takes the place they
+ * leave: by the same rules as above, and by who a town takes on first (jobs.ts). A guard who was a militia member is out of
+ * reach with one place for militia, since the last of them stays. home: in the town. out: at its outposts, where only those already there go further. */
+export function attainable(units: readonly (Job & Step)[], town: Employer, folk: string): {home: Set<string>, out: Set<string>} {
+  const home = new Set<string>(), out = new Set<string>(), met = units.filter(u => u.role !== 'folk' && (u.needs ?? []).every(town.met));
+  // Somebody as they can be by now: what they do, where, and the kinds of building they have gone further at.
+  const seen = new Set<string>(), people: (Hopeful & {post: boolean})[] = [];
+  const reached = (who: Hopeful & {post: boolean}) => { const key = [who.post, who.creature, ...[...who.been].sort()].join('/'); return !seen.has(key) && !!seen.add(key) && !!people.push(who); };
+  const roleOf = new Map(units.map(u => [u.creature, u.role])), works = (u: Job) => ROLES[u.role].works;
+  /** How many may have it at once, wherever: workers no more than the town keeps, but for those at its outposts. */
+  const some = (c: string) => met.filter(u => u.creature === c).reduce((n, u) => n + (home.has(c) ? Math.min(placesOf(u, town), works(u) ? town.workers : Infinity) : 0) + (out.has(c) ? town.posts * town.places[c] : 0), 0);
+  // Each round may open the way to more: enough workers, somebody in arms to run to, a second to leave a job.
+  for (let more = true; more;) {
+    more = false;
+    const workers = Math.min(town.workers, met.filter(u => works(u) && home.has(u.creature)).reduce((n, u) => n + placesOf(u, town), 0));
+    const armed = met.some(u => inArms(u.role) && home.has(u.creature)), ready = workers >= town.hands;
+    for (const u of met) for (const post of [false, true]) {
+      if (post ? !ready : !ready && !(works(u) && !u.master) || trades(u.role) && !armed) continue;
+      const at = post ? town.posts && town.places[u.creature] ? [''] : [] : offeredAt(u).filter(b => town.offered(u, b) && placesAt(u, b));
+      for (const b of at) for (const who of advanced(u, folk) ? [...people] : [{creature: folk, been: [], post}]) {
+        if (who.post !== post || !may(who, u, b, folk)) continue;
+        if (who.creature !== folk && !spares(roleOf.get(who.creature)!, u.role, {same: some(who.creature), workers, hands: town.hands, holding: some(who.creature)}, !!u.master)) continue;
+        (post ? out : home).add(u.creature);
+        more = reached({creature: u.creature, been: advanced(u, folk) ? [...who.been, b] : [], post}) || more;
+      }
+    }
+  }
+  return {home, out};
+}
 
 /** Why these steps are no good together, as data, if they aren't: from nobody, or round in a circle. */
 export function noSteps(units: readonly Step[]): string | undefined {

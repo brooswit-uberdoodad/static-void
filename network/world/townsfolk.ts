@@ -52,7 +52,7 @@ import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
-import {ROLES, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job} from './jobs';
+import {ROLES, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {kinds, roomIn, shareOut, sumOf, type Lot, type Purses} from './stores';
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
@@ -78,7 +78,7 @@ import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, 
 import {MOUNT_REACH} from './ridables';
 import {floorOf, pieces, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
 import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
-import {advanced, may, spares} from './steps';
+import {advanced, attainable, may, spares, type Step} from './steps';
 import {brave, heir} from './masters';
 import type {Residence} from './residence';
 import {DEAL, type Stand} from './stalls';
@@ -2213,7 +2213,7 @@ export function townsfolk(h: Hooks) {
   /** Whether a job is to be had at that building. An outpost has its own list (country.ts). */
   const learntAt = (u: TownUnit, w: Work): boolean => outAt(w) ? !!towns!.outposts!.jobs[u.creature] : offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(w.name);
   /** A unit as the job it is. Each building has one master of a trade at most. */
-  const jobOf = (u: TownUnit): Job => ({...u, also: alsoAt(u.creature), ...u.master ? {places: 1} : built(u) && {mounts: true}});
+  const jobOf = (u: TownUnit): Job & Step => ({...u, also: alsoAt(u.creature), ...u.master ? {places: 1} : built(u) && {mounts: true}});
   /** Whether they keep a place of their own once they know their job. A worker is out all day, and a soldier with the
    * others: theirs is for the next who comes to learn it. */
   const settles = (u: TownUnit) => u.places !== undefined || !!u.master || !!u.waits || ROLES[u.role].mends;
@@ -2378,11 +2378,12 @@ export function townsfolk(h: Hooks) {
   const bedded = !!towns?.folk && Object.values(towns.buildings).some(b => hasBeds(towns!, b));
   /** Whether a building others need is there, or comes too late in the town's own plan for them to wait for. */
   const metBy = (here: TownHere, works: Work[], n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
-  /** How many people a town has jobs for (jobs.ts employs), those at the outposts it has and is building too. */
-  const jobsFor = (town: Town, works: Work[], met: (building: string) => boolean): number => {
-    const {units} = defOf(town);
-    return employs(units.map(jobOf), {met, workers: towns!.workers, posts: works.filter(w => outAt(w) && (!w.finished || inUse(w))).length, places: towns!.outposts?.jobs ?? {},
-      offered: (j, name) => works.filter(w => w.name === name && !outAt(w) && offers(w, j)).length});
+  /** How many people a town has jobs for that somebody can come to (jobs.ts employs, steps.ts attainable), those at the outposts it has and is building too. */
+  const jobsFor = (town: Town, works: Work[], met: (building: string) => boolean, have: {creature: string, out: boolean}[] = []): number => {
+    const {units} = defOf(town), jobs = units.map(jobOf), folk = units.find(u => u.role === 'folk')!.creature;
+    const offer: Employer = {met, workers: towns!.workers, hands: towns!.folk!.hands, posts: works.filter(w => outAt(w) && (!w.finished || inUse(w))).length, places: towns!.outposts?.jobs ?? {},
+      offered: (j, name) => works.filter(w => w.name === name && !outAt(w) && offers(w, j)).length};
+    return employs(jobs, offer, attainable(jobs, offer, folk), have);
   };
   /** The structures with beds in their rooms. */
   const withBeds = new Set(bedded ? Object.keys(towns!.structures).filter(structure => hasBeds(towns!, {structure})) : []);
@@ -2440,7 +2441,8 @@ export function townsfolk(h: Hooks) {
     for (const r of coming) add(r.unit);
     const held = keep(t, town, works, mine), workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
     let idle = mine.filter(f => f.unit === folk.creature && !spoken.some(r => r.key === f.key)).map(f => ctx.db.folk.key.find(f.key)!);
-    const open = bedsOf(t, town, here, works), homes = works.filter(w => open.get(w.key)?.length), beds = bedsFor(open), jobs = jobsFor(town, works, met), most = Math.min(beds, jobs);
+    const open = bedsOf(t, town, here, works), homes = works.filter(w => open.get(w.key)?.length), beds = bedsFor(open), have = [...mine.map(f => ({creature: spoken.find(r => r.key === f.key)?.unit ?? f.unit, out: out.has(f.key)})), ...coming.map(r => ({creature: r.unit, out: false}))],
+      jobs = jobsFor(town, works, met, have), most = Math.min(beds, jobs);
 
     // With nobody left who works, what the next one eats and is paid may come out of what was put by for war.
     if (!workers()) {
