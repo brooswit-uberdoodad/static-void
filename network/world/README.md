@@ -2857,7 +2857,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   whole price from the stores with the first stroke there, and is at it for its `seconds`.
   `craft` has a row for each place somebody is at, or began at and left.
 - First comes what a building has less of than its own places need, and what is wanting for
-  that and made here too (fiber into cloth), that before single pieces. They go for the fiber or
+  that and made here too (fiber into cloth), that before single pieces. While somebody waits for a
+  coat they weave no more than those coats take, nor more than they keep by. They go for the fiber or
   gems of the first of those before the town is all built. Then the usual work, and then what is made for
   the shelf, and any cloth, up to their targets. Half of the workers at most make things.
 - Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,
