@@ -769,13 +769,16 @@ export function townsfolk(h: Hooks) {
     const short = () => [...ctx.db.station.iter()].some(r => { const f = r.work === w.key ? ctx.db.folk.key.find(r.key) : undefined; return !!f && f.town === town.key && !!fitAt(ctx, town, f, w, [i]); });
     return (awaits(ctx, town, w, i.def) || short()) && !carriedTo(ctx, w.key, i.def);
   }
-  /** Of the pieces that wait in one building, those that are carried away next: up to three for the same shelf, first for one where somebody
-   * waits for a piece (due), else for the one that most are for. */
+  /** Of the pieces that wait in one building, those that are carried away next: up to three for the same shelf, for one where somebody
+   * waits for a piece (due), else for the one that most are for. What is waited for there goes first, one of each and then more of it, however
+   * long the rest has lain there: that only fills the hands that are left. */
   function nextLoad(ctx: Context, town: Town, lies: ReturnType<typeof piecesOf>): {to?: string, due: boolean, load: ReturnType<typeof piecesOf>} {
-    const due = lies.find(i => awaited(ctx, town, i)), many: Count = {};
+    const known = new Map<string, boolean>(), many: Count = {}, first = new Set<string>();
+    const waited = (i: typeof lies[number]): boolean => { const k = i.slot + ' ' + i.def; let is = known.get(k); if (is === undefined) known.set(k, is = awaited(ctx, town, i)); return is; };
     for (const i of lies) many[i.slot] = (many[i.slot] ?? 0) + 1;
-    const to = (due ?? lies.reduce<typeof due>((best, i) => best && many[best.slot] >= many[i.slot] ? best : i, undefined))?.slot;
-    return {to, due: !!due, load: lies.filter(i => i.slot === to).slice(0, FINDS)};
+    const due = lies.find(waited), to = (due ?? lies.reduce<typeof due>((best, i) => best && many[best.slot] >= many[i.slot] ? best : i, undefined))?.slot;
+    const goes = lies.filter(i => i.slot === to).map(i => { const late = !waited(i) ? 2 : first.has(i.def) ? 1 : 0; first.add(i.def); return {i, late}; });
+    return {to, due: !!due, load: goes.sort((p, q) => p.late - q.late).slice(0, FINDS).map(g => g.i)};
   }
   /** The building whose shelf a piece goes on that somebody has made, or has no more use for: the one with least of what it has to have,
    * else the one furthest from what it would like, and of two alike the one it was made at. '' where nobody takes up a job with one. But

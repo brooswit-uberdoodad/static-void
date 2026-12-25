@@ -2873,7 +2873,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   (`load:KEY`) until they stand inside the other building. Until then nobody is fitted out with it and no
   shop has it, but it counts as there for what is still to be made. The next fetched is one for
   a shelf with none of it, where somebody could take up a job with it right away or is short of it. Half of the
-  workers at most see to those. One takes up to three pieces for the same building. What nobody waits for goes
+  workers at most see to those. One takes up to three pieces for the same building, what is waited for there first,
+  however long the rest has lain. What nobody waits for goes
   three at a time while there is anything to build, with an eighth of them at most, and the rest once there isn't.
 - What is over on one shelf goes the same way to a building with none of it, once somebody there is short
   of one or could take up the job it is for.

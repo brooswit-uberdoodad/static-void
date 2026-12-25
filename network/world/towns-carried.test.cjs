@@ -9,6 +9,7 @@
 //   ruins  Nobody takes anything out of ruins or puts it down there, also when they are in there already and could reach. Mended, it goes on.
 //   spare  What is over on one shelf is carried to a building with none and a place free, too. A shop can't sell what is on its way.
 //   builds While there is something to build most of them do, though a piece nobody waits for lies in every other building. Those go once all is built.
+//   first  Of what waits for one building, the piece somebody there waits for is taken before older ones nobody does.
 //   saved  A new version keeps every shelf, what waits and what is in somebody's hands.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-carried.test.cjs
 'use strict'
@@ -167,4 +168,23 @@ id = give('staff', other, hall()); who = taken(id); const next = give('clothes',
 const later = open('alpha', {from: w}); later.finished = w.finished; w = later; ({db, host} = w)
 assert.deepEqual(gear().filter(own).map(i => [i.id, i.owner, i.slot].join()).sort(), rows, 'all as it was')
 lands(id); lands(next)
+
+// ---- first ----
+// A town on its first day. Nobody has a place in its barracks yet: they have clothes there and no staff. Three clothes have waited in the hall
+// for longer than the staff, and one worker takes three pieces.
+w = open('alpha'); ({db, host} = w)
+lying.clear(); for (const i of db.item.iter()) lying.add(i.id)
+made = 0; was = new Map(); done = []; outside.clear()
+w.finished = (c, o) => { for (const [item, n] of Object.entries(o.items ?? {})) { made += n; done.push({work: c.work, item}) } }
+w.run(1, look)
+{
+  const [to] = w.works(T, 'barracks').map(k => k.key)
+  give('clothes', to); const old = [1, 2, 3].map(() => give('clothes', to, hall())), staff = give('staff', to, hall())
+  until('somebody takes something there', 240, () => [...old, staff].some(id => piece(id).owner.startsWith('load:')))
+  const has = [...old, staff].filter(id => piece(id).owner.startsWith('load:'))
+  assert.ok(has.includes(staff), 'the staff goes first')
+  assert.equal(has.length, 3, 'and as many more as one can take')
+  until('and somebody has a place in the militia with it', 240, () => of('militia') >= 1)
+  lands(staff); for (const id of old) lands(id)
+}
 console.log(`PASS gear for another building's shelf is carried there by hand: ${trips} pieces, ${made} made, none lost or doubled`)
