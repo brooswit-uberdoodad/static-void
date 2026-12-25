@@ -1890,8 +1890,14 @@ export function townsfolk(h: Hooks) {
   const leftToBuild = (here: TownHere, all = townwide(here)) => leftOfOrder(ownOrder(),here.outposts ?? [],all);
   const hallExhausted = (ctx:Context,town:Town,here:TownHere) => !!here.natural && ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none';
   const planOf = (town: Town, here: TownHere) => here.natural ? {begun: 2 * (townwide(here) ? ownOrder().length-leftToBuild(here).length : plotsOf(here).length), all: 2 * ownOrder().length} : {begun: town.next, all: here.plan.works.length};
+  /** Whether there is room for no more of what its plan names: none at its hall, nor, where that may go to its outposts too, at any it has or for another. */
+  const exhausted = (ctx: Context, town: Town, here: TownHere) => {
+    if (!hallExhausted(ctx, town, here) || !townwide(here)) return hallExhausted(ctx, town, here);
+    const {most, grows} = towns!.outposts!, posts = outpostsOf(here), none = (key: string) => !!ctx.db.training.key.find(key)?.unit.endsWith('none');
+    return posts.every(o => plotsOf(here, o).filter(p => p !== o).length >= grows!.most || none(plotKey(town, o))) && (posts.length >= most || none(town.key + '/scout'));
+  };
   /** The buildings a town's plan names, those it has among them, as often as it names each. None where there is room for no more. */
-  const planned = (ctx: Context, town: Town, here: TownHere): string[] => !here.natural ? here.plan.works.map(w => w.name) : townwide(here) || !hallExhausted(ctx, town, here) ? ownOrder() : [];
+  const planned = (ctx: Context, town: Town, here: TownHere): string[] => !here.natural ? here.plan.works.map(w => w.name) : !exhausted(ctx, town, here) ? ownOrder() : [];
   /** Whether it is still to have more homes: whether that names more of any building with beds than have stood. */
   const grows = (plan: string[], works: Work[]) => [...new Set(plan)].some(name => { const b = towns!.buildings[name];
     return !!b && (!!b.homes || hasBeds(towns!, b)) && plan.filter(o => o === name).length > works.filter(w => w.name === name && w.finished).length; });
@@ -2595,9 +2601,10 @@ export function townsfolk(h: Hooks) {
     // Whoever is taken from the workers has a worker's bed already: for them a town is to have more of those, not fewer.
     const fresh = theirs.filter(j => !comesFrom(theirs, j, o => ROLES[o.role].works));
     const kind = (u: TownUnit) => trades(u.role) ? trades(u.role) === 'shop' ? 'shops' : 'deals' : ROLES[u.role].works ? 'works' : undefined;
-    // Workers and whoever deals wait only for a raid that can come soon: with a town to go to, and places for enough to go once all it is to have
-    // stands. They wait from as long before it is due as one lasts, and no longer than two would last from then, or three where those places stand by now.
-    const lasts = micros(towns!.raid.for), size = towns!.raid.size, soon = !!reach && town.raidAt <= now + lasts && now < town.raidAt + 3n * lasts && rivalsOf(t, town).some(o => !spared(t, o));
+    // Workers and whoever deals wait only for its first raid (until that has set out nothing moves its time), and only for one that can come soon: with a
+    // town to go to, and places for enough to go once all it is to have stands. They wait from as long before it is due as one lasts, and no longer than
+    // two would last from then, or three where those places stand by now. Shopkeepers come last whatever becomes of its raids, until it has all its homes.
+    const lasts = micros(towns!.raid.for), size = towns!.raid.size, soon = !!reach && !town.raids && town.raidAt <= now + lasts && now < town.raidAt + 3n * lasts && rivalsOf(t, town).some(o => !spared(t, o));
     const whole: Employer = {...offer, met: name => met(name) || plan.includes(name), offered: (j, name) => Math.max(offer.offered(j, name), placesAt(j, name) ? plan.filter(o => o === name).length : 0)};
     const due = soon && (musters(theirs, offer, reach.home, size) || now < town.raidAt + 2n * lasts && musters(theirs, whole, attainable(theirs, whole, folk.creature).home, size));
     const arming = fresh.some(j => marches(j.role) && offeredAt(j).some(b => plan.includes(b)));

@@ -113,6 +113,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-shops-last.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-beds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-no-raid.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-first-raid.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-no-ground.test.cjs
 # Who is kept without a job for an outpost that is still going up: until it stands, or is called off, and never before the town's own hands.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-held.test.cjs
 # Gathering by hand: what a stroke is for, by the rule alone and in a room where what a client works out is what loses a unit; then trade prices.

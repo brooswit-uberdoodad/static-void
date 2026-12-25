@@ -3075,13 +3075,19 @@ as many as go on a raid:
 - A shopkeeper waits for all of them, for every worker it may still take on, for its fence and custodian, and for whoever
   its outposts have places for.
 
-The first two wait only for a first raid that can really come, and only for a while. A rival has to be there to go to, and
-its fighters' jobs need places for as many as go on one, in jobs somebody there can come to (`jobs.ts` `musters`). They
-wait from one raid's length (`raid.for`) before it is due, until two lengths after, or three once those places stand. A
-town at peace, or with too few places for fighters, or one that can't pay for any, still gets its workers, its fence and
-its custodian. It sends nobody away, so whoever a town starts with stays at work. With no more homes to build there are no
-beds to wait for, and all of them come all the same. `towns-shops-last.test.cjs`, `towns-raid-beds.test.cjs` and
-`towns-no-raid.test.cjs` live with it.
+The first two wait once, for its first raid, only if that can really come, and only for a while. A rival has to be there
+to go to, and its fighters' jobs need places for as many as go on one, in jobs somebody there can come to (`jobs.ts`
+`musters`). They wait from one raid's length (`raid.for`) before it is due, until two lengths after, or three once those
+places stand. Once a raid has set out, however it ends, they never wait again, and nor do they in a saved town that
+has raided before. A town at peace, or with too few places for fighters, or one that can't pay for any, still gets its workers, its
+fence and its custodian. It sends nobody away, so whoever a town starts with stays at work.
+
+A shopkeeper comes last whatever becomes of its raids, in a town at peace too, for as long as there are homes to build:
+everybody else has a bed before anybody sells. That ends when its homes stand, and also when there is no ground left for
+another, at its hall and, where its plan may go up there (`fillPlanAtOutposts`), at every outpost it has or may still
+have. With no more homes to come there are no beds to wait for, and all of them come all the same.
+`towns-shops-last.test.cjs`, `towns-raid-beds.test.cjs`, `towns-no-raid.test.cjs`, `towns-first-raid.test.cjs` and
+`towns-no-ground.test.cjs` live with it.
 
 **Its masters.** A unit of its own with `master`, the unit it is the master of, and with the same
 role and `at`, taken `from` that very unit:
