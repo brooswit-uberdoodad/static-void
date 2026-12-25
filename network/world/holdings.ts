@@ -6,12 +6,14 @@
 //   stock:TOWN    in the town's stores: made there, nobody's yet. Each piece is on the
 //                 shelf of one of its buildings, whose key is in `slot`
 //   aside:KEY     put by for one of its people on the way to a job (their key in the table `folk`)
+//   bound:WORK    lying in the building it was made in, or was over in, until one of the town's workers takes it to the building in `slot`
+//   load:KEY      in the hands of that worker, on the way to the building in `slot`: the town's, not theirs
 //   fence:TOWN    what the town's fences have to sell, all of them together
 //   home:WHO      put away in a home by that character (npc:KEY, player:HEX), and theirs still: no town ever counts it, spends it, sells it or
 //                 carries it off. The building's key is in `slot`, and x, z is where they stood
 //   npc:KEY, HEX  somebody's, as ever
 //
-// None of the first four is on the ground or on anybody (their scope is
+// None of those before npc:KEY is on the ground or on anybody (their scope is
 // away:OWNER), so nobody sees them there or picks them up. Whatever moves a piece
 // moves it in one reducer, so it is in one place whatever else happens.
 import {pieces, type Count, type Loadout, type Shelf} from './goods';
@@ -19,6 +21,8 @@ import type {Context} from './index';
 
 export const stockOf = (town: string) => 'stock:' + town;
 export const asideFor = (who: string) => 'aside:' + who;
+export const boundAt = (work: string) => 'bound:' + work;
+export const loadBy = (who: string) => 'load:' + who;
 export const fenceOf = (town: string) => 'fence:' + town;
 export const homeFor = (who: string) => 'home:' + who;
 const isHome = (owner: string) => owner.startsWith('home:');
@@ -43,12 +47,22 @@ export const keptIn = (ctx: Reading, work: string): Piece[] => [...ctx.db.item.i
 /** What anybody has put away in the homes of a room, or of one of its towns. */
 export const keptAll = (ctx: Reading, roomId: string, town?: string): Piece[] =>
   [...ctx.db.item.iter()].filter(i => i.roomId === roomId && isHome(i.owner) && (!town || i.slot.startsWith(town + '/')));
-/** A piece that wasn't there before. Only for what somebody has just paid for and made. slot: the building whose shelf it goes on. */
-export function made(ctx: Context, roomId: string, town: string, def: string, slot: string): bigint {
-  const owner = stockOf(town);
+/** What is on its way to another building of a town: waiting to be fetched, or carried by one of these people. */
+export const onTheWay = (ctx: Reading, town: string, people: readonly string[]): Piece[] => {
+  const hands = new Set(people.map(loadBy)), waiting = boundAt(town + '/');
+  return [...ctx.db.item.iter()].filter(i => i.owner.startsWith(waiting) || hands.has(i.owner)).sort((a, b) => a.id < b.id ? -1 : 1);
+};
+/** The building a piece waits in for somebody to fetch it, or undefined where it doesn't. */
+export const waitsAt = (i: {owner: string}): string | undefined => i.owner.startsWith('bound:') ? i.owner.slice('bound:'.length) : undefined;
+/** A piece that wasn't there before. Only for what somebody has just paid for and made. slot: the building whose shelf it
+ * is for, and at the one it was made in. Made in another, it waits there to be carried over. */
+export function made(ctx: Context, roomId: string, town: string, def: string, slot: string, at = slot): bigint {
+  const owner = at === slot ? stockOf(town) : boundAt(at);
   return ctx.db.item.insert({id: 0n, roomId, def, owner, slot, scope: awayOf(owner), x: 0, z: 0}).id;
 }
-/** Into the hands of one of the first three owners. What nobody made, but came with somebody sent into the world (`issued`), is
+/** Off to another building's shelf from the one it is in, for somebody to carry there, or onto this one's own. */
+export const send = (ctx: Context, id: bigint, town: string, at: string, to: string): boolean => shelve(ctx, id, at === to ? stockOf(town) : boundAt(at), to);
+/** Into the hands of one of the first five owners. What nobody made, but came with somebody sent into the world (`issued`), is
  * nobody's to keep: it never gets into a town's stores. Says whether it went there. */
 export function shelve(ctx: Context, id: bigint, owner: string, slot = ''): boolean {
   const it = ctx.db.item.id.find(id);

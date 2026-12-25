@@ -11,7 +11,7 @@ import {callings, conjured as conjurable, size, maxPlayers, windowFor, reconcile
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {asideFor, awayOf, fenceOf, giveBack, homeFor, piecesOf, shelve} from './holdings';
+import {asideFor, awayOf, fenceOf, giveBack, homeFor, loadBy, piecesOf, shelve} from './holdings';
 import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
@@ -1541,6 +1541,8 @@ function dropNpc(ctx:Context, key:string) {
   // What a town had put by for them on the way to a job is the town's again.
   const folk = towns?.folk && ctx.db.folk.key.find(key);
   if (folk) giveBack(ctx, folk.town, key);
+  // And what they were carrying from one of its buildings to another lies where they fell, as what they had themselves does.
+  if (folk && itemsOn) for (const i of piecesOf(ctx, loadBy(key))) lay(ctx, i.id, body.roomId, body);
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);

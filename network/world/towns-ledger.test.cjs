@@ -176,12 +176,14 @@ for (const n of names) for (const p of w.works(n).slice(0, 4)) assert.ok(saved.t
   assert.ok(setAside(host, one, bow, A, from(A))); assert.equal(spare(A), 1); shelve(host, onShelf(host, T, A, 'bow')[0].id, 'fence:' + T); assert.equal(spare(A), 0)
   // A is empty now and B has just its own: nobody takes that to be fitted out at A, and at B they do.
   assert.deepEqual(from(A), []); assert.ok(!setAside(host, two, bow, A, from(A))); assert.equal(onShelf(host, T, B, 'bow').length, 1)
-  // With two at B there is one to be had for A, and it is A's from then on, also when they don't come for it.
-  make(B); assert.equal(from(A).length, 1); assert.ok(setAside(host, two, bow, A, from(A))); assert.deepEqual([spare(A), spare(B)], [0, 0])
+  // With two at B there is one for A, but nobody has it there before somebody has carried it over (towns-carried). It is A's from then on, also when they don't come for it.
+  make(B); assert.deepEqual(from(A), []); assert.ok(!setAside(host, two, bow, A, from(A)))
+  shelve(host, onShelf(host, T, B, 'bow')[1].id, stockOf(T), A); assert.equal(from(A).length, 1); assert.ok(setAside(host, two, bow, A, from(A))); assert.deepEqual([spare(A), spare(B)], [0, 0])
   giveBack(host, T, two); assert.equal(onShelf(host, T, A, 'bow').length, 1); assert.equal(onShelf(host, T, B, 'bow').length, 1)
   // What a building that is gone has left is for whoever needs it.
   const left = made(host, ROOM, T, 'bow', T + '/gone'); assert.equal(spare(A), 1, 'the place there is somebody’s already')
-  assert.deepEqual(from(B).map(i => i.id), [B, A].map(key => onShelf(host, T, key, 'bow')[0].id).concat(left), 'its own first')
+  assert.deepEqual(from(B).map(i => i.id), [onShelf(host, T, B, 'bow')[0].id], 'its own, and nothing from afar')
+  next.run(1.5); assert.equal(db.item.id.find(left).slot, next.works(N, 'hall')[0].key, 'the hall has it, and from there it goes on')
   assert.equal(new Set([...db.item.iter()].map(i => i.id)).size, [...db.item.iter()].length)
 }
 // ---- A new world: the old one's stores go with it ----
