@@ -1012,7 +1012,7 @@ Armour, what is only in the backpack, and an inactive kit change at once.
 `equip` or `unequip` for an item put on or taken off (a weapon in a kit among
 them) and `move` for one only moved, picked up, dropped, bought or sold, `item` the one it is about, `other` what
 it took the place of and `takes` how long its hands are busy with it, in
-microseconds. What somebody else moves about inside their backpack has no name.
+microseconds. What somebody else moves about inside their backpack or quick slots has no name.
 A refused request makes no change. What an NPC is sent out with and what
 somebody drops as they die are not changes of gear.
 
