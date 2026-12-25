@@ -3238,8 +3238,13 @@ export function townsfolk(h: Hooks) {
     const {lacks, wants} = makesOf(t, town), making = crafts.reduce((sum, r) => plus(sum, recipeOf(ctx, r)?.to ?? {}), plus(has.town, has.war));
     const stuff = all.filter(o => o.recipe.to && stuffShort(o.recipe, wants, making) && pays(o.recipe));
     // That comes before any piece, as long as one that is wanting takes some: many wait for it, and there are few places to make it at.
+    // While somebody waits for a piece they make it only up to what they keep by of it, or what the dearest of those pieces takes, and no more than all of
+    // those take: the rest comes after them.
     const into = new Set(lacks.filter(l => !low || l.low).flatMap(l => all.filter(o => o.recipe.items?.[l.item]).flatMap(o => parts(o.recipe.from).map(([what]) => what))));
-    if (one(stuff.filter(o => parts(o.recipe.to!).some(([what]) => into.has(what))))) return true;
+    const needed = lacks.filter(l => l.low).map(l => ({n: l.now, from: all.find(o => o.recipe.items?.[l.item])?.recipe.from ?? {}}));
+    const due = needed.reduce((sum, {n, from}) => plus(sum, from, n), stock()), dearest = needed.reduce((most, {from}) => greatest(most, from), stock());
+    const enough = (what: Resource, r: Recipe) => needed.length > 0 && making[what] >= Math.min(due[what], Math.max(dearest[what], r.keep ?? 0));
+    if (one(stuff.filter(({recipe}) => parts(recipe.to!).some(([what]) => into.has(what) && !enough(what, recipe))))) return true;
     for (const l of lacks) {
       if (low && !l.low) break;
       const those = all.filter(o => o.recipe.items?.[l.item]);

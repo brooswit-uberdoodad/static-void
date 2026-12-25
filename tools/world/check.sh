@@ -138,6 +138,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-staples.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-retail.test.cjs
 # What goes wrong while they make it: whoever is at it dies, a new version, a place taken, the building in ruins, and a town that can't pay.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-bench.test.cjs
+# Short of coats and of cloth: while somebody waits for a coat, no more is woven than the town keeps by.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-sew.test.cjs
 # Where a new piece goes: first to a building with none of it and a place free. An outpost gets its people, and the town still arms its own.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts-gear.test.cjs
 # Trading with a town: what is on offer and what comes of it, then in real towns, resources and gear, and nothing changed by what is refused.
