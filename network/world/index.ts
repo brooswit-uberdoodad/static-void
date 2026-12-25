@@ -3334,8 +3334,8 @@ function drop(ctx:Context, c:Actor, id:bigint) {
 
 // Put one of its items away at home: the very same one, theirs still, and nobody else's to take or to count (holdings.ts homeFor). Only in a
 // home it may use what is in (residence.ts), standing in there, and no more in one than a backpack holds. Of one of the server's people only
-// what is their own; what somebody was only handed is nobody's to keep (as in trade). What goes from a backpack to a home or back has no name
-// for anybody else (gear_in_my_room), as what is moved about in a backpack.
+// what is their own; what somebody was only handed is nobody's to keep (as in trade). What goes from a backpack or a quick slot to a home, or back into the
+// backpack, has no name for anybody else (gear_in_my_room), as what is moved about in a backpack.
 function keep(ctx:Context, c:Actor, id:bigint, work:string, scene:Scene) {
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined, owner = homeFor(c.key);
   if (!it || it.owner !== carrierOf(c) || c.kind === 'npc' && !isKept(it.slot) || ctx.db.issued.id.find(id)) return;
@@ -3343,7 +3343,7 @@ function keep(ctx:Context, c:Actor, id:bigint, work:string, scene:Scene) {
   const was = readied(ctx, c), had = inHands(ctx, c), {x, z} = spot(c);
   putItem(ctx, {...it, roomId:c.roomId, owner, slot:work, scope:awayOf(owner), x, z});
   rearmed(ctx, c, was);
-  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:it.slot.startsWith('pack:')});
+  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:isPrivate(it.slot)});
 }
 // And back out of there into its backpack, if there is a place. Its own it gets back also where it lives no more, and out of ruins.
 function fetch(ctx:Context, c:Actor, id:bigint, scene:Scene) {

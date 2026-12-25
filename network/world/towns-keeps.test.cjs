@@ -165,7 +165,7 @@ const parts = {
     return 'on its floors and nowhere else, a player as one of the town\'s; ' + tops.length + ' places to stand over that bed'
   },
   private() {
-    const {w, n} = town(), {perform, characterOf} = w.api.inside, a = kind(w, n, 'militia')[0].key, row = w.db.home.key.find(a), bed = bedAt(w, row), was = w.db.npcBody.key.find(a), hex = w.host.sender.toHexString(), who = 'player:' + hex
+    const {w, n} = begun(charged), {perform, characterOf} = w.api.inside, a = kind(w, n, 'militia')[0].key, row = w.db.home.key.find(a), bed = bedAt(w, row), was = w.db.npcBody.key.find(a), hex = w.host.sender.toHexString(), who = 'player:' + hex
     const c = w.client({name: 'B', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeB' }}); c.timestamp.microsSinceUnixEpoch = w.clock; w.api.joinRoom(c, {roomId: ROOM, intent: 'join'})
     const p = w.db.player.identity.find(w.host.sender), body = w.db.motion.identity.find(w.host.sender), sees = (ctx, key) => { const {item, other, kind} = w.api.gearInMyRoom(ctx).find(g => g.key === key); return {item, other, kind} }
     const act = (key, intent) => perform(now(w), characterOf(now(w), key), intent), hidden = key => w.db.gear.key.find(key).hidden
@@ -181,11 +181,19 @@ const parts = {
     for (const intent of [{act: 'keep', item: own, work: row.work}, {act: 'fetch', item: own}]) {
       act(who, intent); assert.equal(at(w, own).owner, intent.act === 'keep' ? 'home:' + who : hex); assert.equal(sees(w.host, who).item, 'mace'); assert.deepEqual([sees(c, who).item, sees(c, who).other, hidden(who)], ['', '', true], intent.act)
     }
+    // Something with charges out of a quick slot, which only they see into: put away and got back, the same one with what is left of it.
+    const quick = w.db.item.insert({id: 0n, roomId: ROOM, def: 'healing_draught', owner: hex, slot: 'quick:0', scope: 'pack:' + hex, x: 0, z: 0}).id, charge = () => w.db.usableCharge.id.find('item:' + quick)
+    w.db.usableCharge.insert({id: 'item:' + quick, full: w.clock + 60_000_000n, owner: ''}); const left = {...charge()}
+    for (const intent of [{act: 'keep', item: quick, work: row.work}, {act: 'fetch', item: quick}]) {
+      act(who, intent); const i = at(w, quick); assert.deepEqual([i.def, i.owner, i.slot.split(':')[0]], ['healing_draught', ...intent.act === 'keep' ? ['home:' + who, row.work.split(':')[0]] : [hex, 'pack']])
+      assert.equal(sees(w.host, who).item, 'healing_draught'); assert.deepEqual([sees(c, who).item, sees(c, who).other, hidden(who)], ['', '', true], intent.act + ', a quick slot'); assert.deepEqual(charge(), left)
+    }
+    w.db.item.id.delete(quick); w.db.usableCharge.id.delete('item:' + quick)
     const held = items(w).find(i => i.owner === hex && i.slot.endsWith('mainHand')); if (held) w.db.item.id.delete(held.id)
     w.db.item.id.update({...at(w, own), slot: 'kit0.mainHand', scope: 'hand:' + hex}); act(who, {act: 'keep', item: own, work: row.work}); assert.equal(at(w, own).owner, 'home:' + who); assert.equal(sees(c, who).item, 'mace', 'out of their hand')
     w.db.item.id.delete(own); if (held) w.db.item.insert(held); w.db.item.id.delete(id); w.db.homeOwner.key.delete(row.work); w.db.player.identity.update(p); w.db.motion.identity.update(body); w.db.npcBody.key.update(was)
     w.api.leaveRoom?.(c, {})
-    return 'nobody else is told what goes in or out of a backpack there'
+    return 'nobody else is told what goes there from a backpack or a quick slot, nor what comes back'
   },
   moved() {
     const {w, n} = town(), rows = w.people(n).map(f => homed(w, f)).filter(Boolean), a = kind(w, n, 'militia')[0].key, row = w.db.home.key.find(a), old = row.work

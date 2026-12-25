@@ -3262,7 +3262,7 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character standing in
   the building: on a floor that one can walk to from its rooms without leaving it, so not in the air over it or on its roof; in ruins on
   whatever is left. `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back
-  also where they live no more. Of what goes in from a backpack, or back into one, nobody else in the room is told the name.
+  also where they live no more. Of what goes in from a backpack or a quick slot, or back into a backpack, nobody else in the room is told the name.
   `keptIn(ctx, work)` in `holdings.ts` is everything anybody has in a building: whoever comes to sell homes
   asks for one that is `vacant` and has nothing in it. Players get no reducer or view for either yet; those come with buying a home.
 
