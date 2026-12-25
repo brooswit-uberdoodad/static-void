@@ -3060,6 +3060,12 @@ becomes the one master of a job in a building. `traders.test.cjs` checks the rul
 `towns-traders.test.cjs` lives with them. With `from` a shopkeeper is taken from the workers, who
 walks to the counter and learns it there like any other step; the shopkeeper a saved town has stays.
 
+A shopkeeper has a bed for good, and a town may have as many as it has shops. So they are taken on last, and out of the
+beds that are over (`jobs.ts` `bedsKept`): over one for each worker, for each place to hold the town, for its fence and
+custodian, for as many as go on a raid, and for whoever its outposts have places for. A fence and a custodian don't wait
+for that, and a town with no more homes to build has no beds to wait for: its shops get their shopkeepers all the
+same. `towns-shops-last.test.cjs` lives with it.
+
 **Its masters.** A unit of its own with `master`, the unit it is the master of, and with the same
 role and `at`, taken `from` that very unit:
 

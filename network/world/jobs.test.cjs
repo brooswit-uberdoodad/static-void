@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs', 'steps'].map(f => path.join(
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, unpaid, waitingFor} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, bedsKept, unpaid, waitingFor} = require(out + '/jobs.js')
 const {attainable} = require(out + '/steps.js')
 
 // ---- What it owns ----
@@ -235,6 +235,23 @@ assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3
   // Out there only those of that very outpost go further, and who is at one counts among those who have the job.
   assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {guard: 1}}), 2); assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 1, guard: 1}}), 2 + 1)
   assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 2, guard: 1}}), 2 + 3); assert.equal(by([pair, lone(1), up()], all, {hands: 2, posts: 1, places: {club: 1}}), 2 + 1 + 3 + 1)
+}
+
+// How many beds it keeps from its shopkeepers: what everybody else there may have need of.
+{
+  const of = (creature, role, at, more = {}) => ({creature, role, at, cost: {}, seconds: 1, ...more}), none = of('none', 'folk', 'hall')
+  const hand = of('hand', 'worker', 'hall'), club = of('club', 'militia', 'yard', {places: 3, also: {hall: 2}}), sword = of('sword', 'soldier', 'yard'), shop = of('shop', 'shopkeeper', 'hall', {places: 1})
+  const fence = of('fence', 'fence', 'hall', {places: 1}), sweep = of('sweep', 'custodian', 'hall', {places: 1}), all = [none, hand, club, sword, shop, fence, sweep]
+  const by = (jobs, stands, more = {}, has = {}) => bedsKept(jobs, {offered: (_, b) => stands[b] ?? 0, met: b => !!stands[b], workers: 4, hands: 0, posts: 0, places: {}, ...more}, 5, c => has[c] ?? 0)
+  assert.equal(by([none, shop], {hall: 1}), 0, 'none for those without a job, nor for the shopkeepers themselves')
+  assert.equal(by([none, hand, shop], {hall: 1}), 4, 'one for each worker it keeps'); assert.equal(by([of('mason', 'worker', 'hall', {places: 2}), shop], {hall: 1}), 2, 'and no more than there are places')
+  assert.equal(by([hand, club, shop], {hall: 1}), 4 + 2, 'who holds it'); assert.equal(by([hand, club, shop], {hall: 1, yard: 2}), 4 + 2 + 6)
+  assert.equal(by([hand, fence, sweep, shop], {hall: 1}), 4 + 2, 'its fence and its custodian')
+  assert.equal(by([hand, sword, shop], {hall: 1}), 4 + 5, 'as many as go on a raid, before there is a yard too'); assert.equal(by([hand, sword, shop], {hall: 1}, {}, {sword: 9}), 4 + 5, 'however many there are')
+  assert.equal(by(all, {hall: 1, yard: 1}), 4 + 2 + 3 + 2 + 5)
+  assert.equal(by([hand, of('guard', 'guard', 'yard', {places: 2, needs: ['post']}), shop], {hall: 1, yard: 1}), 4, 'nobody for what it can\'t have yet')
+  const watch = of('watch', 'guard', 'hall'); assert.equal(by([hand, watch, shop], {hall: 1}, {}, {watch: 3}), 4 + 3, 'and where a job says no number, those who have it')
+  assert.equal(by(all, {hall: 1}, {posts: 2, places: {hand: 2, club: 1}}), 4 + 2 + 2 + 5 + 2 * 3, 'and all its outposts have places for')
 }
 
 fs.rmSync(out, {recursive: true, force: true})

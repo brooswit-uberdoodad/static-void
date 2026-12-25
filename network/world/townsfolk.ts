@@ -52,7 +52,7 @@ import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, inStep, lateBy, wardOf, type Ward} from './escorts';
-import {ROLES, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
+import {ROLES, bedsKept, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {kinds, roomIn, shareOut, sumOf, type Lot, type Purses} from './stores';
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
@@ -1890,6 +1890,11 @@ export function townsfolk(h: Hooks) {
   const leftToBuild = (here: TownHere, all = townwide(here)) => leftOfOrder(ownOrder(),here.outposts ?? [],all);
   const hallExhausted = (ctx:Context,town:Town,here:TownHere) => !!here.natural && ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none';
   const planOf = (town: Town, here: TownHere) => here.natural ? {begun: 2 * (townwide(here) ? ownOrder().length-leftToBuild(here).length : plotsOf(here).length), all: 2 * ownOrder().length} : {begun: town.next, all: here.plan.works.length};
+  /** Whether a town is still to have more homes: whether its plan names more of any building with beds than have stood. Not where there is room for no more. */
+  const grows = (ctx: Context, town: Town, here: TownHere, works: Work[]) => {
+    const plan = !here.natural ? here.plan.works.map(w => w.name) : townwide(here) || !hallExhausted(ctx, town, here) ? ownOrder() : [];
+    return [...new Set(plan)].some(name => { const b = towns!.buildings[name]; return !!b && (!!b.homes || hasBeds(towns!, b)) && plan.filter(o => o === name).length > works.filter(w => w.name === name && w.finished).length; });
+  };
   /** How many pieces of its wall a town on such land has got to in its order: as many as that names before the next of its own to come, and all once it has
    * the whole of it, or there is room for no more. */
   const wallDue = (ctx: Context, town: Town, here: TownHere) => {
@@ -2489,11 +2494,11 @@ export function townsfolk(h: Hooks) {
   const metBy = (here: TownHere, works: Work[], n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
   /** How many people a town has jobs for that somebody can come to (jobs.ts employs, steps.ts attainable), those at the outposts it has and is building too. */
   const jobsFor = (town: Town, works: Work[], met: (building: string) => boolean, have: {creature: string, out: boolean}[] = []): number => {
-    const {units} = defOf(town), jobs = units.map(jobOf), folk = units.find(u => u.role === 'folk')!.creature;
-    const offer: Employer = {met, workers: towns!.workers, hands: towns!.folk!.hands, posts: works.filter(w => outAt(w) && (!w.finished || inUse(w))).length, places: towns!.outposts?.jobs ?? {},
-      offered: (j, name) => works.filter(w => w.name === name && !outAt(w) && offers(w, j)).length};
+    const {units} = defOf(town), jobs = units.map(jobOf), folk = units.find(u => u.role === 'folk')!.creature, offer = employer(works, met);
     return employs(jobs, offer, attainable(jobs, offer, folk), have);
   };
+  const employer = (works: Work[], met: (building: string) => boolean): Employer => ({met, workers: towns!.workers, hands: towns!.folk!.hands, posts: works.filter(w => outAt(w) && (!w.finished || inUse(w))).length, places: towns!.outposts?.jobs ?? {},
+    offered: (j, name) => works.filter(w => w.name === name && !outAt(w) && offers(w, j)).length});
   /** The structures with beds in their rooms. */
   const withBeds = new Set(bedded ? Object.keys(towns!.structures).filter(structure => hasBeds(towns!, {structure})) : []);
   /** Who is there on the first day, where there are beds: no more than have one and a job to go to, and each has eaten what somebody raised eats. Those
@@ -2582,7 +2587,12 @@ export function townsfolk(h: Hooks) {
     const enough = short() > 0 && ready() >= towns!.raid.size, spare = () => without() - (enough ? Math.max(0, short() - Math.max(0, most - living())) : 0);
     // But whatever stands ready to ride with nobody to ride it takes one of them: it is paid for already.
     const stands = (u: TownUnit) => !!built(u) && !u.master && readyFor(ctx, town, u) > 0;
-    const later = (creature: string) => enough && marches(as(creature).role) && !stands(as(creature)) && spare() <= 0;
+    // A shopkeeper has a bed for good, and a town has as many of those as shops: they are taken on out of the beds that are over (jobs.ts bedsKept).
+    // That is for as long as it has more homes to build. One that has all of them gets no more beds, and its shops are to have somebody too.
+    const shops = units.filter(u => trades(u.role) === 'shop'), growing = !!shops.length && grows(ctx, town, here, works);
+    const kept = growing ? bedsKept(units.map(jobOf), employer(works, met), towns!.raid.size, count) : 0;
+    const later = (creature: string) => trades(as(creature).role) === 'shop' ? growing && kept + shops.reduce((n, u) => n + count(u.creature), 0) >= beds
+      : enough && marches(as(creature).role) && !stands(as(creature)) && spare() <= 0;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
       return {jobs, stands: (name: string) => works.filter(o => o.name === name && offers(o, folk)).length, met, count, workers: towns!.workers, hands: def.hands, purse,
@@ -2606,10 +2616,12 @@ export function townsfolk(h: Hooks) {
       if (!apart) purse.war = purse.town;
     };
     const first = (u: TownUnit, w: Work) => !advanced(u, folk.creature) && (!u.kit || !!made(u, w) && !!openAt(t, town, '', u, w.key));
-    for (const w of [...works].sort((a, b) => Number(outAt(b)) - Number(outAt(a)))) {
+    // Until there are enough for a raid, those jobs are also given out last: nobody goes to mind a shop while another building has other work for them.
+    const last = growing && ready() < towns!.raid.size, round = [...works].sort((a, b) => Number(outAt(b)) - Number(outAt(a))).map(w => ({w, deals: false}));
+    for (const {w, deals} of last ? [...round, ...round.filter(({w}) => !outAt(w)).map(({w}) => ({w, deals: true}))] : round) {
       const busy = !outAt(w) && spoken.some(r => r.work === w.key);
       if (!idle.length || busy && !units.some(u => u.kit && learntAt(u, w))) continue;
-      const shut = beset(t, town, here, w), hiring = {...asked(w, u => first(u, w) && (!busy || !!u.kit)), later};
+      const shut = beset(t, town, here, w), hiring = {...asked(w, u => (outAt(w) || !last || (trades(u.role) === 'shop') === deals) && first(u, w) && (!busy || !!u.kit)), later};
       // With a foe at the door nobody is taken on to work there, but the town still counts the workers it has: enough of
       // them, and it calls to arms. To an outpost, far off, nobody sets out before the foe is gone.
       const job = outAt(w) ? inUse(w) && !shut ? posting(hiring, towns!.outposts!.jobs, thereAt(w)) : undefined
@@ -2627,7 +2639,7 @@ export function townsfolk(h: Hooks) {
       const here = further.filter(u => learntAt(u, w) && offers(w, u));
       if (!here.length || !inUse(w)) continue;
       const who = new Map<string, string | undefined>(), pick = (u: TownUnit) => { if (!who.has(u.creature)) who.set(u.creature, hopeful(u, w)); return who.get(u.creature); };
-      const hiring = asked(w, u => here.includes(u) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
+      const hiring = {...asked(w, u => here.includes(u) && !!pick(u)), later: (creature: string) => trades(as(creature).role) === 'shop' && later(creature)}, there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
       const job = outAt(w) ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : openings(hiring, w.name)[0];
       if (!job) continue;
       const waits = idle.length ? unpaid({...asked(w, u => first(u, w)), later}).filter(o => ROLES[o.role].purse === ROLES[job.role].purse || !apart) : [];

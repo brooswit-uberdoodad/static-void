@@ -248,6 +248,16 @@ export function employs(jobs: readonly Job[], town: Employer, reach: {home: Read
   return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
     + have.filter(h => !(h.out ? reach.out : reach.home).has(h.creature) && jobs.some(j => j.creature === h.creature && j.role !== 'folk')).length;
 }
+/** How many beds a town keeps from its shopkeepers, who have one for good and neither work nor fight: one for each worker it keeps, for each
+ * place to hold it, for its fence and its custodian, for as many as go on a raid, before it has any too, and for everybody its outposts have
+ * places for. A job that says no number of places counts for those who have it. A shopkeeper is taken on out of the beds that are over.
+ * raid: how many go on one. count: who has the job in the town, is learning it or on the way. */
+export function bedsKept(jobs: readonly Job[], town: Employer, raid: number, count: (creature: string) => number): number {
+  const open = jobs.filter(j => (j.needs ?? []).every(town.met)), sum = (of: Job[]) => of.reduce((n, j) => { const all = placesOf(j, town); return n + (all < Infinity ? all : count(j.creature)); }, 0);
+  const works = open.filter(j => ROLES[j.role].works), all = works.reduce((n, j) => n + placesOf(j, town), 0);
+  return Math.min(town.workers, all) + sum(open.filter(j => holds(j.role) || trades(j.role) && trades(j.role) !== 'shop')) + (jobs.some(j => marches(j.role)) ? raid : 0) +
+    town.posts * Object.values(town.places).reduce((n, places) => n + places, 0);
+}
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */
 export function nearest<T extends {key: string, x: number, z: number}>(folk: readonly T[], door: {x: number, z: number}, near: number): T | undefined {
