@@ -285,6 +285,48 @@ function flanks(columns:Columns, x:number, z:number, f:number, nx:number, nz:num
   return to > from ? Math.max(from, c - 0.5 - EDGE) : Math.min(from, c + 0.5);
 }
 
+// Whether span s of the cell (k, j) comes down onto a body leaning over it from (x, z), feet at f in its own frame: its
+// underside is between the feet and the head. What stands on something else has none.
+function lowers(columns:Columns, x:number, z:number, f:number, h:number, k:number, j:number, col:NonNullable<Column>, s:Span) {
+  if (s.beam !== undefined || col.spans.some(o => o.beam === undefined && o.lo < s.lo && o.hi >= s.lo)) return false;
+  if (k < cellOf(x - RADIUS + EDGE) || k > cellOf(x + RADIUS - EDGE) || j < cellOf(z - RADIUS + EDGE) || j > cellOf(z + RADIUS - EDGE)) return false;
+  const lo = s.lo + shiftAt(columns, x, z, columns(cellOf(x), cellOf(z)), col);
+  return lo > f && lo < f + h;
+}
+
+// Whether a body at (x, z), going along, is on its way in to the cell (k, j), and can stand in there: a door may be lower
+// than the land outside. A cell beside the way it goes is part of one only with a column between them.
+function enters(columns:Columns, x:number, z:number, f:number, h:number, k:number, j:number, col:NonNullable<Column>, along:'x' | 'z') {
+  const ck = cellOf(x), cj = cellOf(z);
+  return !!(along === 'x' ? columns(k, cj) : columns(ck, j)) &&
+    footing(col, f - shiftAt(columns, x, z, columns(ck, cj), col), clamp(x, k - 0.5, k + 0.5), clamp(z, j - 0.5, j + 0.5), h).at !== -2;
+}
+
+// How far a walker gets along one axis over open land before the land it goes up takes the room under something it leans
+// over. A cell is asked for its room where a body first leans over it, and further up its head may be in what hangs
+// there. Never kept in: what it is in already doesn't hold it, nor what it leaves straight behind it, and out of a door
+// it goes on in or back. air: its feet aren't on the land, though a jump's first tick goes up with it, and it may come
+// up to them.
+function bows(columns:Columns, x:number, z:number, f:number, nx:number, nz:number, h:number, along:'x' | 'z', air = false) {
+  const to = along === 'x' ? nx : nz, from = along === 'x' ? x : z;
+  nx = quantize(nx); nz = quantize(nz);
+  const ck = cellOf(nx), cj = cellOf(nz);
+  if (to === from || columns(ck, cj)) return to;
+  const centre = columns(cellOf(x), cellOf(z)), at = reframe(columns, x, z, nx, nz, f);
+  const feet = air ? Math.max(at, 0) : at <= STEP_UP && at >= -STEP_DOWN ? 0 : at;
+  let low = false;
+  under(nx, nz, (k, j) => {
+    const col = columns(k, j);
+    if (low || !col || (along === 'x' ? j === cj && (to > from ? k < ck : k > ck) : k === ck && (to > from ? j < cj : j > cj))) return;
+    const over = col.spans.filter(s => lowers(columns, nx, nz, feet, h, k, j, col, s));
+    if (!over.length || enters(columns, nx, nz, feet, h, k, j, col, along)) return;
+    const up = feet - shiftAt(columns, nx, nz, undefined, col) > f - shiftAt(columns, x, z, centre, col);
+    low = up && over.some(s => !lowers(columns, x, z, f, h, k, j, col, s)) ||
+      enters(columns, x, z, f, h, k, j, col, 'x') || enters(columns, x, z, f, h, k, j, col, 'z');
+  });
+  return low ? from : to;
+}
+
 /** The cell a position stands in: cells are centred on whole numbers. */
 export function cellOf(v:number) { return Math.floor(v + 0.5); }
 
@@ -414,6 +456,7 @@ export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:
   if (columns) nx = clip(columns, x, z, y, h, STEP_UP, nx, 'x');
   if (columns) nx = flanks(columns, x, z, y, nx, z, h, 'x');
   if (slopes) nx = reach(slopes, columns ?? FLAT, solid, y, x, z, nx, z, 'x');
+  if (columns) nx = bows(columns, x, z, y, nx, z, h, 'x');
   // Its feet as the column it is in by now counts them.
   const f = columns ? reframe(columns, x, z, nx, z, y) : y;
   const zs:Solid = columns ? (a, c) => shut(columns, nx, z, f, c, a) : (a, c) => solid(c, a);
@@ -421,6 +464,7 @@ export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:
   if (columns) nz = clip(columns, nx, z, f, h, STEP_UP, nz, 'z');
   if (columns) nz = flanks(columns, nx, z, f, nx, nz, h, 'z');
   if (slopes) nz = reach(slopes, columns ?? FLAT, solid, f, nx, z, nx, nz, 'z');
+  if (columns) nz = bows(columns, nx, z, f, nx, nz, h, 'z');
   let qx = quantize(nx), qz = quantize(nz);
   // Sliding, but caught on the corner of something beside the way down: in toward the middle of the cell, clear of it.
   if (down && qx === x && qz === z) { qx = quantize(inward(x)); qz = quantize(inward(z)); }
@@ -1085,6 +1129,7 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
   });
   nx = flanks(columns, x, z, y, clip(columns, x, z, y, h, 0, nx, 'x'), z, h, 'x', 0);
   if (slopes) nx = reach(slopes, columns, solid, y, x, z, nx, z, 'x');
+  nx = bows(columns, x, z, y, nx, z, h, 'x', true);
   // Its feet as the column it is in by now counts them.
   let f = reframe(columns, x, z, nx, z, y);
   const carried = meets(columns, x, z, nx, z, y, f);
@@ -1099,6 +1144,7 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
   });
   nz = flanks(columns, nx, z, f, nx, clip(columns, nx, z, f, h, 0, nz, 'z'), h, 'z', 0);
   if (slopes) nz = reach(slopes, columns, solid, f, nx, z, nx, nz, 'z');
+  nz = bows(columns, nx, z, f, nx, nz, h, 'z', true);
   // All the way at once, but from where the land carried it on the way.
   const fromX = carried ? nx : x, from = carried ? f : y, tx = quantize(nx), tz = quantize(nz);
   const to = reframe(columns, fromX, z, tx, tz, from);
