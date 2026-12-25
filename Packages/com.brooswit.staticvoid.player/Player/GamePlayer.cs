@@ -24,10 +24,6 @@ namespace StaticVoid.Player
 
         void Awake()
         {
-#if UNITY_WEBGL && !UNITY_EDITOR
-            // The browser ends a lock by itself (Esc). Unity shouldn't take it back at the next click anywhere.
-            WebGLInput.stickyCursorLock = false;
-#endif
             var eye = new GameObject("Main Camera") { tag = "MainCamera" };
             var camera = eye.AddComponent<Camera>();
             camera.clearFlags = CameraClearFlags.SolidColor;
@@ -102,8 +98,24 @@ namespace StaticVoid.Player
             }
         }
 
+        // The browser ends a lock by itself (Esc), and Unity would take it back at the next click
+        // anywhere, also on a button. UnityEngine.WebGLInput can tell it not to, but a package's
+        // code can't reach that, so the page is asked and the lock is let go of here.
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern int StaticVoidPlayer_MouseLocked();
+        /// Whether the mouse is really locked, as far as anybody else can end that.
+        public static Func<bool> Locked = () => StaticVoidPlayer_MouseLocked() != 0;
+#else
+        public static Func<bool> Locked = () => Cursor.lockState == CursorLockMode.Locked;
+#endif
+        // A lock is asked for by a click and there some time later.
+        bool had;
+
         void Update()
         {
+            if (Cursor.lockState != CursorLockMode.Locked) had = false;
+            else if (Locked()) had = true;
+            else if (had) { had = false; Cursor.lockState = CursorLockMode.None; }
             // The mouse is the game's from a click on, to look further round than the
             // window is wide, and is back for a screen that needs it, which has turned look off.
             bool wants = player.isActiveAndEnabled && player.look;

@@ -94,7 +94,20 @@ static class PlayCheck
         That(Cursor.lockState == CursorLockMode.None, "a click before that is nothing");
         eye.enabled = true; GameObject.Frame();
         That(Cursor.lockState == CursorLockMode.Locked, "a click takes the mouse");
-        Input.Clicked = false; eye.look = false; GameObject.Frame();
+        Input.Clicked = false;
+        // In a browser it is there a moment later, and Esc ends it without telling Unity.
+        bool locked = false;
+        var asked = GamePlayer.Locked;
+        GamePlayer.Locked = () => locked;
+        GameObject.Frame();
+        That(Cursor.lockState == CursorLockMode.Locked, "it is waited for");
+        locked = true; GameObject.Frame();
+        locked = false; GameObject.Frame();
+        That(Cursor.lockState == CursorLockMode.None, "the browser ended it, and the next click may be on a button");
+        Input.Clicked = true; GameObject.Frame(); Input.Clicked = false;
+        That(Cursor.lockState == CursorLockMode.Locked, "a click takes it again");
+        GamePlayer.Locked = asked;
+        eye.look = false; GameObject.Frame();
         That(Cursor.lockState == CursorLockMode.None, "a screen that needs it has it back");
         eye.look = true; GameObject.Frame();
         That(Cursor.lockState == CursorLockMode.None, "until the next click");
