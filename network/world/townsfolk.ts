@@ -52,7 +52,7 @@ import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, inStep, lateBy, wardOf, type Ward} from './escorts';
-import {ROLES, bedsKept, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
+import {ROLES, bedsKept, employs, escorts, fights, holds, inArms, marches, musters, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {kinds, roomIn, shareOut, sumOf, type Lot, type Purses} from './stores';
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
@@ -2595,10 +2595,14 @@ export function townsfolk(h: Hooks) {
     // Whoever is taken from the workers has a worker's bed already: for them a town is to have more of those, not fewer.
     const fresh = theirs.filter(j => !comesFrom(theirs, j, o => ROLES[o.role].works));
     const kind = (u: TownUnit) => trades(u.role) ? trades(u.role) === 'shop' ? 'shops' : 'deals' : ROLES[u.role].works ? 'works' : undefined;
-    // Workers and whoever deals wait only for a raid that is as good as due: before one that set out now were over.
-    const due = town.raidAt <= now + micros(towns!.raid.for), arming = fresh.some(j => marches(j.role) && offeredAt(j).some(b => plan.includes(b)));
+    // Workers and whoever deals wait only for a raid that can come soon: with a town to go to, and places for enough to go once all it is to have
+    // stands. They wait from as long before it is due as one lasts, and no longer than two would last from then, or three where those places stand by now.
+    const lasts = micros(towns!.raid.for), size = towns!.raid.size, soon = !!reach && town.raidAt <= now + lasts && now < town.raidAt + 3n * lasts && rivalsOf(t, town).some(o => !spared(t, o));
+    const whole: Employer = {...offer, met: name => met(name) || plan.includes(name), offered: (j, name) => Math.max(offer.offered(j, name), placesAt(j, name) ? plan.filter(o => o === name).length : 0)};
+    const due = soon && (musters(theirs, offer, reach.home, size) || now < town.raidAt + 2n * lasts && musters(theirs, whole, attainable(theirs, whole, folk.creature).home, size));
+    const arming = fresh.some(j => marches(j.role) && offeredAt(j).some(b => plan.includes(b)));
     const full = (of: 'works' | 'deals' | 'shops') => !!reach && (of === 'shops' || due) && (of !== 'works' || arming && workers() >= def.hands) &&
-      bedsKept(of, of === 'works' ? fresh : theirs, offer, reach, towns!.raid.size, count) + units.reduce((n, u) => n + (kind(u) === of ? count(u.creature) : 0), 0) >= Math.max(beds, living());
+      bedsKept(of, of === 'works' ? fresh : theirs, offer, reach, size, count) + units.reduce((n, u) => n + (kind(u) === of ? count(u.creature) : 0), 0) >= Math.max(beds, living());
     const later = (creature: string) => { const u = as(creature), of = kind(u); return of ? full(of) : enough && marches(u.role) && !stands(u) && spare() <= 0; };
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));

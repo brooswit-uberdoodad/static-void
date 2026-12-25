@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs', 'steps'].map(f => path.join(
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, bedsKept, unpaid, waitingFor} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, bedsKept, musters, unpaid, waitingFor} = require(out + '/jobs.js')
 const {attainable} = require(out + '/steps.js')
 
 // ---- What it owns ----
@@ -259,8 +259,12 @@ assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3
   const far = towns => ({posts: 1, places: Object.fromEntries(towns.flatMap(t => [[t + 'hand', 2], [t + 'club', 1], [t + 'fence', 1]]))})
   assert.equal(by(all, {hall: 1}, far([''])), 4 + 2 + 2 + 5 + 4); assert.equal(by(all, {hall: 1}, far(['', 'red ', 'blue ', 'green '])), 4 + 2 + 2 + 5 + 4, 'and none for three other towns\'')
   assert.equal(by([hand, club, of('guard', 'guard', 'yard', {from: ['club'], places: 2}), shop], {hall: 1, yard: 1}, {posts: 1, places: {guard: 2}}), 4 + 5 + 2, 'nor for whom nobody there can become')
-  assert.equal(by(all, {hall: 1, yard: 1}, far(['', 'red ']), {}, 'deals'), 4 + 2 + 3 + 5, 'from its fence and its custodian, for its workers, for whoever holds it and for a raid')
-  assert.equal(by(all, {hall: 1, yard: 1}, far(['']), {}, 'works'), 2 + 3 + 5, 'and from its workers, for who holds it and who goes on a raid'); assert.equal(by([hand, club, shop], {hall: 1}, {}, {}, 'works'), 2, 'where there is a raid to go on')
+  assert.equal(by(all, {hall: 1, yard: 1}, far(['', 'red ']), {hand: 3}, 'deals'), 3 + 2 + 3 + 5, 'from its fence and its custodian, for the workers it has, not those it may still take on, for whoever holds it and for a raid')
+  assert.equal(by(all, {hall: 1, yard: 1}, far(['']), {}, 'works'), 2 + 3 + 2 + 5, 'and from its workers, for who holds it, for those two and for who goes on a raid'); assert.equal(by([hand, club, shop], {hall: 1}, {}, {}, 'works'), 2, 'where there is a raid to go on')
+  // A raid takes places for as many as go on one, in jobs somebody there can come to.
+  const may = (jobs, home, stands = {hall: 1}) => musters(jobs, {offered: (_, b) => stands[b] ?? 0}, new Set(home), 5), few = of('pike', 'soldier', 'hall', {places: 3}), more = of('bow', 'soldier', 'yard', {places: 2})
+  assert.ok(may([hand, sword], ['hand', 'sword'], {yard: 1}) && !may([hand, sword], ['hand'], {yard: 1}) && !may([hand, club], ['hand', 'club'], {hall: 1, yard: 1}), 'only who goes on one counts, and only if anybody can become it')
+  assert.ok(!may([few, more], ['pike', 'bow']) && may([few, more], ['pike', 'bow'], {hall: 1, yard: 1}) && !may([few, more], ['pike'], {hall: 1, yard: 1}) && may([few], ['pike'], {hall: 2}), 'all their places together')
 }
 
 fs.rmSync(out, {recursive: true, force: true})

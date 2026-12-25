@@ -250,16 +250,20 @@ export function employs(jobs: readonly Job[], town: Employer, reach: {home: Read
 }
 /** How many beds a town keeps from those it takes on for one kind of job, so that there is one for whoever it needs more: they are taken on
  * out of the beds that are over. In any of them somebody lives for good.
- * from its workers, past the hands it cannot do without: one for each place to hold it, and for as many as go on a raid, before it has any.
- * from whoever deals: one for each worker it keeps as well.
- * from its shopkeepers: one for its fence and its custodian too, and for everybody its outposts have places for. A job that says no number of places counts for those who have it.
+ * from its workers, past the hands it cannot do without: one for each place to hold it, for its fence and its custodian, and for as many as go on a raid, before it has any.
+ * from whoever deals: one for each place to hold it, for as many as go on a raid, and for the workers it has, not for those it may still take on.
+ * from its shopkeepers: one for all of those, for every worker it keeps, and for everybody its outposts have places for. A job that says no number of places counts for those who have it.
  * reach: as for employs. A place nobody of the town can come to keeps no bed, nor does one an outpost has for the people of another town.
  * raid: how many go on one. count: who has the job in the town, is learning it or on the way. */
 export function bedsKept(from: 'works' | 'deals' | 'shops', jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, raid: number, count: (creature: string) => number): number {
-  const own = jobs.filter(j => reach.home.has(j.creature)), works = own.filter(j => ROLES[j.role].works).reduce((n, j) => n + placesOf(j, town), 0);
-  const kept = own.filter(j => holds(j.role) || from === 'shops' && trades(j.role) && trades(j.role) !== 'shop').reduce((n, j) => { const all = placesOf(j, town); return n + (all < Infinity ? all : count(j.creature)); }, 0);
-  return kept + (jobs.some(j => marches(j.role)) ? raid : 0) + (from === 'works' ? 0 : Math.min(town.workers, works)) + (from === 'shops' ? town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0) : 0);
+  const own = jobs.filter(j => reach.home.has(j.creature)), works = own.filter(j => ROLES[j.role].works), sum = (of: Job[], each: (j: Job) => number) => of.reduce((n, j) => n + each(j), 0);
+  const kept = sum(own.filter(j => holds(j.role) || from !== 'deals' && trades(j.role) && trades(j.role) !== 'shop'), j => { const all = placesOf(j, town); return all < Infinity ? all : count(j.creature); });
+  return kept + (jobs.some(j => marches(j.role)) ? raid : 0) + (from === 'works' ? 0 : from === 'deals' ? sum(works, j => count(j.creature)) : Math.min(town.workers, sum(works, j => placesOf(j, town)))) +
+    (from === 'shops' ? town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0) : 0);
 }
+/** Whether a town has places for as many as go on a raid, in jobs somebody there can come to (reach, as for employs). */
+export const musters = (jobs: readonly Job[], town: Pick<Employer, 'offered'>, home: ReadonlySet<string>, raid: number): boolean =>
+  jobs.reduce((n, j) => n + (marches(j.role) && home.has(j.creature) ? placesOf(j, town) : 0), 0) >= raid;
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */
 export function nearest<T extends {key: string, x: number, z: number}>(folk: readonly T[], door: {x: number, z: number}, near: number): T | undefined {
