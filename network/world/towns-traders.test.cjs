@@ -222,15 +222,16 @@ const parts = {
     assert.deepEqual({post: lies(desk), hall: lies(T + '/0'), all: w.stores(n).metal}, {post: was.post + 37, hall: was.hall, all: was.all + 37}, 'all of it out there')
     for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
     // The same world where a building holds only so much (towns.ts stores), and that one is full: they walk on with it to one with room, and put it down there.
-    const v = staged(true, {each: 200}).open('alpha', {from: w}), held = work => [...v.db.workStock.iter()].filter(g => g.work === work).reduce((all, g) => all + g.amount + g.war, 0), full = desk + '/stock/stone', row = v.db.workStock.key.find(full)
-    const fill = 200 - 36 - held(desk) + (row ? row.amount + row.war : 0); assert.ok(fill > 0); const it = bodyOf(v, key), more = pile(v, 'metal', 37, {x: Math.round(it.x), z: Math.round(it.z)}), see = handedIn(v, n); let had2, from
+    const holds = u => [...u.db.workStock.iter()].filter(g => g.work === desk).reduce((all, g) => all + g.amount + g.war, 0), each = Math.max(200, holds(w) + 37) // however much lies there by now, 37 more is one too many
+    const v = staged(true, {each}).open('alpha', {from: w}), held = work => [...v.db.workStock.iter()].filter(g => g.work === work).reduce((all, g) => all + g.amount + g.war, 0), full = desk + '/stock/stone', row = v.db.workStock.key.find(full)
+    const fill = each - 36 - held(desk) + (row ? row.amount + row.war : 0); assert.ok(fill > 0, 'room for 36 more there: ' + fill); const it = bodyOf(v, key), more = pile(v, 'metal', 37, {x: Math.round(it.x), z: Math.round(it.z)}), see = handedIn(v, n); let had2, from
     v.lose(() => { const now = {key: full, roomId: v.room, town: T, work: desk, resource: 'stone', amount: fill, war: 0}; if (row) v.db.workStock.key.update(now); else v.db.workStock.insert(now)
       v.db.route.key.delete(key); v.db.folk.key.update({...rowOf(v, key), job: 'linger', at: String(v.clock), leg: 0, tries: 0, legAt: v.clock, nextAt: v.clock}) })
     v.until('they take it', 9, () => packed(v, key).includes(more), see)
     const places = () => Object.fromEntries([...v.db.townWork.iter()].filter(k => k.town === T).map(k => [k.key, k.index ? held(k.key) : 0]))
     v.until('and it is in some stores', 400, () => { if (!v.db.item.id.find(more)) return true; had2 = {places: places(), all: v.stores(n).metal}; from = bodyOf(v, key); return false }, see)
     const now = places(), got = Object.keys(now).find(k => now[k] === had2.places[k] + 37), into = v.db.townWork.key.find(got ?? T + '/0'), s = v.db.townSite.key.find(into.key)
-    assert.equal(v.stores(n).metal, had2.all + 37, 'all of it, once'); assert.notEqual(into.key, desk); assert.ok(held(desk) <= 200, 'no more there than it holds')
+    assert.equal(v.stores(n).metal, had2.all + 37, 'all of it, once'); assert.notEqual(into.key, desk); assert.ok(held(desk) <= each, 'no more there than it holds')
     assert.ok(from.x > s.minX - 4 && from.x < s.maxX + 5 && from.z > s.minZ - 4 && from.z < s.maxZ + 5, 'by their own hands, at the ' + into.name + ': ' + [from.x, from.z, s.minX, s.maxX, s.minZ, s.maxZ])
     return 'one of each at the outpost and at the hall; what lay out there was brought in there, and the metal is in its stores; with those full, at the ' + into.name + ', ' + Math.round(off(from, home)) + ' cells off'
   },
