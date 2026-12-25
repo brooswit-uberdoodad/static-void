@@ -3,31 +3,32 @@
 // reads the world server's, and keeps the last hour of them for a report. It
 // passes them on to the owner's own LaunchDarkly project only when it is started
 // for that, and then it alone holds the key. See README.md.
-//   node telemetry/collector.cjs [--port 4318] [--report FILE] [--scrape http://127.0.0.1:3000] [--origin https://…]
+//   node telemetry/collector.cjs [--port 4318] [--report FILE] [--scrape http://127.0.0.1:3000] [--origin https://…] [--version 1.4.2]
 //   node telemetry/collector.cjs --forward us --environment staging …
 //   node telemetry/collector.cjs report FILE
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const {APPROVAL, environments} = require('./settings.cjs')
-const {metrics, merge, read, write, percentile} = require('./wire.cjs')
+const {metrics, merge, read, write, percentile, isVersion, UNKNOWN} = require('./wire.cjs')
 const {outbox} = require('./outbox.cjs')
 const {scraper} = require('./scrape.cjs')
 
-const WINDOW = 10_000, WINDOWS = 360, GROUPS = 8, BODY = 64 << 10, POSTS = 120, FILE = 4 << 20
+const WINDOW = 10_000, WINDOWS = 360, GROUPS = 8, VERSIONS = 8, BODY = 64 << 10, POSTS = 120, FILE = 4 << 20
 // Where LaunchDarkly takes OpenTelemetry (launchdarkly.com/docs/sdk/features/opentelemetry-server-side). Nowhere else.
 const PROVIDER = {us: 'https://otel.observability.app.launchdarkly.com:4318/v1/metrics', eu: 'https://otel.observability.app.eu.launchdarkly.com:4318/v1/metrics'}
 const loopback = /^(?:127\.0\.0\.1|\[::1\]|localhost)(?::[0-9]{1,5})?$/
 const nearby = /^http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost)(?::[0-9]{1,5})?$/
 
-/** forward: {region, key, approved}. send and now are for the tests. */
-function collector({environment = 'local', report, scrape, origins = [], forward, send, now = Date.now, get} = {}) {
+/** versions: the builds that are named in the figures. forward: {region, key, approved}. send and now are for the tests. */
+function collector({environment = 'local', report, scrape, origins = [], versions = [], forward, send, now = Date.now, get} = {}) {
   if (forward) {
     if (forward.approved !== APPROVAL) throw Error(`Passing figures on needs STATIC_VOID_TELEMETRY_APPROVED=${APPROVAL}.`)
     if (!environments.includes(environment)) throw Error(`Passing figures on needs --environment ${environments.join(', ')}.`)
     if (!Object.hasOwn(PROVIDER, forward.region)) throw Error('Passing figures on needs --forward us or eu.')
     if (!/^sdk-[0-9a-f-]{36}$/.test(forward.key ?? '')) throw Error('Passing figures on needs the server-side SDK key of the project in STATIC_VOID_TELEMETRY_KEY.')
   } else if (environment !== 'local') throw Error('A collector that passes nothing on is local.')
+  if (versions.length > VERSIONS || !versions.every(isVersion)) throw Error(`--version takes a build's number, like 1.4.2 or 1.4.2-rc.1, up to ${VERSIONS} times.`)
   if (scrape && !nearby.test(scrape)) throw Error('--scrape takes a world server on this computer, like http://127.0.0.1:3000.')
 
   const windows = [], counts = {batches: 0, refused: 0, ignored: 0}
@@ -48,7 +49,7 @@ function collector({environment = 'local', report, scrape, origins = [], forward
   /** Ends the window: into the report, and on to the provider if that is on. */
   async function turn() {
     const until = now(), served = await world?.look()
-    const from = since, all = [...groups.values(), ...(served?.size ? [{surface: 'server', version: 'unknown', environment, series: served}] : [])]
+    const from = since, all = [...groups.values(), ...(served?.size ? [{surface: 'server', version: UNKNOWN, environment, series: served}] : [])]
     groups = new Map(); since = until
     if (all.length) {
       windows.push({from, to: until, groups: all.map(({surface, version, series}) => ({surface, version, series: [...series.values()]}))})
@@ -87,7 +88,7 @@ function collector({environment = 'local', report, scrape, origins = [], forward
     request.on('end', () => {
       if (response.headersSent) return
       let batch
-      try { batch = read(JSON.parse(Buffer.concat(parts).toString('utf8'))) } catch {}
+      try { batch = read(JSON.parse(Buffer.concat(parts).toString('utf8')), versions) } catch {}
       if (!batch) return end(400)
       // Figures of one environment never end up under another's name.
       if (batch.groups.some(g => g.environment !== environment)) return end(403)
@@ -135,13 +136,13 @@ module.exports = {collector, show, PROVIDER, GROUPS, POSTS, BODY}
 if (require.main === module) (async () => {
   const args = process.argv.slice(2)
   if (args[0] === 'report' && args.length === 2) return console.log(show(JSON.parse(fs.readFileSync(args[1], 'utf8'))))
-  const said = {origin: []}
+  const said = {origin: [], version: []}
   for (let i = 0; i < args.length; i += 2) {
     const name = args[i].replace(/^--/, '')
-    if (!args[i].startsWith('--') || !['port', 'report', 'scrape', 'origin', 'forward', 'environment'].includes(name) || args[i + 1] === undefined) throw Error(`I don't know ${args[i]}. See telemetry/README.md.`)
-    name === 'origin' ? said.origin.push(args[i + 1]) : said[name] = args[i + 1]
+    if (!args[i].startsWith('--') || !['port', 'report', 'scrape', 'origin', 'version', 'forward', 'environment'].includes(name) || args[i + 1] === undefined) throw Error(`I don't know ${args[i]}. See telemetry/README.md.`)
+    Array.isArray(said[name]) ? said[name].push(args[i + 1]) : said[name] = args[i + 1]
   }
-  const own = collector({environment: said.environment, report: said.report && path.resolve(said.report), scrape: said.scrape, origins: said.origin,
+  const own = collector({environment: said.environment, report: said.report && path.resolve(said.report), scrape: said.scrape, origins: said.origin, versions: said.version,
     forward: said.forward && {region: said.forward, key: process.env.STATIC_VOID_TELEMETRY_KEY, approved: process.env.STATIC_VOID_TELEMETRY_APPROVED}})
   const port = await own.listen(+(said.port ?? 4318))
   console.log(`Collecting at http://127.0.0.1:${port}/v1/metrics, ${said.forward ? `passed on to LaunchDarkly (${said.forward}) as ${said.environment}` : 'kept here only'}. Ctrl+C ends it with a report.`)

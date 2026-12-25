@@ -15,7 +15,7 @@ const scrape = require('./scrape.cjs')
 const {collector, show, PROVIDER, GROUPS, POSTS} = require('./collector.cjs')
 
 const secret = {path: '/home/someone/game/secret.json', id: 'player-7f3a', token: 'eyJhbGciOi.abc.def', words: 'a line of a log'}
-const batch = (change = () => {}, {surface = 'webgl', version = '1.0+a', environment = 'local'} = {}) => {
+const batch = (change = () => {}, {surface = 'webgl', version = '1.0', environment = 'local'} = {}) => {
   const series = new Map()
   for (const v of [5, 16.6, 16.6, 40]) wire.put(series, 'sv.frame.time', v)
   wire.put(series, 'sv.memory.managed', 1e8)
@@ -58,7 +58,7 @@ async function connections(work) {
   // Local, from the editor's side to the report.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-test-')), report = path.join(tmp, 'report.json')
   {
-    const c = collector({report}), port = await c.listen(0)
+    const c = collector({report, versions: ['1.2.3']}), port = await c.listen(0)
     const p = probes({mode: 'local', endpoint: `http://127.0.0.1:${port}/v1/metrics`}, {version: '1.2.3'})
     assert.equal(p.time('sv.editor.load', () => 1), 1)
     assert.equal(await p.time('sv.editor.save', async () => 2), 2)
@@ -128,10 +128,53 @@ async function connections(work) {
     console.log('PASS environments: local, staging and production never mix, and nothing is passed on without approval, environment, region and key')
   }
 
+  // Made-up words of the right letters and length, in every place that takes a word,
+  // through a collector that keeps the figures and one that would pass them on.
+  for (const forward of [undefined, {region: 'us', key: 'sdk-00000000-0000-4000-8000-000000000000', approved: 'performance-only'}]) {
+    const sent = [], environment = forward ? 'staging' : 'local', made = 'synthetic-private-label'
+    const server = n => `spacetime_txn_elapsed_time_sec_count{txn_type="Reducer",reducer="${made}",db="${made}"} ${n}\n` +
+      `spacetime_worker_connected_clients{db="${made}"} ${n}\n${made.replaceAll('-', '_')} ${n}\n`
+    let looks = 0
+    const c = collector({environment, report, forward, versions: ['1.4.2', '1.5.0-rc.1'], scrape: 'http://127.0.0.1:3000',
+      get: async () => new Response(server(++looks)), send: async (_to, body) => { sent.push(body); return true }})
+    const port = await c.listen(0)
+    const post = async (change, status = 200, version = '1.4.2') => assert.equal((await tell(port, batch(change, {environment, version}))).status, status, String(change))
+    const word = (key, value) => (_b, r) => { r.resource.attributes.find(a => a.key === key).value.stringValue = value }
+    // A build that isn't listed counts, without its name.
+    const odd = [made, '1.4.2-' + made, '1.4.2+' + made, '1.4.3', '10.0.0.7', '1.4.2 ', '1.4.2\n', 'eyJhbGciOi', '', 'constructor', '__proto__', ['1.4.2'], {toString: '1.4.2'}, 142, null]
+    for (const v of odd) await post(word('service.version', v))
+    await post(); await post(undefined, 200, '1.5.0-rc.1')
+    // A surface, an environment or a service that isn't known: nothing of it is taken.
+    for (const v of [made, 'webgl-' + made, 'server', ['webgl'], 'constructor']) await post(word('static_void.surface', v), 400)
+    for (const v of [made, environment + '-' + made]) { await post(word('deployment.environment.name', v), 403); await post(word('service.name', v), 400) }
+    // Metrics by another name or in another unit, and every further attribute, are left out.
+    const change = f => (_b, r) => f(r.scopeMetrics[0].metrics[0], r)
+    await post(change(m => { m.name = made })); await post(change(m => { m.name = 'sv.frame.time.' + made })); await post(change(m => { m.unit = made }))
+    await post(change((m, r) => {
+      const extra = [{key: made, value: {stringValue: made}}, {key: 'reducer', value: {stringValue: made}}]
+      m.histogram.dataPoints[0].attributes = extra; r.resource.attributes.push(...extra); r.scopeMetrics[0].scope = {name: made, version: made, attributes: extra}
+      r.schemaUrl = made
+    }))
+    await c.turn()
+    const all = [fs.readFileSync(report, 'utf8'), show(JSON.parse(fs.readFileSync(report, 'utf8'))), show(c.about()), ...sent]
+    assert.equal(sent.length, forward ? 1 : 0)
+    for (const text of all) for (const s of ['private', 'eyJ', '1.4.3', '10.0.0.7', 'constructor', '__proto__']) assert(!text.includes(s), `${s} in ${text.slice(0, 300)}`)
+    const groups = new Map(c.windows[0].groups.map(g => [`${g.surface} ${g.version}`, g.series[0].count]))
+    assert.deepEqual([...groups], [['webgl unknown', 4 * odd.length], ['webgl 1.4.2', 8], ['webgl 1.5.0-rc.1', 4], ['server unknown', undefined]])
+    // Word for word: whatever goes on is in this list.
+    const words = ['static-void', 'unknown', '1.4.2', '1.5.0-rc.1', 'staging', 'webgl', 'server', forward?.key]
+    for (const body of sent) for (const [, text] of body.matchAll(/"stringValue":"([^"]*)"/g)) assert(words.includes(text), text)
+    await c.close()
+  }
+  for (const versions of [['private-label'], ['1.4.2+private'], ['10.0.0.7'], [''], Array(9).fill('1.0')]) assert.throws(() => collector({versions}), /--version/)
+  // The sender's own side: a game's name for its build, surface or environment doesn't leave it either.
+  assert(!wire.write([{surface: 'private', version: '1.4.2-private', environment: 'private', series: new Map([['sv.memory.managed', {name: 'sv.memory.managed', value: 1}]])}], 0, 1).includes('private'))
+  console.log('PASS made-up words: builds are named only from the collector\'s own list; surface, environment, service, metric, unit, reducer and attributes too, in the report and in what would be passed on')
+
   // Who may post, and how much.
   {
     let clock = 60_000_000
-    const c = collector({now: () => clock}), port = await c.listen(0)
+    const c = collector({now: () => clock, versions: ['1.0', '1.1', '1.2', '1.3', '2.0']}), port = await c.listen(0)
     const status = async (...a) => (await tell(port, ...a)).status
     assert.equal(await status(batch(), {headers: {origin: 'https://evil.example'}}), 403)
     assert.equal(await status(batch(), {headers: {host: 'evil.example:4318'}}), 403)
@@ -144,7 +187,8 @@ async function connections(work) {
     const yes = await tell(port, '', {method: 'OPTIONS', headers: {origin: 'staticvoid://app'}})
     assert.deepEqual([yes.status, yes.headers['access-control-allow-origin']], [204, 'staticvoid://app'])
     clock += 60_000
-    for (let i = 0; i < GROUPS; i++) assert.equal(await status(batch(undefined, {version: `1.${i}`})), 200)
+    // Two surfaces of four builds are all it holds.
+    for (let i = 0; i < GROUPS; i++) assert.equal(await status(batch(undefined, {version: `1.${i >> 1}`, surface: i % 2 ? 'editor' : 'webgl'})), 200)
     assert.equal(await status(batch(undefined, {version: '2.0'})), 429)
     for (let i = GROUPS + 1; i < POSTS; i++) assert.equal(await status(batch(undefined, {version: '1.0'})), 200)
     assert.equal(await status(batch(undefined, {version: '1.0'})), 429)

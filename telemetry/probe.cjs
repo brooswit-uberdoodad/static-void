@@ -12,7 +12,7 @@ const WINDOW = 10_000
 
 const off = refused => ({on: false, refused, record() {}, time: (_name, work) => work(), async flush() {}, async stop() {}, sent: 0, dropped: 0})
 
-function probes(asked, {version = 'unknown', surface = 'editor', send, now = Date.now} = {}) {
+function probes(asked, {version, surface = 'editor', send, now = Date.now} = {}) {
   const {refused, to, environment} = settings.check(asked)
   if (refused) return off(refused)
   let series = new Map(), since = now(), told = 0

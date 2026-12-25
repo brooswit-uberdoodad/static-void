@@ -101,6 +101,15 @@ static class TelemetryCheck
         clock = clock.AddSeconds(.1); t.Tick();
         Must(post.bodies.Count == 1, "one window, one batch");
         Must(!post.bodies[0].Contains("home") && !post.bodies[0].Contains("secret"), "no path as a label");
+        // Words of the right letters and length don't get out either, in any of the three.
+        var builds = new[,] { { "1.4.2", "1.4.2" }, { "0.9.0-rc.1", "0.9.0-rc.1" }, { "1.4.2+private-label", "unknown" }, { "private-label", "unknown" }, { "1", "unknown" }, { "192.168.1.20", "unknown" }, { "1.4.2\n", "unknown" }, { "", "unknown" }, { null, "unknown" } };
+        for (int i = 0; i < builds.GetLength(0); i++)
+        {
+            var labels = new Post();
+            var one = new Telemetry("x", "private-label", "private-label", builds[i, 0], labels, () => clock);
+            one.Record(Probe.FrameTime, 1); one.Flush();
+            Must(!labels.bodies[0].Contains("private") && labels.bodies[0].Contains("\"service.version\",\"value\":{\"stringValue\":\"" + builds[i, 1] + "\"}"), "version " + builds[i, 0]);
+        }
         var p = Metric(post.bodies[0], "sv.frame.time")["histogram"]["dataPoints"][0];
         Must((string)p["count"] == "4" && (double)p["min"] == 16.6 && (double)p["max"] == 20000, "count, lowest, highest");
         Must((string)p["bucketCounts"][11] == "2" && (string)p["bucketCounts"][15] == "1" && (string)p["bucketCounts"][24] == "1", "buckets");
@@ -159,7 +168,7 @@ static class TelemetryCheck
     {
         var url = "http://127.0.0.1:" + port + "/v1/metrics";
         var http = new HttpTelemetrySender();
-        var t = new Telemetry(url, "local", "player", "check.1", http);
+        var t = new Telemetry(url, "local", "player", "1.4.2", http);
         for (int i = 0; i < 600; i++) t.Record(Probe.FrameTime, i % 20 == 0 ? 33 : 16);
         t.Record(Probe.MemoryManaged, GC.GetTotalMemory(false));
         t.Flush();

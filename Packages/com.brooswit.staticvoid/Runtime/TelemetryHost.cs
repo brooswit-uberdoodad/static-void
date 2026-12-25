@@ -45,7 +45,6 @@ namespace StaticVoid
             var on = new GameObject("Static Void telemetry") { hideFlags = HideFlags.HideAndDontSave };
             if (Application.isPlaying) DontDestroyOnLoad(on);
             running = on.AddComponent<TelemetryHost>();
-            var version = Application.version + "+" + (string.IsNullOrEmpty(Application.buildGUID) ? "editor" : Application.buildGUID);
 #if UNITY_WEBGL && !UNITY_EDITOR
             ITelemetrySender sender = new PageSender();
             var here = StaticVoidTelemetry_Desktop() == 1 ? "desktop" : "webgl";
@@ -53,7 +52,7 @@ namespace StaticVoid
             ITelemetrySender sender = new HttpTelemetrySender();
             var here = Application.isEditor ? "editor" : "player";
 #endif
-            running.telemetry = new Telemetry(to, environment, surface ?? here, version, sender);
+            running.telemetry = new Telemetry(to, environment, surface ?? here, Application.version, sender);
             running.telemetry.Ending += running.Levels;
             running.collections = GC.CollectionCount(0);
             running.wall.Start();

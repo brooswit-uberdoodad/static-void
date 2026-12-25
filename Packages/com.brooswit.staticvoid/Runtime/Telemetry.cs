@@ -140,11 +140,14 @@ namespace StaticVoid
             now = clock ?? (() => DateTime.UtcNow);
             since = now();
             resource = "{\"attributes\":[" + Attribute("service.name", "static-void") + "," + Attribute("service.version", Version(version)) + "," +
-                Attribute("deployment.environment.name", Version(environment)) + "," + Attribute("static_void.surface", Version(surface)) + "]}";
+                Attribute("deployment.environment.name", One(environment, "local", "development", "staging", "production")) + "," +
+                Attribute("static_void.surface", One(surface, "webgl", "desktop", "player", "editor")) + "]}";
         }
         static string Attribute(string key, string value) => "{\"key\":\"" + key + "\",\"value\":{\"stringValue\":\"" + value + "\"}}";
-        /// A build's name as a label: nothing that could hold a path or a sentence.
-        static string Version(string text) => text != null && Regex.IsMatch(text, @"^[0-9A-Za-z.+-]{1,64}\z") ? text : "unknown";
+        /// The same as in wire.cjs: a version is numbers only, like 1.4.2 or 1.4.2-rc.1,
+        /// and any other word is one of ours, so no text of a game's has a way out.
+        static string Version(string text) => text != null && Regex.IsMatch(text, @"^[0-9]{1,4}(?:\.[0-9]{1,4}){1,2}(?:-(?:alpha|beta|preview|rc)\.[0-9]{1,3})?\z") ? text : "unknown";
+        static string One(string text, params string[] known) => Array.IndexOf(known, text) >= 0 ? text : "unknown";
 
         public void Record(Probe what, double value)
         {

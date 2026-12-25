@@ -2,7 +2,9 @@
 // The figures and how they travel: every metric there is, ten second windows of
 // them, and OTLP/HTTP JSON in and out (opentelemetry.io, "OTLP specification").
 // What comes in is never passed on as it came: read() takes the numbers it knows
-// and leaves the rest, so a path, a name or a token has no way through.
+// and leaves the rest. Every word that goes on is one of ours or of the
+// collector's owner, never the sender's, so no text of theirs has a way through.
+const {environments} = require('./settings.cjs')
 
 // Upper edges of the buckets, in the metric's own unit (Bounds in Telemetry.cs).
 const BOUNDS = [.1, .25, .5, 1, 2, 4, 6, 8, 10, 12, 14, 17, 20, 25, 34, 50, 75, 100, 150, 250, 500, 1000, 2500, 10000]
@@ -30,7 +32,10 @@ const server = {
 const metrics = {...client, ...server}
 const surfaces = ['webgl', 'desktop', 'player', 'editor']
 const MOST = 100_000 // samples of one metric a client keeps in a window
-const label = text => typeof text === 'string' && /^[0-9A-Za-z.+-]{1,64}$/.test(text) ? text : 'unknown'
+const UNKNOWN = 'unknown' // stands for every word that isn't known
+const one = (text, known) => known.find(k => k === text) ?? UNKNOWN
+/** Numbers only, like 1.4, 1.4.2 or 1.4.2-rc.1: no room for a name, a token or an address. */
+const isVersion = text => typeof text === 'string' && /^[0-9]{1,4}(?:\.[0-9]{1,4}){1,2}(?:-(?:alpha|beta|preview|rc)\.[0-9]{1,3})?$/.test(text)
 
 /** A window: series by name, and by reducer for the server's. */
 const keyOf = (name, reducer) => reducer ? `${name}|${reducer}` : name
@@ -65,8 +70,8 @@ const attribute = (key, stringValue) => ({key, value: {stringValue}})
 function write(groups, from, to, extra = []) {
   const span = {startTimeUnixNano: `${Math.round(from)}000000`, timeUnixNano: `${Math.round(to)}000000`}
   return JSON.stringify({resourceMetrics: groups.filter(g => g.series.size).map(g => ({
-    resource: {attributes: [attribute('service.name', 'static-void'), attribute('service.version', label(g.version)),
-      attribute('deployment.environment.name', label(g.environment)), attribute('static_void.surface', label(g.surface)), ...extra]},
+    resource: {attributes: [attribute('service.name', 'static-void'), attribute('service.version', isVersion(g.version) ? g.version : UNKNOWN),
+      attribute('deployment.environment.name', one(g.environment, ['local', ...environments])), attribute('static_void.surface', one(g.surface, [...surfaces, 'server'])), ...extra]},
     scopeMetrics: [{scope: {name: 'static-void'}, metrics: byName(g.series).map(([name, all]) => {
       const m = metrics[name], point = s => ({...span, ...(s.reducer ? {attributes: [attribute('reducer', s.reducer)]} : {}),
         ...(s.buckets ? {count: `${s.count}`, sum: s.sum, ...(s.min === undefined ? {} : {min: s.min, max: s.max}),
@@ -87,8 +92,9 @@ const whole = v => { const n = typeof v === 'string' && /^[0-9]{1,15}$/.test(v) 
 const amount = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 const list = v => Array.isArray(v) ? v : []
 /** What a client's batch says that we know: {groups, ignored}, or undefined if it isn't one.
+ * versions are the builds the collector's owner listed; any other is 'unknown', whatever it looks like.
  * ignored counts the metrics left out, without their names. */
-function read(body) {
+function read(body, versions = []) {
   if (!Array.isArray(body?.resourceMetrics) || body.resourceMetrics.length > 8) return undefined
   const groups = []
   let ignored = 0
@@ -101,7 +107,7 @@ function read(body) {
       const s = known && !series.has(m.name) ? seriesOf(m, known) : undefined
       s ? series.set(m.name, s) : ignored++
     }
-    groups.push({surface, version: label(said('service.version')), environment: said('deployment.environment.name'), series})
+    groups.push({surface, version: one(said('service.version'), versions), environment: said('deployment.environment.name'), series})
   }
   return {groups, ignored}
 }
@@ -134,4 +140,4 @@ function percentile(s, share) {
   return s.max ?? bounds.at(-1)
 }
 
-module.exports = {BOUNDS, MOST, client, server, metrics, surfaces, keyOf, put, merge, write, read, percentile, label}
+module.exports = {BOUNDS, MOST, client, server, metrics, surfaces, keyOf, put, merge, write, read, percentile, isVersion, UNKNOWN}

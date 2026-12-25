@@ -25,7 +25,9 @@ STATIC_VOID_TELEMETRY=local ./the-game                         # a desktop app, 
 
 `--scrape` adds the world server on this computer: reducers, ticks and ping.
 `--report FILE` keeps the report in a file too, and
-`node telemetry/collector.cjs report FILE` prints one.
+`node telemetry/collector.cjs report FILE` prints one. `--version 1.4.2`, up to
+eight times, names the builds to tell apart; figures of any other count under
+`unknown`.
 
 In a browser there is no environment, so say it in that page's console and reload:
 
@@ -65,10 +67,21 @@ twice, in `Telemetry.cs` and `settings.cjs`, and `cases.json` holds both to them
 | `sv.editor.mount`, `.load`, `.validate`, `.save`, `.preview` | The editor's, below |
 | `sv.telemetry.skipped`, `.dropped` | Samples and batches that were let go |
 
-Every batch also has the build's version, one of `webgl`, `desktop`, `player`,
-`editor` or `server`, and the environment. Reducers go by name, and only by
-the names in `network/world/index.ts`. The collector takes these numbers out of
-a batch and writes a new one, so nothing else in it gets any further.
+Four words go with the numbers, and each comes from a closed list, never from
+what a program sent:
+
+- the build's version, only if the collector was started with that `--version`.
+  Any other is `unknown`, however much it looks like one. It has to be numbers,
+  like `1.4.2` or `1.4.2-rc.1`; a program sends nothing else to begin with.
+- one of `webgl`, `desktop`, `player`, `editor` or `server`. A batch that says
+  anything else is refused.
+- the environment, the collector's own. A batch of another is refused.
+- a reducer's name, only from `network/world/index.ts`, and only as the world
+  server on this computer counts them.
+
+The collector takes the numbers it knows out of a batch and writes a new one, so
+nothing else in it gets any further. The numbers themselves are taken as they
+are: a program that means to can still send wrong ones.
 
 A reducer in SpacetimeDB can't make requests, only its procedures can, and the
 time it is given stands still while it runs. So the module is as it was, and its
@@ -115,7 +128,7 @@ environment the figures go to, and must never be in a client or a game's files.
 ```sh
 export STATIC_VOID_TELEMETRY_APPROVED=performance-only
 export STATIC_VOID_TELEMETRY_KEY=…                 # from a secret store, never a file in a repository
-node telemetry/collector.cjs --forward us --environment staging --scrape http://127.0.0.1:3000
+node telemetry/collector.cjs --forward us --environment staging --version 1.4.2 --scrape http://127.0.0.1:3000
 ```
 
 Then `STATIC_VOID_TELEMETRY=personal` in the clients, with the same environment.
@@ -134,7 +147,8 @@ account's owner:
 4. Somewhere to run the collector. On the computer that plays, nothing more is
    needed. For figures from other people's browsers it needs HTTPS in front, a
    limit on who may post, and their consent. None of that is here. A stock
-   OpenTelemetry Collector can take its place.
+   OpenTelemetry Collector passes on whatever it is sent, so it can't take this
+   one's place unless it is set up to drop all that isn't listed above.
 5. One run with each of the three environments, and a look that
    `sv.frame.time` arrives in the right one and in no other. That also settles
    what the documentation leaves open: that they take OTLP as JSON, and
