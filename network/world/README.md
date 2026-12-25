@@ -3303,6 +3303,9 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **For sale is only a spare one**: a home that is whole and nobody's, that nobody has a bed, grows up or keeps anything in, with no goods or gear of
   the town's there or meant for it. Nor while somebody is on the way to a job there or has a set put by for one, as in a room saved when that house
   still had jobs: it is sold once both are done with. A home once bought gives nobody of the town a job either, whatever a later build makes of it.
+  It stays private in any later build, also one that says such a house takes loads, grows, makes or sells something: nobody of the town
+  puts anything down there, takes anything up, picks, works or learns there, the town counts nothing in it as its own, and plans on other
+  buildings for all that. Only the walls are still the town's to mend. The houses nobody bought are what that build says.
   And only while the beds in the town's other whole buildings are enough (`bedsNeeded`): one for everybody who lives there or is on the way, and one
   more for each place at a job that nobody has and nobody without a job can take. So seven who fight with no number of places and seven places nobody
   has are fourteen beds. Places nobody can ever come to keep none free. A job with no number of places keeps no bed free, but a town with one goes on raising people
