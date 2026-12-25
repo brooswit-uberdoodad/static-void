@@ -97,7 +97,11 @@ export type Intent =
   | {act:'use', slot:number, item?:bigint, ax:number, ay:number, az:number}
   /** Deal with a shopkeeper or a fence within reach (stalls.ts): so many of
    * something bought or sold, at a price no worse than this. */
-  | {act:'trade', trader:string, what:string, side:'buy' | 'sell', n:number, gold:number};
+  | {act:'trade', trader:string, what:string, side:'buy' | 'sell', n:number, gold:number}
+  /** Put one of its items away in the home it stands in, if it may use what is in there (residence.ts). work: that building's key. */
+  | {act:'keep', item:bigint, work:string}
+  /** Take something of its own back out of the home it stands in, into the backpack. */
+  | {act:'fetch', item:bigint};
 
 /** What one of a town's people puts their hands to (townsfolk.ts): place or
  * mend a block of its town's (or take it out again, to get past), cut a tree,

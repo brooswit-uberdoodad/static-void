@@ -119,6 +119,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-worn.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-pay.test.cjs
 # Gear of their own that they don't wear goes to the town's fence, for what anybody gets for it.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-sells.test.cjs
+# And what they don't sell to their own home: by their own bed, theirs alone, brought along, and on the floor there once they are gone.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-keeps.test.cjs
 # Masters: one of a trade in a building, chosen, walked to and replaced; and a worker who takes over a shop.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters-turns.test.cjs

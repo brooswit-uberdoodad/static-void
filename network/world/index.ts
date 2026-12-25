@@ -11,7 +11,7 @@ import {callings, conjured as conjurable, size, maxPlayers, windowFor, reconcile
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {asideFor, fenceOf, giveBack, piecesOf, shelve} from './holdings';
+import {asideFor, awayOf, fenceOf, giveBack, homeFor, piecesOf, shelve} from './holdings';
 import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
@@ -1526,6 +1526,8 @@ function dropNpc(ctx:Context, key:string) {
   ctx.db.npc.key.delete(key);
   ctx.db.home.key.delete(key); // also of one with no body left
   if (Number(ctx.db.homeOwner.count())) for (const r of [...ctx.db.homeOwner.iter()]) if (r.owner===npcKey(key)) ctx.db.homeOwner.key.delete(r.key);
+  // What they had put away at home is on the floor there now, for whoever comes by.
+  if (itemsOn && towns?.folk) for (const i of piecesOf(ctx, homeFor(npcKey(key)))) lay(ctx, i.id, i.roomId, i);
   calm(ctx, npcKey(key));
   ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
   const body = ctx.db.npcBody.key.find(key);
@@ -2988,6 +2990,8 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
   else if (intent.act === 'work') people.work(ctx, c, intent.task, scene);
   else if (intent.act === 'use') return use.use(ctx, c, intent.slot, intent, scene, intent.item);
   else if (intent.act === 'trade') trade(ctx, c, intent, scene);
+  else if (intent.act === 'keep') keep(ctx, c, intent.item, intent.work);
+  else if (intent.act === 'fetch') fetch(ctx, c, intent.item);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
 
@@ -3326,6 +3330,28 @@ function drop(ctx:Context, c:Actor, id:bigint) {
   lay(ctx, id, c.roomId, spot(c));
   rearmed(ctx, c, was);
   handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
+}
+
+// Put one of its items away at home: the very same one, theirs still, and nobody else's to take or to count (holdings.ts homeFor). Only in a
+// home it may use what is in (residence.ts), standing in there, and no more in one than a backpack holds. Of one of the server's people only
+// what is their own; what somebody was only handed is nobody's to keep (as in trade).
+function keep(ctx:Context, c:Actor, id:bigint, work:string) {
+  const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined, owner = homeFor(c.key);
+  if (!it || it.owner !== carrierOf(c) || c.kind === 'npc' && !isKept(it.slot) || ctx.db.issued.id.find(id)) return;
+  if (!people.uses(ctx, c, work) || piecesOf(ctx, owner).filter(i=>i.slot===work).length >= backpack) return;
+  const was = readied(ctx, c), had = inHands(ctx, c), {x, z} = spot(c);
+  putItem(ctx, {...it, roomId:c.roomId, owner, slot:work, scope:awayOf(owner), x, z});
+  rearmed(ctx, c, was);
+  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
+}
+// And back out of there into its backpack, if there is a place. Its own it gets back also where it lives no more, and out of ruins.
+function fetch(ctx:Context, c:Actor, id:bigint) {
+  const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined, owner = carrierOf(c);
+  if (!it || it.owner !== homeFor(c.key) || !people.standsIn(ctx, c, it.slot)) return;
+  const slot = (c.kind === 'npc' ? keepPack : freePack)(carried(ctx, owner), backpack);
+  if (!slot) return;
+  putItem(ctx, {...it, roomId:c.roomId, owner, slot, scope:scopeFor(owner, slot, c.roomId), x:0, z:0});
+  handled(ctx, c.key, inHands(ctx, c), {kind:'move', item:it.def, other:'', hidden:false});
 }
 
 // The melee weapons it swings, which ones they are and their arcs, '' with none: an item change
@@ -5615,6 +5641,14 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
     const line = at && lines(defs, at, {goods, gold:0, room:true}).find(l=>l.side === 'sell' && !l.why && typeof takeUp(defs, at, all, backpack, {what:l.what, side:'sell', n:1, gold:l.gold}) !== 'string');
     return line && {id:naming(line.what)!.id!, what:line.what, gold:line.gold};
   },
+  spare(ctx, c) {
+    // Of their own places in it half are for what they may yet sell, and for their gold. What they use up stays with them.
+    const all = itemsOn ? theirs(ctx, c).filter(i=>i.id) : [], most = backpack - FINDS >> 1;
+    const gear = all.filter(i=>!i.amount && !catalog.has(i.def) && !ctx.db.issued.id.find(i.id)), sells = gear.filter(i=>stacksOn && defs[i.def]?.price);
+    const never = gear.filter(i=>!sells.includes(i)), held = all.length - never.length;
+    return {over:[...never, ...sells.slice(0, Math.max(0, held - most))].map(i=>i.id), room:Math.max(0, most - all.length), holds:backpack};
+  },
+  lay:(ctx, id, roomId, at) => itemsOn && lay(ctx, id, roomId, at),
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),
