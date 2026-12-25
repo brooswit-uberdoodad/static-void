@@ -3836,8 +3836,8 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
     putItem(ctx, {...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
   }
   rearmed(ctx, me, was);
-  // What is only in the backpack is nobody else's to know.
-  handled(ctx, me.key, had, {kind, item:it.def, other, hidden:it.slot.startsWith('pack:') && to.startsWith('pack:')});
+  // What never leaves the backpack and the quick slots is nobody else's to know.
+  handled(ctx, me.key, had, {kind, item:it.def, other, hidden:isPrivate(it.slot) && isPrivate(to)});
 });
 
 // Sender-scoped: of how many units each item I am shown is, for those that are some of a resource: in my room, and in my backpack.
