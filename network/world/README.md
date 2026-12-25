@@ -1356,6 +1356,11 @@ alone, and everything gone and told again over a room change or a lost connectio
   carries them from there: whoever falls lands on it, and whoever still rises
   goes on up from it. Where there is no room for the body over it they stop
   short. `rising-ground.test.cjs` checks it.
+* Low overhangs (`walk.ts` `bows`): a body leans over the cells beside it, so
+  open land that goes up can carry its head into something that hangs there. On
+  foot and in the air it stops where its head still fits, and can slide along
+  or go back. A door with room to stand in is gone in at as before, and nobody
+  is held by what they are in already. `low-overhang.test.cjs` checks it.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is
   at most 2 cells over its feet, its hands are free (no weapon drawn; the

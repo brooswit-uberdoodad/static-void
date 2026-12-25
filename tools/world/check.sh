@@ -41,6 +41,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ledge.test.cjs "$out/ledge-
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stepdown.test.cjs "$out/stepdown-cases.txt"
 # In the air over open land that rises beside something built: they come down on it, and never go under it.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/rising-ground.test.cjs "$out/rising-cases.txt"
+# Open land that goes up beneath something that hangs over it: nobody's head goes in, on foot or in the air.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/low-overhang.test.cjs "$out/low-cases.txt"
 # Leaping off a climb or a hang
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/holdleap.test.cjs "$out/holdleap-cases.txt"
 # Crouching, which is for the ground alone: the air the same with the key held, off edges and roofs, hangs, heads, players and NPCs.
@@ -240,7 +242,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt" "$out/ways-cases.txt" "$out/rising-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt" "$out/ways-cases.txt" "$out/rising-cases.txt" "$out/low-cases.txt"
 # What a stroke of gathering is for: the client's pick is the server's, on the rule's own cases and on strokes in a real room.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/AimCheck.exe" \
   tools/world/AimCheck.cs "$rt/StaticVoidAim.cs" "$rt/StaticVoidWalk.cs"
