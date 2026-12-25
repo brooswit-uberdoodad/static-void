@@ -61,19 +61,22 @@ function begun({load}, seed, index = 0) {
 }
 
 // ---- What asking takes ----
-// A layout found at the first try takes no turn of its own, so what follows comes when it always did. Any more go one a turn, and
-// one that comes to nothing ends the turn too.
+// Each try for a layout takes a turn, and so does the first: for a large plan one alone may take most of a second. Only one floor
+// of a few tiles, laid out in no time, has its first in the same turn, so what follows comes when it always did.
 {
-  const t = load('towns'), {towns: def, shapeOf} = load('survey'), {blueprint} = load('mason'), at = Array(65).fill(0)
-  for (const structure of ['farm', 'barracks', 'tight', 'never']) for (let seed = 100; seed < 112; seed++) {
+  const t = load('towns'), {towns: def, shapeOf} = load('survey'), {blueprint} = load('mason'), at = {}
+  const shed = {...def.structures.farm, levels: def.structures.farm.levels.map(l => ({...l, rooms: ['granary', 'stores']}))}, wide = {...def.structures.farm, width: 3}
+  Object.assign(def.structures, {shed, wide})
+  for (const structure of ['farm', 'shed', 'wide', 'barracks', 'tight', 'never']) for (let seed = 100; seed < 112; seed++) {
     const plan = def.structures[structure], door = t.doorway(plan), openings = plan.openings.map((o, i) => i ? o : {...o, at: door})
-    let tries = 0, turns = 0, step; while (tries < 64 && !blueprint(def.tilesets.town, {...plan, openings}, seed, shapeOf, tries + 1)) tries++
+    let tries = 1, turns = 0, step; while (tries <= 64 && !blueprint(def.tilesets.town, {...plan, openings}, seed, shapeOf, tries)) tries++
     const asked = t.seekingStands(def, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns: 0, door}, shapeOf)
     while (!(step = asked.next()).done) { assert.equal(step.value, -3000); turns++ }
-    assert.equal(step.value, tries < 64); assert.equal(turns, tries, structure + ' ' + seed); at[tries]++
+    const slight = plan.levels.length === 1 && plan.width * plan.depth <= 4, found = tries <= 64
+    assert.equal(step.value, found); assert.equal(turns, !found ? 64 : slight ? tries - 1 : tries, structure + ' ' + seed); (at[structure] ??= []).push(found ? tries : 0)
   }
-  assert.ok(at[0] >= 12 && at[64] >= 12 && 48 - at[0] - at[64] > 2, 'some of each: ' + at)
-  console.log('PASS a layout found at once takes no turn (' + at[0] + ' of 48), any other takes one for each try before it')
+  assert.ok(at.farm.every(n => n === 1), 'a farm is there at once'); assert.ok(at.shed.some(n => n !== 1) && at.wide.every(n => n) && at.tight.some(n => n > 1) && at.never.every(n => !n), 'some of each: ' + JSON.stringify(at))
+  console.log('PASS every try for a layout takes a turn, but for the first of one floor of a few tiles')
 }
 
 // ---- 2. A town goes on without what there is no place for, and nothing is spent on it ----

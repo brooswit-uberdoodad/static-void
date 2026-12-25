@@ -1355,18 +1355,19 @@ export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: 
 export function* seekingStands(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Seeking<boolean> {
   const asked = seekingLayout(def, town, work, shapeOf, true);
   let step = asked.next();
-  // Most plain plans have one at the first try, which is then all it takes: such a building goes up no turn later than it did before anybody asked.
-  const free = !step.done && !strict(def, work.structure);
+  // One floor of a few tiles is laid out in a few milliseconds, mostly at the first try. That takes no turn of its own, so such a
+  // building goes up no later than it did before anybody asked. Any larger one waits its turn from the first try on: that may take a second.
+  const free = !step.done && slight(def, work.structure);
   if (free) step = asked.next();
   while (!step.done) { yield step.value; step = asked.next(); }
   const made = step.value, stands = !!made && (made.checked || supportsBlueprint(def, town, made.blueprint, shapeOf));
   if (free && !stands) yield -3000; // but never two in one turn that come to nothing
   return stands;
 }
-/** Whether only a layout that stands will do for a building out in the country: one with a cellar, a level smaller than what it stands on, or a smaller one instead of another. */
-const strict = (def: TownsDef, structure: string): boolean => {
-  const plan = def.structures[structure];
-  return !!plan.basement || plan.levels.some(l => l.footprints) || Object.values(def.compactStructures ?? {}).includes(structure);
+/** Whether trying a layout of a plan costs next to nothing: one floor of at most four tiles, with nothing below it. */
+const slight = (def: TownsDef, structure: string): boolean => {
+  const {width, depth, basement, levels} = def.structures[structure];
+  return levels.length === 1 && !levels[0].footprints && !basement && width * depth <= 4 && !Object.values(def.compactStructures ?? {}).includes(structure);
 };
 /** Whether finding a plan's layout may take a great many tries: a cellar, a level smaller than what it stands on, or rooms it must have on more than one. */
 export const intricate = (plan: StructurePlan): boolean => !!plan.basement || plan.levels.some(l => l.footprints) || plan.levels.filter(l => l.rooms?.length).length > 1;
