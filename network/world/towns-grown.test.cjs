@@ -9,7 +9,11 @@
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-grown.test.cjs [alpha|beta]
 'use strict'
 const assert = require('node:assert/strict')
-const homes = require('./fixtures/homes.cjs'), quiet = p => { p.towns.raid = {size: 2, first: 36000, for: 200} }
+const homes = require('./fixtures/homes.cjs'), quiet = p => {
+  p.towns.raid = {size: 2, first: 36000, for: 200}
+  // Enough stone for the ring wall and for all that is knocked down to be put up again: what lies there never comes back.
+  for (const d of p.towns.deposits) if (d.resource === 'stone') d.each = 1000
+}
 const given = {gather: true, coast: true, outposts: true, change: quiet}
 const {towns, check, open, out} = homes({...given, grows: true})
 const {hallAt, pieceOf} = require(out + '/check/country.js'), {isStreet, rowsOf} = require(out + '/check/streets.js'), {unpackBlocks} = require(out + '/check/masonry.js')

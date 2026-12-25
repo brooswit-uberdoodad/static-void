@@ -10,7 +10,7 @@
 const assert = require('node:assert/strict')
 const MEALS = 8
 const stage = meals => require('./fixtures/homes.cjs')({change: p => {
-  p.towns.order = ['hall', 'farm', 'house', 'farm', 'house']; p.towns.raid.first = 36_000
+  p.towns.order = ['hall', 'farm', 'house', 'farm', 'house']; p.towns.raid.first = 36_000; p.towns.workers = 10
   p.towns.start = {...p.towns.start, gold: 2000, wood: 1000, built: 6, workers: 4}
   if (meals) p.towns.folk.meals = meals
 }})

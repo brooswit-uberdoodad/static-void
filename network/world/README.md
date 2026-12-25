@@ -3063,7 +3063,7 @@ role and `at`, taken `from` that very unit:
 `towns-riding-masters.test.cjs` does for riders, pilots and escorts.
 `towns-masters-turns.test.cjs` does with a turn for the shops (`folk.shops`) and without.
 
-`raises` tells a home when to raise one more: a bed free, nobody much without a job, and
+`raises` tells a home when to raise one more: a bed free, a job for them (`employs` counts those), nobody much without one, and
 food for it, with the next one's food kept by once there are two workers, so that a town
 that loses everybody can start again. `jobs.test.cjs` checks all of it.
 
@@ -3082,8 +3082,15 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 ```
 
 - `homes` is how many have a bed there, where its rooms have no beds to walk up to (below).
-  While there are more beds than people, each home raises one at a time for the price of the
+  While there are more beds than people, and more jobs, each home raises one at a time for the price of the
   unit with the role `folk`, which is food.
+- **No more people than jobs.** A town has as many jobs as the buildings it uses have `places`, `jobs` of a building included, with
+  workers up to `workers` and one master for each building that has them, and what its outposts have places for, also one that is
+  still being built. A job whose `needs` don't stand isn't counted, nor
+  one nobody can come to: guards taken `from` the militia need two places for militia, since the last one stays (`attainable`
+  in `steps.ts`). Whoever has such a job already keeps it, and counts besides. **One with no `places` has no end**: while such a building
+  stands, only beds, food and `idle` hold a town back, so a game that wants its soldiers counted gives them a number. Whoever lives
+  there already stays, in a saved town with more people than jobs too, and nobody new comes until a job has no one for it.
 - `grows` is a field: `each` food at a time, ripe again `again` seconds after it was
   picked bare. A worker goes to the `room` it names (the middle if none), picks it a
   `bite` at a time and carries it home. Something to eat comes before other work while
@@ -3206,6 +3213,7 @@ down before they are in there, on its floor.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
+`towns-people-jobs.test.cjs` gives a town of five jobs twice the beds: it stops at five, and one saved with more keeps them all.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
@@ -3245,7 +3253,7 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   goes for a town with nobody left to work too, and `relief` doesn't change it: with all its beds taken by others it waits until one is free.
   One that has lost everybody, and its hall down to the last bed, is gone.
   If the bed is gone by the time they would come, they wait, paid for once, and come when there is one again.
-- **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
+- **A new town** in a game with beds in any room starts with no more people than its hall has beds and it has jobs, however many `start.workers` and
   `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
   raised as beds come. Put a building with beds early in the towns' `order`, because until it stands the town works with
   those few. A game with no beds has all of them there on the first day, as ever.
@@ -3464,7 +3472,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   beds for them, so the town keeps as many people at home as before. Workers there gather what is near it and mend
   it. Militia and guards stand by its door and see off whoever comes at it. A raid may go for an outpost in place of the town, turn about.
 - **Kept for it.** Its places open only once it stands. From the day it is begun, a town that has enough ready for a raid
-  (`raid.size`) takes on no more who go on raids while its people without a job, and the beds it has free, are only as many as the
+  (`raid.size`) takes on no more who go on raids while its people without a job, and those it can still raise, are only as many as the
   places of `jobs` that are open there or will be. Those are counted up to the last fence or custodian in `jobs`, as they are filled in that
   order; an outpost whose `jobs` have neither keeps nobody. Workers, militia, guards and all others are taken on as ever. It counts anew each turn: called off,
   in ruins or with its places filled, an outpost keeps nobody. Nobody is raised for it without a bed or food, and nobody loses a job for it. `towns-held.test.cjs` checks it.
