@@ -776,7 +776,7 @@ export function townsfolk(h: Hooks) {
     const known = new Map<string, boolean>(), many: Count = {}, first = new Set<string>();
     const waited = (i: typeof lies[number]): boolean => { const k = i.slot + ' ' + i.def; let is = known.get(k); if (is === undefined) known.set(k, is = awaited(ctx, town, i)); return is; };
     for (const i of lies) many[i.slot] = (many[i.slot] ?? 0) + 1;
-    const due = lies.find(waited), to = (due ?? lies.reduce<typeof due>((best, i) => best && many[best.slot] >= many[i.slot] ? best : i, undefined))?.slot;
+    const due = lies.find(waited), to = (due ?? lies.reduce<typeof lies[number] | undefined>((best, i) => best && many[best.slot] >= many[i.slot] ? best : i, undefined))?.slot;
     const goes = lies.filter(i => i.slot === to).map(i => { const late = !waited(i) ? 2 : first.has(i.def) ? 1 : 0; first.add(i.def); return {i, late}; });
     return {to, due: !!due, load: goes.sort((p, q) => p.late - q.late).slice(0, FINDS).map(g => g.i)};
   }
