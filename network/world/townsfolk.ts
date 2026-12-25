@@ -4001,8 +4001,10 @@ export function townsfolk(h: Hooks) {
     const {t, here, town} = m, b = h.characterOf(t.ctx, m.c.key)!.body!, over = t.scene.over!;
     if (inArms(m.unit.role) || t.spent.looked >= LOOKS) return false;
     const post = here.outposts?.find(o => !isStreet(o.name) && roundOut(o, 0)(cellOf(b.x), cellOf(b.z)));
-    const from = startOf(t, b, m.c.key), out = [doorOf(here, post ? hallAt(post.n) : 0)];
-    const look: Search = {close: 3, budget: 12000, greed: 2, inside: post ? roundOut(post, 20) : insideTown(here), spent: t.spent};
+    const from = startOf(t, b, m.c.key), work = post ? hallAt(post.n) : hallWork(here), out = [doorOf(here, work)];
+    // Before the door, that is: whoever is right behind it may be shut in all the same.
+    const outside = (n: Node) => far(n, out[0]) <= 3 && Math.abs(n.y - out[0].y) <= 2.2 && !here.worksAt(n.x, n.z).includes(work);
+    const look: Search = {done: outside, budget: 12000, greed: 2, inside: post ? roundOut(post, 20) : insideTown(here), spent: t.spent};
     const ground = groundFor(t, m.c), way = findPath(ground, from, out, look);
     // Through: off by it before the hole is mended, not back to work inside.
     if (way) return m.f.job === 'out' && way.length > 0 && route(m, out, look, 'out', '') === 'found';
@@ -4036,7 +4038,7 @@ export function townsfolk(h: Hooks) {
     }
     // It may be more than they reach from here, footings or the wall behind a rack: on through what is out by now, to the next of it.
     const shut = past.findIndex(at => kept(at.x, at.z));
-    return shut > 0 && route(m, [past[shut - 1]], {...look, close: 0}, 'out', '') === 'found';
+    return shut > 0 && route(m, [past[shut - 1]], {...look, done: undefined}, 'out', '') === 'found';
   }
 
   // ---- Workers ----
