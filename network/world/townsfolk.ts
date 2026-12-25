@@ -4546,6 +4546,8 @@ export function townsfolk(h: Hooks) {
         return n + (held?.resource === what && !kind(claimOf(ctx.db.folk.key.find(o.key)!)) ? held.amount : 0);
       }, 0)};
     };
+    /** What the others have of that with them, on the way home. */
+    const inHand = (what: 'gold' | 'wood') => t.folk.reduce((n, o) => n + (o.town === town.key && o.key !== f.key ? ctx.db.folk.key.find(o.key)?.[what] ?? 0 : 0), 0);
     // Nor is what that takes left lying until everything is built: a few of them fetch what there is too little of.
     if (def.folk && !post && carrying < def.load && busy('deposit') < Math.max(1, crew >> 2)) {
       const {first} = makesOf(t, town);
@@ -4580,10 +4582,7 @@ export function townsfolk(h: Hooks) {
           const {at, carried} = fetched(what);
           if (needs[what] + further[what] > has.town[what] + carried + at * def.load && go(deposits(what).slice(0, 6))) return;
         }
-        if (want.left.wood && carrying === load.wood && !busy('tree')) {
-          const carried = t.folk.reduce((n, o) => n + (o.town === town.key && o.key !== f.key ? o.wood : 0), 0);
-          if (needs.wood + further.wood > has.town.wood + carried && fell()) return;
-        }
+        if (want.left.wood && carrying === load.wood && !busy('tree') && needs.wood + further.wood > has.town.wood + inHand('wood') && fell()) return;
       }
       if (!w.finished && !want.blocks.length) awaits ??= OTHERS.some(what => { if (!want.left[what] || has.town[what]) return false; const {at, carried} = fetched(what); return at + carried > 0; }) ? w : undefined;
       // Enough in stock to be worth the walk, or to finish it; and somebody
@@ -4699,20 +4698,25 @@ export function townsfolk(h: Hooks) {
     // rather than making a long trip for surplus. So too if all that is missing
     // is on its way, or is something nobody here could go for just now: more
     // wood is no help with that. Do not wait when all builders found no route
-    // or either of the two is genuinely short. While there would be less than
-    // a load of one of them left once this is up, one goes for that: whoever is
-    // hired then, and whatever is begun, would wait for it. Who works at an
-    // outpost leaves that to the others.
+    // or either of the two is genuinely short. As many go as it takes to have
+    // enough of both until this is up, counting all that is on its way. While
+    // there would be less than a load of one of them left then, one goes for
+    // that, unless somebody is out for it already: whoever is hired next, and
+    // whatever is begun, would wait for it. With no tree to be had it is the
+    // gold. Who works at an outpost leaves that to the others.
     const working = unbuilt.find(w => busy('block', w.key) > 0) ?? awaits;
     const waits = working && !carrying && digs >= 1 && cuts >= 1;
-    const bare = (what: Resource, job: string) => has.town[what] + busy(job) * def.load < needs[what] + further[what] + def.load;
-    const next = !waits ? undefined : post ? 'none' : bare('wood', 'tree') ? 'tree' : bare('gold', 'mine') ? 'mine' : 'none';
-    if (next === 'none') { rest(m, working!); return; }
+    const bare = (what: 'gold' | 'wood', job: string) => {
+      const over = has.town[what] + inHand(what) + busy(job) * def.load - needs[what] - further[what];
+      return over < 0 || over < def.load && !busy(job);
+    };
+    const spare = post ? [] : [...bare('wood', 'tree') ? ['tree'] : [], ...bare('gold', 'mine') ? ['mine'] : []];
+    if (waits && !spare.length) { rest(m, working); return; }
     // Through a gate on the way to one of them they go on with that.
     // Who works at an outpost digs only where that is the nearest place to bring it.
     const pit = here.site.mine, about = post && storesOf(ctx, town, here, {gold: 1}).sort((p, q) => Math.hypot(p.x - pit.x, p.z - pit.z) - Math.hypot(q.x - pit.x, q.z - pit.z)).slice(0, 1).some(s => centreOf(here, s.work) === post);
     const dig = post && !about ? false : f.job === 'gate' && ['mine', 'tree'].includes(own.job) ? own.job === 'mine' : digs < cuts || (digs === cuts && !!(share(f.key) & 1));
-    for (const job of carrying >= def.load ? [] : next ? [next] : dig ? ['mine', 'tree'] : ['tree', 'mine']) {
+    for (const job of carrying >= def.load ? [] : waits ? spare : dig ? ['mine', 'tree'] : ['tree', 'mine']) {
       if (job === 'mine') {
         const {x, z} = here.site.mine;
         if (!row.ore || shut('mine')) continue;
