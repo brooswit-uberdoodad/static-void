@@ -120,27 +120,38 @@ static class AppCheck
     {
         string root = Path.GetFullPath(args[0]).TrimEnd('/'), game = Path.GetFileName(root);
         if (args.Length > 2) pictures = args[2];
-        var host = Process.Start(new ProcessStartInfo("node", "project/host.cjs \"" + root + "\" --copy \"" + args[1] + "\"") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true });
-        try
+        string home = args[1] + " home", key = null;
+        Hosted(home, "\"" + root + "\" --copy \"" + args[1] + "\"", (host, said, link) =>
         {
-            var said = new JsonText(host.StandardOutput.ReadLine() ?? throw new Exception("FAIL the host didn't start")).Root;
-            string link = said["address"].Text + "/#" + said["key"].Text;
             Strangers(said["address"].Text);
-            string key = Work(link, game, said["root"].Text);
-            Again(link, game, key, host);
-        }
-        finally { host.StandardInput.Close(); if (!host.WaitForExit(5000)) host.Kill(); }
+            key = Work(link, game, said["root"].Text);
+        });
+        Hosted(home, "", (host, said, link) => Again(link, game, key, host));
         That(ugly.Count == 0, "how it looks:\n" + string.Join("\n", ugly));
         Console.WriteLine("PASS editor app: " + checks + " checks on a copy of " + game);
         return 0;
+    }
+
+    /// home: where the host keeps what it remembers, which is not the user's own here.
+    static void Hosted(string home, string what, Action<Process, JsonNode, string> use)
+    {
+        var start = new ProcessStartInfo("node", "project/host.cjs " + what) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
+        start.EnvironmentVariables["STATIC_VOID_HOME"] = home;
+        var host = Process.Start(start);
+        try
+        {
+            var said = new JsonText(host.StandardOutput.ReadLine() ?? throw new Exception("FAIL the host didn't start")).Root;
+            use(host, said, said["address"].Text + "/#" + said["key"].Text);
+        }
+        finally { host.StandardInput.Close(); if (!host.WaitForExit(5000)) host.Kill(); }
     }
 
     /// Without the right link there is no game, and that is said.
     static void Strangers(string address)
     {
         foreach (var one in new (string link, string says)[] {
-            ("", "The editor wasn't told which game to open.*"), (address + "/", "The editor wasn't told which game to open.*"),
-            ("http://game.example:80/#key", "The editor wasn't told which game to open.*"), ("https://127.0.0.1/#key", "The editor wasn't told which game to open.*"),
+            ("", "This window wasn't told where the program is that has the games' files.*"), (address + "/", "This window wasn't told where the program is that has the games' files.*"),
+            ("http://game.example:80/#key", "This window wasn't told where the program is that has the games' files.*"), ("https://127.0.0.1/#key", "This window wasn't told where the program is that has the games' files.*"),
             (address + "/#nobody", "This is for the editor that was started with it."), ("http://127.0.0.1:9/#key", "The program that has the game's files doesn't answer.*") })
         {
             var app = Start(one.link);
@@ -228,18 +239,23 @@ static class AppCheck
         return key;
     }
 
-    /// Another window, on a screen with more dots, and the host going away.
+    /// Another day, started without a game: it is picked from the ones opened
+    /// lately. On a screen with more dots, and the host going away.
     static void Again(string link, string game, string key, Process host)
     {
         var app = Start(link);
         var p = new AppPage(app, ugly, 1.5f);
         Wait(p);
         var e = app.Screen;
+        That(e.Data == null && p.Sees("Open a game"), "it asks which game to open: " + p.All());
+        Keep(p, game, "4-start");
+        p.Press("Go on with this copy");
+        Wait(p);
         That(e.Data != null && !e.Data.Changed && e.Data.Problems().Count == 0, "it opens again, and nothing is wrong with it: " + string.Join("; ", e.Data?.Problems().Select(o => o.Text)));
         e.Go(e.Data.Find("tile", key));
         Wait(p);
         That(p.Picture.width == (int)Math.Round(p.Pane.W * 1.5) && Of(p).Any(c => (c >> 8 & 255) == 0 && c >> 16 > 100), "still pink, and as sharp as the screen");
-        Keep(p, game, "4-again");
+        Keep(p, game, "5-again");
         p.Hit(EditorKey.Find);
         p.Type("a");
         p.Hit(EditorKey.Escape);
@@ -254,7 +270,7 @@ static class AppCheck
         p.Hit(EditorKey.Save);
         Wait(p);
         That(p.Sees("The program that has the game's files doesn't answer.*") && e.Data.Changed, "without the host nothing is called saved: " + p.All());
-        Keep(p, game, "5-lost");
+        Keep(p, game, "6-lost");
         End(app);
     }
 }

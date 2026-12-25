@@ -17,7 +17,7 @@ namespace StaticVoid.Authoring
     }
 
     /// How far something is scrolled, and how far it can be.
-    public sealed class Scroll { public float At, Most; internal float Grip; }
+    public sealed class Scroll { public float At, Most; internal float Grip, Room; }
 
     /// Buttons, fields and lists, made of what a surface can do. They have
     /// names, so that a press that started on one can't end on another.
@@ -97,15 +97,44 @@ namespace StaticVoid.Authoring
             while (from < to) { int mid = (from + to + 1) / 2; if (S.Wide(text.Substring(0, mid) + "…", size, bold) <= width) from = mid; else to = mid - 1; }
             return from == 0 ? "" : text.Substring(0, from).TrimEnd() + "…";
         }
+        /// Some words and a path, of which the end is what counts where not all of it fits.
+        public string End(string words, string path, float size, float width)
+        {
+            if (S.Wide(words + path, size) <= width) return words + path;
+            int from = 0, to = path.Length;
+            while (from < to) { int mid = (from + to) / 2; if (S.Wide(words + "…" + path.Substring(mid), size) <= width) to = mid; else from = mid + 1; }
+            return words + "…" + path.Substring(from);
+        }
         public void Line(Box box, string text, float size = Look.Text, int rgb = Look.Ink, Align align = Align.Left, bool bold = false) =>
             S.Text(box, Fit(text, size, box.W, bold), size, rgb, align, bold);
         /// Text on as many lines as it needs. Gives how tall it is.
         public float Words(float x, float y, float width, string text, float size = Look.Text, int rgb = Look.Ink)
         {
+            text = Broken(text, size, width);
             float h = S.Tall(text, size, width);
             var box = new Box(x, y, width, h);
             if (Shows(box)) S.Text(box, text, size, rgb, Align.Left, false, true);
             return h;
+        }
+
+        // Words that are wider than a line, as paths are, go on in the next.
+        string Broken(string text, float size, float width)
+        {
+            if (S.Wide(text, size) <= width) return text;
+            var words = text.Split(' ');
+            for (int i = 0; i < words.Length; i++)
+            {
+                string done = "", left = words[i];
+                while (left.Length > 1 && left.IndexOf('\n') < 0 && S.Wide(left, size) > width)
+                {
+                    int from = 1, to = left.Length - 1;
+                    while (from < to) { int mid = (from + to + 1) / 2; if (S.Wide(left.Substring(0, mid), size) <= width) from = mid; else to = mid - 1; }
+                    done += left.Substring(0, from) + "\n";
+                    left = left.Substring(from);
+                }
+                words[i] = done + left;
+            }
+            return string.Join(" ", words);
         }
 
         public bool Button(string id, Box box, string text, bool enabled = true, bool main = false, bool picked = false)
@@ -202,6 +231,7 @@ namespace StaticVoid.Authoring
                 if (Drags(id)) scroll.At = (pointer.Y - scroll.Grip - box.Y) / room * far;
             }
             scroll.At = Math.Max(0, Math.Min(scroll.At, scroll.Most - box.H));
+            scroll.Room = box.H;
             Clip(box);
             return box.Y - scroll.At;
         }

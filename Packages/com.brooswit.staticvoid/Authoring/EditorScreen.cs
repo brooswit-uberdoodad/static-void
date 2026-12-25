@@ -50,21 +50,46 @@ namespace StaticVoid.Authoring
         {
             opening = true;
             failed = null;
-            var back = Record;
-            host.Open(game =>
+            host.Open(root == "" ? null : root, game =>
             {
                 opening = false;
-                Data = game.Data;
-                root = game.Root;
-                copy = game.Copy;
-                visited.Clear();
-                made = -1;
-                popup = null;
-                kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0);
-                Record = back == null ? null : Data.Find(back.Type.Id, back.Key);
-                if (Record == null && kind != null) Record = Data.Records(kind).FirstOrDefault(r => Data.Locked(r) == null) ?? Data.Records(kind).FirstOrDefault();
-                reveal = true;
+                if (game == null) Choose(); else Show(game);
             }, problem => { opening = false; failed = problem; });
+        }
+        void Show(OpenedGame game)
+        {
+            var back = Record;
+            Data = game.Data;
+            root = game.Root;
+            copy = game.Copy;
+            visited.Clear();
+            made = -1;
+            popup = null;
+            kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0);
+            Record = back == null ? null : Data.Find(back.Type.Id, back.Key);
+            if (Record == null && kind != null) Record = Data.Records(kind).FirstOrDefault(r => Data.Locked(r) == null) ?? Data.Records(kind).FirstOrDefault();
+            reveal = true;
+        }
+
+        /// While the user picks a game. The one that is open stays as it is until another is.
+        GamePicker picker;
+        void Choose()
+        {
+            C.Leave();
+            picker = new GamePicker(host, C, Data == null || failed != null ? null : Data.Name, game =>
+            {
+                picker = null;
+                failed = null;
+                // Nothing of the other game goes along, and least of all that its rules may run.
+                Record = null;
+                kind = null;
+                words = "";
+                trust = null;
+                picked = null;
+                list.At = form.At = side.At = kinds.At = 0;
+                Say("");
+                Show(game);
+            }, () => picker = null);
         }
 
         public void Say(string text, bool bad = false) { said = text; saidBad = bad; }
@@ -144,6 +169,12 @@ namespace StaticVoid.Authoring
             C.Begin(s);
             var window = new Box(0, 0, s.Width, s.Height);
             s.Fill(window, Look.Back);
+            if (picker != null)
+            {
+                picker.Draw(window, s.Key);
+                C.End();
+                return;
+            }
             if (Data == null || failed != null)
             {
                 Waiting(window);
@@ -177,7 +208,8 @@ namespace StaticVoid.Authoring
             if (failed == null) { C.Line(box, "Opening the game…", Look.Title, Look.Dim, Align.Middle); return; }
             C.Line(box.Top(36, out var rest), "The game can't be opened", Look.Title, Look.Ink, Align.Left, true);
             float h = C.Words(rest.X, rest.Y + 4, rest.W, failed, Look.Text, Look.Bad);
-            if (C.Button("again", new Box(rest.X, rest.Y + h + 16, 120, 32), "Try again", !opening, true)) Open();
+            if (C.Button("again", new Box(rest.X, rest.Y + h + 16, 120, 32), "Try again", !opening, true)) { Open(); return; }
+            if (C.Button("another", new Box(rest.X + 128, rest.Y + h + 16, 200, 32), "Choose another game", !opening)) Choose();
         }
 
         void Keys(EditorKey key)
@@ -234,13 +266,15 @@ namespace StaticVoid.Authoring
                 Go(to);
                 if (visited.Count > n) visited.RemoveAt(visited.Count - 1);
             }
+            if (C.Button("games", ref row, "Games"))
+            {
+                if (any) Ask("Choose another game?", "What you changed in " + Data.Name + " isn't saved. It is still here if you come back, and it is dropped once you open another game.", "Choose another", Choose); else Choose();
+            }
+            row = new Box(row.X + 6, row.Y, row.W - 6, row.H);
             float w = Math.Min(row.W * .5f, C.S.Wide(Data.Name, 16, true));
             C.Line(new Box(row.X, row.Y, w + 1, row.H), Data.Name, 16, Look.Ink, Align.Left, true);
             row = new Box(row.X + w + 12, row.Y, row.W - w - 24, row.H);
-            // The end of a path says more than its start.
-            string where = root;
-            while (where.Length > 4 && C.S.Wide((copy ? "Copy in " : "") + "…" + where, Look.Small) > row.W) where = where.Substring(1);
-            C.Line(row, (copy ? "Copy in " : "") + (where == root ? "" : "…") + where, Look.Small, copy ? Look.Dim : Look.Note);
+            C.Line(row, C.End(copy ? "Copy in " : "", root, Look.Small, row.W), Look.Small, copy ? Look.Dim : Look.Note);
         }
 
         void Foot(Box foot)

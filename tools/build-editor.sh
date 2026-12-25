@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the Static Void Editor for a browser window, once for every game:
 #   tools/build-editor.sh /abs/new/folder
-# Needs UNITY, the Unity 6000.3.30f1 editor executable. Then, with a game's
-# directory and a new folder for the copy to work on:
-#   node project/host.cjs GAME --copy NEWFOLDER --app /abs/new/folder/unity/out
+# Needs UNITY, the Unity 6000.3.30f1 editor executable. Then, with a
+# game's directory, or without one to be asked which:
+#   node project/host.cjs [GAME] --app /abs/new/folder/unity/out
 # says a link, which opens it. See project/EDITOR.md.
 set -euo pipefail
 out=${1:?new absolute output directory}

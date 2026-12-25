@@ -221,7 +221,7 @@ namespace StaticVoid.Authoring
             var files = Data.Unsaved();
             saving = true;
             Say("Saving and checking…");
-            host.Save(files, trust, a =>
+            host.Save(root, files, trust, a =>
             {
                 saving = false;
                 if (a.Ok)

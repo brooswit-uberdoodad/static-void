@@ -17,12 +17,15 @@ const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
-const {host, backups, KEY} = require('./host.cjs')
+const {games} = require('./games.cjs')
+const {host, KEY} = require('./host.cjs')
 const {playable} = require('./play.cjs')
 const {pretend, digest} = require('../tools/authoring/pretend.cjs')
 const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
+// Nothing here goes into the folder of whoever runs it.
+process.env.STATIC_VOID_HOME = path.join(scratch, 'own')
 after(() => fs.rmSync(scratch, {recursive: true, force: true}))
 const yard = path.join(__dirname, 'examples/pocket-yard')
 let made = 0
@@ -451,47 +454,145 @@ const ask = (to, method, url, body, headers = {}) => new Promise((resolve, rejec
   request.end(body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body))
 })
 
-test('the host: one game, to who has the key', async () => {
-  const dir = copy(), before = print(dir), kept = path.join(scratch, 'kept by the host')
-  const h = await host(dir, {copy: true, backup: () => kept})
+/** games.cjs with a folder of its own, at a time that can be changed. */
+const mine = () => {
+  const home = path.join(scratch, 'home ' + ++made), clock = {now: new Date(2026, 4, 10, 9)}
+  return {home, clock, all: games({home, now: () => clock.now})}
+}
+const no = (run, code, words) => assert.throws(run, e => { assert.equal(e.name, 'ProjectError', e.stack); assert.equal(e.code, code); assert.match(e.message, words); return true })
+
+test('games: a copy to work on is listed as one, and the game that it is of stays as it is', () => {
+  const dir = copy(), before = print(dir), {home, clock, all} = mine()
+  assert.deepEqual([all.again(), all.recents()], [null, []])
+  assert(!fs.existsSync(home), 'nothing is kept before anything is opened')
+  const made = all.open(dir, {copy: true})
+  assert.equal(made.copy, true)
+  assert.equal(path.dirname(made.project.root), path.join(home, 'copies'))
+  assert.match(path.basename(made.project.root), /^Pocket Yard 2026-05-/)
+  assert.deepEqual(all.recents(), [{path: made.project.root, name: 'Pocket Yard', copy: true, days: 0}, {path: dir, name: 'Pocket Yard', copy: false, days: 0}])
+  assert.deepEqual(all.again(), all.again(made.project.root))
+  clock.now = new Date(2026, 4, 11, 0, 5)
+  assert.deepEqual(all.recents().map(g => g.days), [1, 1])
+  // Opened again it is still a copy, also when it isn't listed any more.
+  assert.equal(all.open(made.project.root).copy, true)
+  assert.deepEqual(all.recents().map(g => [g.path, g.days]), [[made.project.root, 0], [dir, 1]])
+  all.forget(made.project.root)
+  assert.deepEqual(all.recents().map(g => g.path), [dir])
+  assert.equal(all.open(made.project.root).copy, true)
+  // One in another folder is known by the list, by a later start as well.
+  const to = path.join(scratch, 'copy elsewhere ' + home.slice(-2))
+  all.open(dir, {copy: true, to})
+  assert.equal(games({home}).open(to).copy, true)
+  no(() => all.open(dir, {copy: true, to}), 'not-empty', /./)
+  assert(fs.existsSync(path.join(to, 'static-void.json')), 'what was there stays')
+  assert.equal(print(dir), before)
+})
+
+test('games: each save goes to the game that it is for, and one to a game itself keeps what it was', () => {
+  const a = copy(), b = copy(), {home, all} = mine(), file = 'data/tiles.json'
+  const trust = rulesOf(openProject(a)).hash, was = fs.readFileSync(path.join(a, file), 'utf8'), text = was.replace(/"rgb": \d+/, '"rgb": 16711935')
+  no(() => all.save(a, {trust, changes: [{file, was, text}]}), 'not-open', /Open it again/)
+  no(() => all.again(a), 'not-open', /Open it again/)
+  assert.equal(all.open(a).copy, false)
+  all.open(b)
+  assert.equal(all.again().project.root, b)
+  assert.equal(all.save(a, {trust, changes: [{file, was, text}]}).ok, true)
+  assert.deepEqual([a, b].map(dir => fs.readFileSync(path.join(dir, file), 'utf8')), [text, was])
+  const [kept] = fs.readdirSync(path.join(home, 'backups'))
+  assert.match(kept, /^Pocket Yard 2026-/)
+  assert.equal(fs.readFileSync(path.join(home, 'backups', kept, file), 'utf8'), was)
+  const {project} = all.open(b, {copy: true})
+  assert.equal(all.save(project.root, {trust, changes: [{file, was, text}]}).ok, true)
+  assert.equal(fs.readdirSync(path.join(home, 'backups')).length, 1, 'a copy needs none')
+  // A game's name is only a name.
+  edit(path.join(b, 'static-void.json'), m => { m.name = '../../A/b: c' })
+  assert.equal(path.dirname(all.open(b, {copy: true}).project.root), path.join(home, 'copies'))
+})
+
+test('games: a path that leads nowhere says why, and going through folders finds the ones that are games', () => {
+  const {home, all} = mine(), top = path.join(scratch, 'shelf ' + made)
+  for (const name of ['part 10', 'part 9', '.hidden']) fs.mkdirSync(path.join(top, name), {recursive: true})
+  fs.cpSync(yard, path.join(top, 'a game'), {recursive: true})
+  fs.cpSync(yard, path.join(top, 'spoiled'), {recursive: true})
+  fs.rmSync(path.join(top, 'spoiled/data/tiles.json'))
+  fs.writeFileSync(path.join(top, 'a file'), 'x')
+  fs.symlinkSync(path.join(top, 'gone'), path.join(top, 'to nothing'))
+  for (const ask of [all.open, all.folder]) {
+    no(() => ask('games/mine'), 'not-whole', /whole path/)
+    no(() => ask(path.join(top, 'gone')), 'missing', /There is no folder at/)
+    no(() => ask(path.join(top, 'a file')), 'not-a-folder', /is a file/)
+  }
+  no(() => all.open(''), 'no-path', /Pick the folder/)
+  no(() => all.open(undefined), 'no-path', /Pick the folder/)
+  no(() => all.open(path.join(top, 'part 9')), 'not-a-game', /./)
+  no(() => all.open(path.join(top, 'spoiled'), {copy: true}), 'missing-file', /./)
+  assert(!fs.existsSync(home), 'nothing of those is kept')
+
+  const at = all.folder(top)
+  assert.deepEqual([at.path, at.up, at.game, at.more], [top, scratch, null, 0])
+  assert.deepEqual(at.folders, [['a game', true], ['part 9', false], ['part 10', false], ['spoiled', true]].map(([name, game]) => ({name, path: path.join(top, name), game})))
+  assert.deepEqual(all.folder(path.join(top, 'a game')).game, {name: 'Pocket Yard', copy: false})
+  const bad = all.folder(path.join(top, 'spoiled')).game
+  assert.equal(bad.name, 'spoiled')
+  assert.match(bad.problem, /tiles\.json/)
+  // As people paste them, and the user's own folder to begin with.
+  for (const way of [` ${top}/ `, `"${top}"`, `'${top}/part 9/..'`]) assert.equal(all.folder(way).path, top)
+  assert.equal(all.folder().path, fs.realpathSync(os.homedir()))
+  assert.equal(all.folder('~').path, all.folder('').path)
+  assert.equal(all.folder(path.parse(top).root).up, null)
+})
+
+test('the host: games, to who has the key', async () => {
+  const dir = copy(), before = print(dir), {home, all} = mine(), h = await host(all)
   try {
+    assert.deepEqual((await ask(h, 'GET', '/game')).body, {none: true})
+    const taken = await ask(h, 'POST', '/open', {path: dir})
+    assert.equal(taken.status, 200)
     const game = await ask(h, 'GET', '/game')
     assert.equal(game.status, 200)
     assert.equal(game.headers['access-control-allow-origin'], undefined)
-    assert.equal(game.body.copy, true)
+    assert.deepEqual(game.body, taken.body)
+    assert.deepEqual((await ask(h, 'POST', '/game', {root: dir})).body, taken.body)
+    assert.equal(game.body.copy, false)
+    const lately = [{path: dir, name: 'Pocket Yard', copy: false, days: 0}]
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: lately})
+    assert.deepEqual((await ask(h, 'POST', '/folder', {path: dir})).body.game, {name: 'Pocket Yard', copy: false})
+    const nowhere = await ask(h, 'POST', '/open', {path: path.join(dir, 'gone'), copy: true})
+    assert.deepEqual([nowhere.status, Object.keys(nowhere.body)], [409, ['problem']])
     assert.deepEqual(game.body.project, JSON.parse(JSON.stringify(openProject(dir))))
     for (const [file, text] of Object.entries(game.body.files)) assert.equal(text, fs.readFileSync(path.join(dir, file), 'utf8'))
     assert(game.body.files['data/tiles.json'])
 
     // Neither without the key, nor by another name that leads here, as a page's own can be made to.
     for (const headers of [{[KEY]: ''}, {[KEY]: h.key.slice(1)}, {[KEY]: h.key.slice(1) + (h.key[0] === '0' ? '1' : '0')}, {host: 'game.example:' + new URL(h.address).port}, {host: 'localhost:' + new URL(h.address).port}])
-      for (const [method, url] of [['GET', '/game'], ['POST', '/save']]) {
+      for (const [method, url] of [['GET', '/game'], ['GET', '/recents'], ['POST', '/save'], ['POST', '/open'], ['POST', '/folder'], ['POST', '/forget'], ['POST', '/game']]) {
         const no = await ask(h, method, url, method === 'POST' ? {} : undefined, headers)
         assert.equal(no.status, 403)
         assert.deepEqual(Object.keys(no.body), ['problem'])
       }
-    for (const [method, url] of [['GET', '/'], ['GET', '/save'], ['POST', '/game'], ['GET', '/../static-void.json'], ['GET', '/game?x']]) assert.equal((await ask(h, method, url)).status, 404, method + url)
-    for (const body of ['', '{', '[]', 'null', {changes: []}, {changes: [{file: 'data/tiles.json'}]}, {changes: [null]}]) assert.equal((await ask(h, 'POST', '/save', body)).status, 409)
+    for (const [method, url] of [['GET', '/'], ['GET', '/save'], ['GET', '/open'], ['POST', '/recents'], ['GET', '/../static-void.json'], ['GET', '/game?x']]) assert.equal((await ask(h, method, url)).status, 404, method + url)
+    for (const body of ['', '{', '[]', 'null', {changes: []}, {changes: [{file: 'data/tiles.json'}]}, {changes: [null]}, {root: dir}, {root: dir, changes: [null]}, {root: dir + ' other', changes: []}]) assert.equal((await ask(h, 'POST', '/save', body)).status, 409)
 
     // First what would run, then, on that hash, the save.
     const was = game.body.files['data/tiles.json'], text = was.replace(/"rgb": \d+/, '"rgb": 16711935'), changes = [{file: 'data/tiles.json', was, text}]
-    const first = (await ask(h, 'POST', '/save', {trust: null, changes})).body, rules = rulesOf(openProject(dir))
+    const first = (await ask(h, 'POST', '/save', {root: dir, trust: null, changes})).body, rules = rulesOf(openProject(dir))
     assert.deepEqual([first.ok, first.code, first.rules], [false, 'untrusted', {file: 'rules.ts', text: rules.bytes.toString('utf8'), hash: rules.hash}])
     assert.equal(print(dir), before)
-    const wrong = (await ask(h, 'POST', '/save', {trust: rules.hash, changes: [{file: 'data/tiles.json', was, text: was.replace(/"rgb": \d+/, '"rgb": -1')}]})).body
+    const wrong = (await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes: [{file: 'data/tiles.json', was, text: was.replace(/"rgb": \d+/, '"rgb": -1')}]})).body
     assert.equal(wrong.ok, false)
     assert(wrong.problem)
     assert.equal(print(dir), before)
-    const saved = (await ask(h, 'POST', '/save', {trust: rules.hash, changes})).body
+    const saved = (await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes})).body
     assert.deepEqual([saved.ok, saved.problem], [true, undefined])
     assert.equal(fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'), text)
-    assert.equal(fs.readFileSync(path.join(kept, 'data/tiles.json'), 'utf8'), was)
-    assert.equal((await ask(h, 'POST', '/save', {trust: rules.hash, changes})).body.code, 'changed')
+    assert.equal(fs.readFileSync(path.join(home, 'backups', fs.readdirSync(path.join(home, 'backups'))[0], 'data/tiles.json'), 'utf8'), was)
+    assert.equal((await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes})).body.code, 'changed')
 
     // A file that isn't text is said, and the rest still opens.
     fs.writeFileSync(path.join(dir, 'data/world.json'), Buffer.concat([fs.readFileSync(path.join(dir, 'data/world.json')), Buffer.from([0xff])]))
     const some = await ask(h, 'GET', '/game')
     assert.deepEqual([some.status, Object.keys(some.body.files), some.body.project.problems.map(x => x.file)], [200, ['data/tiles.json'], ['data/world.json']])
+    assert.deepEqual((await ask(h, 'POST', '/forget', {path: dir})).body, {recents: []})
   } finally { await h.close() }
   await assert.rejects(ask(h, 'GET', '/game'))
 })
@@ -506,7 +607,9 @@ const built = () => {
 }
 
 test("the host with the editor's build: its page without the key, a game only with it", async () => {
-  const dir = copy(), app = built(), h = await host(dir, {copy: true, app})
+  const dir = copy(), app = built(), {all} = mine()
+  all.open(dir)
+  const h = await host(all, {app})
   const get = (url, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
     // As it is: path and all, which a browser would tidy up.
     const {hostname, port} = new URL(h.address)
@@ -534,18 +637,24 @@ test("the host with the editor's build: its page without the key, a game only wi
     assert.equal((await ask(h, 'GET', '/game')).body.project.root, dir)
   } finally { await h.close() }
   fs.rmSync(path.join(app, 'Build/out.wasm'))
-  assert.throws(() => host(dir, {app}), {code: 'no-app'})
+  assert.throws(() => host(all, {app}), {code: 'no-app'})
 })
 
-test('the host from a shell: a copy, or the game itself when told so, until its input ends', async () => {
+test('the host from a shell: a copy, the game itself, or none, until its input ends', async () => {
   const dir = copy(), before = print(dir), to = path.join(scratch, 'a new copy')
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'host.cjs'), ...args], {encoding: 'utf8', input: ''})
-  for (const args of [[], [dir], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x'], ['--app', scratch, dir], [dir, '--here', '--app']]) assert.equal(run(...args).status, 2)
+  for (const args of [[''], ['--here'], ['--copy', to], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x'], [dir, '--here', '--app'], ['--app']]) assert.equal(run(...args).status, 2, args.join(' '))
   assert.equal(run(dir, '--copy', dir).status, 1)
   assert.equal(run(dir, '--copy', to, '--app', scratch).status, 1)
   assert(!fs.existsSync(to), 'a copy for nothing')
   const app = run(dir, '--here', '--app', built()), {address, key, link} = JSON.parse(app.stdout)
   assert.deepEqual([app.status, link], [0, address + '/#' + key])
+  for (const args of [[dir], [dir, '--here'], ['--app', built(), dir]]) {
+    const {status, stdout} = run(...args), {root, copy} = JSON.parse(stdout)
+    assert.deepEqual([status, root, copy], [0, dir, false])
+  }
+  const none = JSON.parse(run().stdout)
+  assert.deepEqual([none.root, none.copy], [null, false])
   const child = spawn(process.execPath, [path.join(__dirname, 'host.cjs'), dir, '--copy', to], {stdio: ['pipe', 'pipe', 'inherit']})
   const over = new Promise(done => child.on('exit', done))
   const said = JSON.parse(await new Promise(done => child.stdout.once('data', d => done(String(d)))))
@@ -554,8 +663,7 @@ test('the host from a shell: a copy, or the game itself when told so, until its 
   child.stdin.end()
   assert.equal(await over, 0)
   assert.equal(print(dir), before)
-  const folder = backups('A/../b: c', scratch)()
-  assert.equal(path.dirname(path.dirname(folder)), path.join(scratch, '.static-void', 'backups'))
+  assert.deepEqual(games().recents().slice(0, 2).map(g => [g.path, g.copy]), [[to, true], [dir, false]])
 })
 
 /** Saves another colour for the first tile that has one, and gives the text that has it. */
