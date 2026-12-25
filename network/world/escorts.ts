@@ -33,3 +33,22 @@ export function beside(at: {x: number, z: number}, ward: {x: number, z: number},
   const dx = at.x - ward.x, dz = at.z - ward.z, d = Math.hypot(dx, dz);
   return d >= CLOSE && d <= BY && !(facing && (facing.x || facing.z) && dx * facing.x + dz * facing.z > 0.5 * d * Math.hypot(facing.x, facing.z));
 }
+/** Who has a turn, in what order: as they come, but whoever looks after somebody not before them. `minds`: the key of
+ * whom one of them looks after, if anybody, and `key` their own. They wait for theirs, and nobody else gives up their
+ * place for that: the rest stay in the order they came in. Nobody is left out, and nobody has two. */
+export function inStep<T>(due: readonly T[], minds: (one: T) => string | undefined, key: (one: T) => string): T[] {
+  const ahead = new Set(due.map(key)), waits = new Map<string, T[]>(), out: T[] = [];
+  const goes = (one: T) => { out.push(one); for (const o of waits.get(key(one)) ?? []) goes(o); };
+  for (const one of due) {
+    const who = minds(one);
+    ahead.delete(key(one));
+    if (who !== undefined && ahead.has(who)) waits.set(who, [...waits.get(who) ?? [], one]); else goes(one);
+  }
+  return out;
+}
+/** How much later the next turn is, of one who has it at `at` and is to have it with the other, at `theirs`, both every `every`: 0 when
+ * they fall together, and `most` at the most, so nobody goes without for long, however often the other's turn moves. */
+export function lateBy(at: bigint, theirs: bigint, every: bigint, most = every): bigint {
+  const late = ((theirs - at) % every + every) % every;
+  return late < most ? late : most;
+}

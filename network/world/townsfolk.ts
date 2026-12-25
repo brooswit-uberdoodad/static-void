@@ -51,7 +51,7 @@ import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
-import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
+import {BY, CLOSE, THREAT, beside, inStep, lateBy, wardOf, type Ward} from './escorts';
 import {ROLES, employs, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job, type Employer} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {kinds, roomIn, shareOut, sumOf, type Lot, type Purses} from './stores';
@@ -280,6 +280,7 @@ export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, f
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
 const AGAIN = 4;                 // looks in a row somebody with a skill gives one way while there are leaps left to try for it
 const TRIES = 30;                // leaps tried out in one turn, all of them together
+const SLIP = 200_000n;           // how much later an escort's turn may be than a second after its last, to come to be with theirs
 const ROOM = 1500;               // places looked at in one turn before looking what a skill is good for waits for the next
 const COMPARED = 6000;           // and at most in such a look: without a way by then they go on foot
 const REMEMBER = 30;             // seconds what came of one is taken as so
@@ -1629,7 +1630,22 @@ export function townsfolk(h: Hooks) {
     const {queue} = t;
     for (const key of queue) if (!alive.some(f => f.key === key)) queue.delete(key);
     if (queue.size) { const place = new Map([...queue].map((key, i) => [key, i])), at = (f: Folk) => place.get(f.key) ?? place.size; due.sort((a, b) => at(a) - at(b)); }
-    for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
+    // An escort goes after whoever it looks after. One who has waited to look for a way keeps its place, like anybody who has.
+    for (const {key} of towns.folk ? inStep(due, f => queue.has(f.key) ? undefined : ctx.db.minding.key.find(f.key)?.who, f => npcKey(f.key)) : due) {
+      const f = ctx.db.folk.key.find(key);
+      if (f) { act(t, f); keepStep(ctx, key); }
+    }
+  }
+  /** An escort has its turn when whoever it looks after has theirs, so how far it is from them is no matter of which turn of the second
+   * either began on. It is never early, and comes to that by a little a turn (SLIP), when it is given somebody or their second has moved:
+   * however often that is, it has nearly a turn a second. Near a player everybody has every turn, and there is nothing to wait for.
+   * Nor does it wait while either of them makes way for somebody. With nobody to look after its own second goes on as it is. */
+  function keepStep(ctx: Context, key: string) {
+    const who = towns!.folk && ctx.db.minding.key.find(key)?.who, ward = who ? ctx.db.folk.key.find(who.slice(npcKey('').length)) : undefined;
+    const f = ward && ctx.db.folk.key.find(key);
+    if (!f || f.job === ASIDE || ward.job === ASIDE || !ctx.db.npc.key.find(ward.key)?.health || ctx.db.watched.key.find(key) || ctx.db.watched.key.find(ward.key)) return;
+    const late = lateBy(f.nextAt, ward.nextAt, SECOND, SLIP);
+    if (late) ctx.db.folk.key.update({...f, nextAt: f.nextAt + late});
   }
 
   /** The first day of a town on land left as it is: its hall, then as much along its roads as it begins with, all of it standing already.
