@@ -527,6 +527,57 @@ namespace StaticVoid
             return to > from ? Math.Max(from, c - .5 - Edge) : Math.Min(from, c + .5);
         }
 
+        // Whether a span of the cell (k, j) comes down onto a body leaning over it
+        // from (x, z), feet at f; what stands on something else doesn't (walk.ts lowers).
+        static bool Lowers(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, int k, int j, WalkColumn col, WalkSpan s)
+        {
+            if (s.Beam) return false;
+            foreach (var o in col.Spans) if (!o.Beam && o.Lo < s.Lo && o.Hi >= s.Lo) return false;
+            if (k < CellOf(x - Radius + Edge) || k > CellOf(x + Radius - Edge) || j < CellOf(z - Radius + Edge) || j > CellOf(z + Radius - Edge)) return false;
+            double shift = ShiftAt(columns, x, z, columns(CellOf(x), CellOf(z)), col), lo = s.Lo + shift;
+            return lo > f && lo < f + h;
+        }
+
+        // Whether a body at (x, z), going along, is on its way in to the cell (k, j), and
+        // can stand in there: a door lower than the land outside (walk.ts enters).
+        static bool Enters(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, int k, int j, WalkColumn col, bool alongX)
+        {
+            int ck = CellOf(x), cj = CellOf(z);
+            double top;
+            return (alongX ? columns(k, cj) : columns(ck, j)) != null &&
+                Footing(col, f - ShiftAt(columns, x, z, columns(ck, cj), col), Clamp(x, k - .5, k + .5), Clamp(z, j - .5, j + .5), out top, h) != -2;
+        }
+
+        // How far a walker gets along one axis over open land before the land it goes
+        // up takes the room under something it leans over; never kept in (walk.ts bows).
+        static double Bows(Func<int, int, WalkColumn> columns, double x, double z, double f, double nx, double nz, double h, bool alongX, bool air = false)
+        {
+            double to = alongX ? nx : nz, from = alongX ? x : z;
+            nx = Quantize(nx);
+            nz = Quantize(nz);
+            int ck = CellOf(nx), cj = CellOf(nz);
+            if (to == from || columns(ck, cj) != null) return to;
+            var centre = columns(CellOf(x), CellOf(z));
+            double at = Reframe(columns, x, z, nx, nz, f), feet = air ? Math.Max(at, 0) : at <= StepUp && at >= -StepDown ? 0 : at;
+            for (int k = CellOf(nx - Radius + Edge); k <= CellOf(nx + Radius - Edge); k++)
+                for (int j = CellOf(nz - Radius + Edge); j <= CellOf(nz + Radius - Edge); j++)
+                {
+                    var col = columns(k, j);
+                    if (col == null || (alongX ? j == cj && (to > from ? k < ck : k > ck) : k == ck && (to > from ? j < cj : j > cj))) continue;
+                    bool over = false, more = false;
+                    foreach (var s in col.Spans)
+                    {
+                        if (!Lowers(columns, nx, nz, feet, h, k, j, col, s)) continue;
+                        over = true;
+                        more |= !Lowers(columns, x, z, f, h, k, j, col, s);
+                    }
+                    if (!over || Enters(columns, nx, nz, feet, h, k, j, col, alongX)) continue;
+                    if (more && feet - ShiftAt(columns, nx, nz, null, col) > f - ShiftAt(columns, x, z, centre, col) ||
+                        Enters(columns, x, z, f, h, k, j, col, true) || Enters(columns, x, z, f, h, k, j, col, false)) return from;
+                }
+            return to;
+        }
+
         /// Where a walker at (x, z) really stands: y if it fits, else the
         /// column's lowest footing, or the slope of the ramp it is in; 0 on open
         /// terrain (walk.ts reseat).
@@ -586,6 +637,7 @@ namespace StaticVoid
             if (columns != null) nx = Clip(columns, x0, z0, y0, h, StepUp, nx, true);
             if (columns != null) nx = Flanks(columns, x0, z0, y0, nx, z0, h, true);
             if (slopes != null) nx = Reach(slopes, columns, solid, y0, x0, z0, nx, z0, true);
+            if (columns != null) nx = Bows(columns, x0, z0, y0, nx, z0, h, true);
             // Its feet as the column it is in by now counts them.
             var f = columns != null ? Reframe(columns, x0, z0, nx, z0, y0) : y0;
             Func<int, int, bool> zs = columns == null ? (Func<int, int, bool>)((a, c) => solid(c, a))
@@ -594,6 +646,7 @@ namespace StaticVoid
             if (columns != null) nz = Clip(columns, nx, z0, f, h, StepUp, nz, false);
             if (columns != null) nz = Flanks(columns, nx, z0, f, nx, nz, h, false);
             if (slopes != null) nz = Reach(slopes, columns, solid, f, nx, z0, nx, nz, false);
+            if (columns != null) nz = Bows(columns, nx, z0, f, nx, nz, h, false);
             x = Quantize(nx);
             z = Quantize(nz);
             // Sliding, but caught on the corner of something beside the way down.
@@ -2008,6 +2061,7 @@ namespace StaticVoid
                 AirBlocks(columns, solid, k, j, x0, z0, y, h, stepped, stepped ? Math.Max(on, Row(columns, x0, z0, y, k, true)) : 0));
             ax = Flanks(columns, x0, z0, y, Clip(columns, x0, z0, y, h, 0, ax, true), z0, h, true, 0);
             if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
+            ax = Bows(columns, x0, z0, y, ax, z0, h, true, true);
             // Its feet as the column it is in by now counts them.
             var f = Reframe(columns, x0, z0, ax, z0, y);
             var carried = Meets(columns, x0, z0, ax, z0, y, f);
@@ -2020,6 +2074,7 @@ namespace StaticVoid
                 AirBlocks(columns, solid, c, a, ax, z0, f, h, stepped, stepped ? Math.Max(next, Row(columns, ax, z0, f, a, false)) : 0));
             az = Flanks(columns, ax, z0, f, ax, Clip(columns, ax, z0, f, h, 0, az, false), h, false, 0);
             if (slopes != null) az = Reach(slopes, columns, solid, f, ax, z0, ax, az, false);
+            az = Bows(columns, ax, z0, f, ax, az, h, false, true);
             // All the way at once, but from where the land carried it on the way.
             double fromX = carried ? ax : x0, from = carried ? f : y;
             z = Quantize(az);

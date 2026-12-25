@@ -1,14 +1,14 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
 // does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES [LEDGE_CASES
-// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES [WAYS_CASES [RISING_CASES]]]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
+// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES [WAYS_CASES [RISING_CASES [LOW_CASES]]]]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
 // tower.test.cjs, jump.test.cjs, climb.test.cjs, ledge.test.cjs, sprint.test.cjs,
-// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs, loading.test.cjs, ways.test.cjs and rising-ground.test.cjs). BODY_CASES hold
+// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs, loading.test.cjs, ways.test.cjs, rising-ground.test.cjs and low-overhang.test.cjs). BODY_CASES hold
 // StaticVoidBodies to bodies.ts. SLOPE_CASES give cells of ground, some too steep
 // to stand on. WALLRUN_CASES give a walker wallrun time and solid tiles their height.
 // RUSH_CASES give a walker the skills its sprint builds up speed by. LOADING_CASES
 // say what a tick comes to while something is being loaded. WAYS_CASES put on a walker
 // what changes how it moves (WalkWays); their ticks are as they are asked of it.
-// RISING_CASES have open land of some height and slope around what is built.
+// RISING_CASES and LOW_CASES have open land of some height and slope around what is built.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
