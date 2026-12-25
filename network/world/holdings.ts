@@ -7,9 +7,11 @@
 //                 shelf of one of its buildings, whose key is in `slot`
 //   aside:KEY     put by for one of its people on the way to a job (their key in the table `folk`)
 //   fence:TOWN    what the town's fences have to sell, all of them together
+//   home:WHO      put away in a home by that character (npc:KEY, player:HEX), and theirs still: no town ever counts it, spends it, sells it or
+//                 carries it off. The building's key is in `slot`, and x, z is where they stood
 //   npc:KEY, HEX  somebody's, as ever
 //
-// None of the first three is on the ground or on anybody (their scope is
+// None of the first four is on the ground or on anybody (their scope is
 // away:OWNER), so nobody sees them there or picks them up. Whatever moves a piece
 // moves it in one reducer, so it is in one place whatever else happens.
 import {pieces, type Count, type Loadout, type Shelf} from './goods';
@@ -18,7 +20,9 @@ import type {Context} from './index';
 export const stockOf = (town: string) => 'stock:' + town;
 export const asideFor = (who: string) => 'aside:' + who;
 export const fenceOf = (town: string) => 'fence:' + town;
-const awayOf = (owner: string) => 'away:' + owner;
+export const homeFor = (who: string) => 'home:' + who;
+const isHome = (owner: string) => owner.startsWith('home:');
+export const awayOf = (owner: string) => 'away:' + owner;
 type Piece = NonNullable<ReturnType<Context['db']['item']['id']['find']>>;
 type Reading = {db: {item: Pick<Context['db']['item'], 'iter'>}};
 
@@ -34,6 +38,11 @@ export function countOf(ctx: Reading, owner: string): Count {
 /** What is on the shelf of one of a town's buildings, the longest there first: all that its shop has to sell. */
 export const onShelf = (ctx: Reading, town: string, work: string, item: string): Piece[] =>
   piecesOf(ctx, stockOf(town)).filter(i => i.slot === work && i.def === item);
+/** What anybody at all has put away in that building. One with something in it isn't empty, whoever lives there. */
+export const keptIn = (ctx: Reading, work: string): Piece[] => [...ctx.db.item.iter()].filter(i => isHome(i.owner) && i.slot === work);
+/** What anybody has put away in the homes of a room, or of one of its towns. */
+export const keptAll = (ctx: Reading, roomId: string, town?: string): Piece[] =>
+  [...ctx.db.item.iter()].filter(i => i.roomId === roomId && isHome(i.owner) && (!town || i.slot.startsWith(town + '/')));
 /** A piece that wasn't there before. Only for what somebody has just paid for and made. slot: the building whose shelf it goes on. */
 export function made(ctx: Context, roomId: string, town: string, def: string, slot: string): bigint {
   const owner = stockOf(town);

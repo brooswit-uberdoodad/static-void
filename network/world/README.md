@@ -2834,7 +2834,7 @@ the building they learn at, and else with what no other building needs (`people.
 began with less comes by the rest at home, but gives up nothing they picked up themselves for a piece
 worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
-the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
+the way to a job, `fence:TOWN`, or `home:WHO` for what a character has put away at home. `steps.ts` says who may go from one job to another
 (`from`, `least`, `cooldown`, `master`).
 
 Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
@@ -2963,6 +2963,15 @@ their backpack, one piece at a time. With their pack full, only a piece whose pr
 once it is gone. What has no price stays with them, and so does everything while the
 town is short of gold, the fence has all they can keep or there is no way to one. What they came with
 and what a custodian found is never sold. `towns-sells.test.cjs` lives through all of it.
+
+What they don't sell they keep at home (`keepAtHome`). With nothing to sell either, whoever has a bed that can
+be walked to takes there what has no price, and of what has one all that is more than half of their own
+places holds, so there is room for pay and for the next piece. Beside the bed they put it down as anybody does (`keep`): the
+same row, owned by `home:WHO` now, `slot` the building, so no store counts it and no worker, custodian or neighbor
+touches it. Gold, what they wear, what they use up, what they were only handed (`issued`) and what a custodian found stay on them.
+With another bed they go by the old house first (`fetch`) and bring it all along. If they die it lies on the
+floor where it was, once, and so it does with a town that is cleared. Without beds in its rooms a game has none of
+this, and a saved town begins with nothing put away. `towns-keeps.test.cjs` lives through all of it.
 
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
@@ -3250,6 +3259,12 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   no beds there from then on, so it houses nobody in it and raises nobody for it. It stays theirs while they are away and through a new
   build, and goes back to the town with an owner who is gone for good. Only one that is nobody's and that nobody has a
   bed in may be given over (`vacant`), so nobody loses theirs. Nothing sells one yet, and older rooms have no such row.
+- **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character standing in
+  the building: on a floor that one can walk to from its rooms without leaving it, so not in the air over it or on its roof; in ruins on
+  whatever is left. `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back
+  also where they live no more. Of what goes in from a backpack or a quick slot, or back into a backpack, nobody else in the room is told the name.
+  `keptIn(ctx, work)` in `holdings.ts` is everything anybody has in a building: whoever comes to sell homes
+  asks for one that is `vacant` and has nothing in it. Players get no reducer or view for either yet; those come with buying a home.
 
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
 floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
