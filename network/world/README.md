@@ -3314,7 +3314,8 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   smith's, a mount or a machine, and what a job takes besides the pay, with the building, what it cost and whether that came from what is put by
   for war. The row goes when the thing is done. Where it can't be done any more, as the town no longer has the building, or it makes no such thing in this
   build or is somebody's home now, the town has exactly what was paid back, once, where it came from and never in a home, whatever such a thing costs by
-  then; whoever was learning keeps their pay. Whoever dies learning a job takes what it took with them: that is used up, nothing of it comes back, and the row
+  then; whoever was learning keeps their pay. That goes for a sword at a smithy that is gone too, due or not: nothing is made where there is nothing. In a building
+  that is there, but works no metal any more, it is finished if the game still knows it. Whoever dies learning a job takes what it took with them: that is used up, nothing of it comes back, and the row
   goes as they do. A row with nothing behind it any more, as in a room saved before that, is crossed out at the town's next look, and gives nothing back.
   Of what was begun before that table nobody knows what was paid or from where, so nothing is written down or given back for it: it is done as it was begun where
   that can be, and otherwise it waits as it is, counted as nothing the town will have, and that home unsold, for a build where it can be done. Whoever was

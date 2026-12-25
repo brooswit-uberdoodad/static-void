@@ -3015,12 +3015,15 @@ export function townsfolk(h: Hooks) {
       pays: (cost: Price) => boolean, back: (key: string, work: string) => boolean) {
     const {ctx, now, roomId} = t;
     let home: Actor[] | undefined;
-    for (const r of making) if (!works.some(w => w.key + FORGE === r.key && towns!.buildings[w.name]?.forges && !bought(ctx, w.key))) {
+    for (const r of making) {
+      const at = r.key.slice(0, -FORGE.length), its = lived(ctx, at) ? undefined : works.find(w => w.key === at);
+      if (its && towns!.buildings[its.name]?.forges) continue;
       // Begun before the game had its people make them, or where nothing is made now: it is finished all the same, and goes on a shelf. With no
-      // shelf for it, or nobody to say what it is, what went into it comes back. Until then it stays.
-      const item = r.unit.slice(FORGE.length), known = Object.values(towns!.buildings).some(b => b.recipes?.some(o => o.items?.[item]));
+      // shelf for it, or nobody to say what it is, what went into it comes back. So it does at once if the building is gone or is
+      // somebody's home, whatever it was to be: nothing of the town's is done there. Until then it stays.
+      const item = r.unit.slice(FORGE.length), known = !!its && Object.values(towns!.buildings).some(b => b.recipes?.some(o => o.items?.[item]));
       if (known && now < r.until) continue;
-      const at = r.key.slice(0, -FORGE.length), shelf = known ? shelfFor(ctx, town, item, at, true) || (lived(ctx, at) ? '' : at) : '';
+      const shelf = known ? shelfFor(ctx, town, item, at, true) || at : '';
       if (!shelf && !back(r.key, at)) continue;
       ctx.db.training.key.delete(r.key); ctx.db.paidFor.key.delete(r.key);
       if (shelf) made(ctx, roomId, town.key, item, shelf, at);

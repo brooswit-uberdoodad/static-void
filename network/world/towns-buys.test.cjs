@@ -309,17 +309,29 @@ const parts = {
     const free = open(shop, old); owned(free); drop(free, 'craft', 'training', 'paidFor'); const metal = o => o.db.townStock.key.find(id + '/stock/metal').war; assert.deepEqual(less(looks(dear), looks(free)), {metal: 13, stone: 2, gold: 1}); assert.equal(metal(dear) - metal(free), 13); assert.deepEqual(at(dear, key), [])
     // At a building the town no longer has: the same, in its hall. Of what nobody wrote down nothing comes back, and it waits.
     const gone = id + '/77', lost = [[gone + '/desk#0', {metal: 13}], [gone + 'forge:', {metal: 7}], [gone + 'ride:', {food: 9, wood: 3}], [gone + 'make:', {stone: 6}]]
-    for (const known of [true, false]) {
+    // Whether the game knows what it was to be or not, and whether it is due or not: with nowhere to have been made nothing is done, a sword least of all.
+    const has = (w, item = 'sword') => [...w.db.item.iter()].filter(i => i.def === item).length, stray = w => [...w.db.item.iter()].filter(i => i.owner === 'bound:' + gone || i.slot === gone)
+    for (const [what, until] of [['thing', later], ['sword', later], ['sword', 1n]]) for (const known of [true, false]) {
       const w = open(shop, old), none = open(shop, old), who = [...w.db.folk.iter()].find(f => f.town === id && !w.db.hiring.key.find(f.key) && f.unit === n() + '-folk')
       for (const [k, cost] of lost) {
-        if (k.includes('#')) w.db.craft.insert({...craft, key: k, work: gone, who: '', until: 0n, left: 5}); else w.db.training.insert({key: k, roomId: ROOM, town: id, unit: k.slice(gone.length) + 'thing', until: later})
+        if (k.includes('#')) w.db.craft.insert({...craft, key: k, work: gone, who: '', until: 0n, left: until === 1n ? 0 : 5}); else w.db.training.insert({key: k, roomId: ROOM, town: id, unit: k.slice(gone.length) + (k.endsWith('make:') && what !== 'thing' ? 'house' : what), until})
         if (known) w.db.paidFor.insert({key: k, roomId: ROOM, town: id, work: gone, war: k.endsWith('ride:'), cost: JSON.stringify(cost)})
       }
-      w.db.hiring.insert({key: who.key, roomId: ROOM, town: id, unit: n() + '-soldier', work: gone, until: later}); if (known) w.db.paidFor.insert({key: who.key, roomId: ROOM, town: id, work: gone, war: true, cost: '{"wood":4}'})
-      const a = looks(w), b = looks(none), left = ['craft', 'training', 'paidFor', 'hiring'].flatMap(t => [...w.db[t].iter()].filter(r => (r.work ?? r.key).startsWith(gone)).map(r => r.key)).sort()
-      assert.deepEqual(less(a, b), known ? {wood: 7, stone: 6, metal: 20, food: 9} : {}); assert.deepEqual(left, known ? [] : lost.map(o => o[0]).sort()); assert.ok(w.db.folk.key.find(who.key), 'and they live')
+      w.db.hiring.insert({key: who.key, roomId: ROOM, town: id, unit: n() + '-soldier', work: gone, until}); if (known) w.db.paidFor.insert({key: who.key, roomId: ROOM, town: id, work: gone, war: true, cost: '{"wood":4}'})
+      const a = looks(w), b = looks(none), why = `${what} ${until === 1n ? 'due' : 'not due'}, ${known ? '' : 'not '}written down`, left = ['craft', 'training', 'paidFor', 'hiring'].flatMap(t => [...w.db[t].iter()].filter(r => (r.work ?? r.key).startsWith(gone)).map(r => r.key)).sort()
+      assert.deepEqual(less(a, b), known ? {wood: 7, stone: 6, metal: 20, food: 9} : {}, why); assert.deepEqual([has(w), stray(w)], [has(none), []], why); assert.deepEqual(left, known ? [] : lost.map(o => o[0]).sort(), why); assert.ok(w.db.folk.key.find(who.key), 'and they live')
       assert.ok(![...w.db.workStock.iter()].some(r => r.work === gone)); if (known) { const war = o => o.db.town.key.find(id).warWood; assert.equal(war(w) - war(none), 7) }
     }
+    // In a building that is there it is finished as it was begun, if the game knows what it is: a sword lies there and nothing comes back, written down or not.
+    for (const known of [true, false]) {
+      const w = open(shop, old), none = open(shop, old), sword = o => o.db.training.insert({key: forge, roomId: ROOM, town: id, unit: 'forge:sword', until: 1n}); sword(w); if (known) w.db.paidFor.insert({key: forge, roomId: ROOM, town: id, work: key, war: true, cost: '{"metal":7}'})
+      // In one that is somebody's by now nothing is: it comes back like all the rest.
+      if (known) { const theirs = open(shop, w), bare = open(shop, none); for (const o of [theirs, bare]) { drop(o, 'craft'); o.db.paidFor.key.delete(craft.key); o.db.training.key.delete(batch); o.db.paidFor.key.delete(batch); owned(o) } assert.deepEqual(less(looks(theirs), looks(bare)), {metal: 7}); assert.equal(has(theirs), has(bare)); assert.ok(![...theirs.db.item.iter()].some(i => i.owner === 'bound:' + key || i.slot === key), 'nothing of the town lies in a home') }
+      const a = looks(w), b = looks(none); assert.deepEqual(less(a, b), {}); assert.equal(has(w), has(none) + 1, 'the sword'); assert.ok(!w.db.training.key.find(forge) && !w.db.paidFor.key.find(forge)); assert.deepEqual(stray(w), [])
+    }
+    // A room saved with one lying where there is nothing: it is with the hall's, or on its way from there.
+    const lying = open(shop, old), {id: it} = lying.db.item.insert({id: 0n, roomId: ROOM, def: 'sword', owner: 'bound:' + gone, slot: key, scope: 'away:bound:' + gone, x: 0, z: 0}); lying.run(1.2)
+    const found = lying.db.item.id.find(it); assert.ok(found && [found.slot, ...found.owner.startsWith('bound:') ? [found.owner.slice(6)] : []].every(k => lying.db.townWork.key.find(k)), 'one lying there is found again: ' + found?.owner + ' for ' + found?.slot)
     // From before any of that was written down. Nobody says afterwards what it came to: it waits, unsold, and is done as it was begun where it can be.
     const was = open(shop, old); drop(was, 'paidFor'); const knows = open(shop, was); knows.run(1.2); assert.ok(!knows.db.paidFor.key.find(craft.key) && !knows.db.paidFor.key.find(batch), 'nothing made up'); assert.ok(at(knows, key).length)
     const blank = open(pure, was), empty = open(pure, was); drop(empty, 'craft', 'training'); assert.deepEqual(looks(blank), looks(empty), 'nothing comes back')
