@@ -121,7 +121,7 @@ list.push(...answers)
 const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]},
   // What its wearer's own movement sets off, or what asks how they stand.
   {id:'on_juked',...ring,on:'juked',cooldown:5,does:glad},{id:'air_ring',...ring,on:'airJump',cooldown:12,does:[{do:'lift',n:7.5}]},{id:'still_ring',...ring,on:'still',seconds:3,cooldown:5,does:glad},{id:'horn_ring',...ring,on:'hit',if:'sprinted',cooldown:5,does:glad},
-  {id:'duel_ring',...ring,if:'duel',while:[{do:'has',is:'hasty'}]},{id:'guard_ring',...ring,if:'blocking',while:[{do:'has',is:'steadfast'}]},{id:'reach_ring',...ring,while:[{do:'reach',by:1}]},{id:'long_ring',...ring,while:[{do:'reach',by:.105}]},{id:'oath_ring',...ring,on:'friendFalling',radius:4,cooldown:300,does:[{do:'takeFor'}]}]
+  {id:'duel_ring',...ring,if:'duel',while:[{do:'has',is:'hasty'}]},{id:'guard_ring',...ring,if:'blocking',while:[{do:'has',is:'steadfast'}]},{id:'reach_ring',...ring,while:[{do:'reach',by:1}]},{id:'hush_ring',...ring,while:[{do:'has',is:'hushed'}]},{id:'long_ring',...ring,while:[{do:'reach',by:.105}]},{id:'oath_ring',...ring,on:'friendFalling',radius:4,cooldown:300,does:[{do:'takeFor'}]}]
 list.push(...worn)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
@@ -1044,6 +1044,12 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     on=put('drift_ring'); later(10n*S); c.set(open); assert.ok(jump(HOLD)[1]>air*1.25,name+' drifts'); assert.deepEqual([told(tabs.A),told(tabs.B)],[c===A?[['feathered',0n,0]]:[],[]]); assert.equal(Number(db.wornWays.count()),c===A?1:0)
     off(); on=put('turn_ring'); later(10n*S); c.set(open); assert.equal(jump(HOLD)[1],air,'off it doesn\'t'); assert.deepEqual(told(tabs.A),c===A?[['nimble',0n,0]]:[])
     off(); step(0,0,0); assert.deepEqual([told(tabs.A),Number(db.wornWays.count())],[[],0]); settle()
+    // One that hides them does it for as long as they wear it, whatever anybody else has on. With none of those on anybody, nobody is looked up to find that out.
+    { const {use}=api.inside, seen=x=>!use.misses(now(),T.key,{x:0,z:0},{key:c.key,x,z:0}), looks=f=>{ let n=0; const players=db.player.iter, npc=db.npc.key.find; db.player.iter=()=>(n++,players()); db.npc.key.find=k=>(n++,npc(k)); try { f() } finally { db.player.iter=players; db.npc.key.find=npc } return n }
+      const other=spare('turn_ring'); db.item.id.update({...db.item.id.find(other),owner:T.owner,slot:'ringRight'}); db.wornSince.insert({item:other,at:0n})
+      assert.equal(looks(()=>assert.equal(seen(8),true,name+' is seen')),0,'nobody is looked up for a ring that hides nobody')
+      on=put('hush_ring'); assert.equal(seen(8),true,'not worn for long enough yet'); later(10n*S); assert.deepEqual([seen(8),seen(6)],[false,true],name+' is hidden by the ring')
+      assert.equal(use.misses(now(),c.key,{x:0,z:0},{key:T.key,x:8,z:0}),false,'and nobody else is'); off(); step(0,0,0); assert.equal(seen(8),true,name+' took it off'); db.item.id.delete(other); db.wornSince.item.delete(other); settle() }
 
     // What its own movement sets off, a player's and an NPC's alike.
     { const ready=def=>{ off(); settle(); on=put(def); later(100n*S); c.set(open) }, glows=()=>conditions(c).includes('forceful'), run=(n,mx,mz,act=SPRINT)=>go(n,mx,mz,act)

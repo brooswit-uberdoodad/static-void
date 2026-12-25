@@ -179,7 +179,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     return row && !row.resting && row.until > nowOf(ctx) ? row : undefined;
   };
   const has = (ctx:Context, key:string, is:string):boolean => !!conditionOf(ctx, key, is) || always.has(is) && wears(ctx, key, is);
-  const wears = (ctx:Context, key:string, is:string) => giving(ctx, h.characterOf(ctx, key)).has(is);
+  // Which artifacts give each of those. While nobody has one of them on, nobody is looked up to find that out: every AI asks it of every foe in sight.
+  const givers = new Map([...always].map(is => [is, new Set([...artifacts.values()].filter(e => e.while?.some(p => p.do === 'has' && p.is === is)).map(e => e.id))]));
+  const given = (ctx:Context, is:string) => !!Number(ctx.db.wornSince.count()) && [...ctx.db.wornSince.iter()].some(({item}) => { const i = ctx.db.item.id.find(item); return !!i && givers.get(is)!.has(i.def); });
+  const wears = (ctx:Context, key:string, is:string) => (!noted || given(ctx, is)) && giving(ctx, h.characterOf(ctx, key)).has(is);
   /** All that what it wears gives it now. */
   function giving(ctx:Context, c?:Actor):ReadonlySet<string> {
     return new Set(!c?.health ? [] : wearing(ctx, c).filter(({e}) => e.while && (e.if === undefined || holds(ctx, c, e.if as Test))).flatMap(({e}) => e.while!.flatMap(p => p.do === 'has' ? [p.is!] : [])));
