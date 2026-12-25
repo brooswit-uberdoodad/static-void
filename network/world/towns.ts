@@ -542,6 +542,14 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       const why = noGrowth(out, out.grows);
       if (why) fail(why);
       for (const name of out.grows.order) if (!buildings[name] || [def.hall, out.building].includes(name)) fail('outposts grow by buildings other than halls and outposts, not ' + name);
+      if (out.grows.homes) {
+        const {building, before = []} = out.grows.homes, b = buildings[building];
+        if (!folk) fail('outposts homes take folk');
+        if (!b || !isHome(def, building)) fail('outposts homes must be a building that is only a home, not ' + building);
+        for (const name of before) if (!def.natural || name === building || !def.order.includes(name)) fail('outposts homes come before other buildings of the order on natural land, not ' + name);
+        // Where beds have places, one without any would go up for ever and house nobody.
+        if (def.natural && Object.values(buildings).some(o => hasBeds(def, o)) && !hasBeds(def, b)) fail('outposts homes need beds in the rooms of ' + building);
+      }
     }
   }
   if (def.grades !== undefined) {

@@ -3553,6 +3553,16 @@ of the town's gates, and nothing after that asks which it was.
 
 - **What goes up.** The next of `order` whose `needs` stand and that there is room for, at the outpost with fewest round it, `most`
   to each. The first once the town has done `after` works of its plan, and one for every `each` more until that is done.
+- **Homes for the jobs.** `homes: {building: 'house', percent: 150, before: ['mill']}` in `grows` has a town lay out houses until it has beds for that
+  many percent of its jobs, rounded up, one house at a time. Off without it, and a saved town that gets it keeps all it has and builds what is missing.
+  - The jobs are those with a number of places that somebody can come to (`bedsNeeded`), at buildings that stand. A job without `places` has no end, so it can't count.
+  - The beds are those the town has laid out for its own people, up already or not. A house that is broken is mended and counts meanwhile. One somebody bought has no bed for
+    the town, so another goes up.
+  - Nobody is raised for it. People come for the jobs there are, each to a real bed, so the beds over that stay free (and can be bought, `towns.sales`).
+  - They go up once the town's own plan is done, or there is no more ground for it, before anything else of `order`, round the hall first and then at the
+    outposts. They go over `most` and `hall` but count for them. With no ground for one, none goes up and the rest goes on.
+  - `before`, on natural land alone, names buildings of the town's plan that wait for these homes. Whatever comes earlier in the plan goes up first as it did, and the homes take
+    the place of the houses the plan names later. `building` must be only a home, with beds in its rooms where beds have places. `towns-houses.test.cjs` checks it.
 - **Where.** At the end of a path, off a road that leads from that outpost or hall, by the way that costs least (`streets.ts`, below).
   Its middle is within `near` of the outpost's, which is never more than half of `apart`. `gap` cells round it stay clear of whatever else was built.
 - **In what order.** The way to it first, piece by piece, then the building. As with all a town builds out there, one work at a time.

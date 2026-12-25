@@ -2063,6 +2063,14 @@ export function townsfolk(h: Hooks) {
   }
   /** A root for what is to go inside a town's wall. */
   const withinLine = (root: Root, line: {x: number, z: number, size: number}): Root => ({...root, near: (x, z) => root.near(x, z) && inSquare(line, {x, z})});
+  /** Whether a town has laid out fewer beds than its jobs call for (`outposts.grows.homes`). A home somebody has bought has none for it. What is
+   * broken or still going up counts as it will be, so nothing goes up in place of what is only to be mended. */
+  function homesDue(ctx: Context, town: Town, here: TownHere, works: Work[], met: (building: string) => boolean): boolean {
+    const {homes} = towns!.outposts!.grows!;
+    if (!homes) return false;
+    const {jobs, offer, reach} = workFor(ctx, town, works, met);
+    return works.reduce((n, w) => n + (bought(ctx, w.key) ? 0 : bedsMade(ctx, here, w)), 0) < Math.ceil(bedsNeeded(jobs, offer, reach, []) * homes.percent / 100);
+  }
   /** The next building a town puts up outside its walls (`outposts.grows`), at the root of its roads that has the fewest: laid out here with
    * all of the road and the path to it, and begun one after the other as any other work out there is. It is the next in the order
    * that it has what it takes for and that there is room for. The same for its hall and for each outpost. */
@@ -2074,13 +2082,17 @@ export function townsfolk(h: Hooks) {
     const fallback = townwide(here) && hallExhausted(ctx,town,here) && todo.length > 0;
     const hallDone = here.natural ? own.length-leftToBuild(here,false).length : 0;
     const more = ahead(ctx, town, here, grows.after + grows.each * (lots - (own.length - todo.length)));
-    if (!more && !todo.length) return town;
+    // Homes for the jobs it has come before all it needn't have, and after all of its plan there is room for, or sooner if they come before what is next in that.
+    const next = todo.find(name => (towns!.buildings[name].needs ?? []).every(met)), sooner = next !== undefined && !!grows.homes?.before?.includes(next) && homesDue(ctx, town, here, works, met);
+    const housing = !sooner && (!todo.length || !fallback && hallExhausted(ctx, town, here)) && (here.natural || town.next >= here.plan.works.length) && homesDue(ctx, town, here, works, met);
+    if (!more && !todo.length && !housing) return town;
+    const hallFirst = !!todo.length || housing;
     const many = (post?: Outpost) => plotsOf(here, post).filter(o => o !== post).length, half = here.site.size / 2;
-    for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post) - (post ? 0 : hallDone)})).sort((a, b) => Number(!b.post && !!todo.length) - Number(!a.post && !!todo.length) || a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
+    for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post) - (post ? 0 : hallDone)})).sort((a, b) => Number(!b.post && hallFirst) - Number(!a.post && hallFirst) || a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
       const key = plotKey(town, post);
-      const planned = !!todo.length && (!post || fallback);
+      const planned = !housing && !!todo.length && (!post || fallback);
       if (planned && !todo.some(name => (towns!.buildings[name].needs ?? []).every(met))) continue; // it is being built
-      if (!planned && (!more || n >= (post ? grows.most : grows.hall ?? 0)) || post && (n >= grows.most || !works.some(w => w.index === hallAt(post.n) && upright(w)))) continue;
+      if (!planned && !housing && (!more || n >= (post ? grows.most : grows.hall ?? 0)) || post && (n >= grows.most && !housing || !works.some(w => w.index === hallAt(post.n) && upright(w)))) continue;
       const row = ctx.db.training.key.find(key);
       let look = plots.get(key);
       if (!look && (!between && !planned || row && now < row.until)) continue;
@@ -2095,7 +2107,7 @@ export function townsfolk(h: Hooks) {
       const first = here.natural ? (towns!.natural?.first ?? []).filter(name => todo.includes(name) && !plotsOf(here).some(o => o.name === name)) : [];
       const kept = first.length ? roomKept(t, town, here, first) : [];
       if (!kept) return town;
-      const order = planned ? todo : grows.order.map((_, i) => grows.order[(i + n + (post?.n ?? 0)) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
+      const order = planned ? sooner ? [grows.homes!.building, ...todo] : todo : housing ? [grows.homes!.building] : grows.order.map((_, i) => grows.order[(i + n + (post?.n ?? 0)) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
       // What there is to choose from may change while they build.
       const choices = names.map(name => {
         const primary = towns!.buildings[name].structure, compact = here.natural && towns!.compactStructures?.[primary];
