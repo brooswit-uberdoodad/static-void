@@ -179,6 +179,8 @@ export interface Hooks {
   spare(ctx: Context, c: Actor): {over: bigint[], room: number, holds: number};
   /** An item on the ground there from now on, and nobody's. */
   lay(ctx: Context, id: bigint, roomId: string, at: {x: number, z: number}): void;
+  /** An item is no more, nor is anything the game knew of it: how many there were of it, or how often it could be used yet. */
+  unmake(ctx: Context, id: bigint): void;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -1405,7 +1407,7 @@ export function townsfolk(h: Hooks) {
     for (const table of ['home', 'homeOwner', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
       if (row.roomId === roomId && (!town || row.town === town)) ctx.db[table].key.delete(row.key);
     // What anybody had put away in its homes is theirs and not the town's: it lies there, as what they carry does. In a fresh room there is nothing.
-    for (const i of keptAll(ctx, roomId, town)) if (town) h.lay(ctx, i.id, roomId, i); else ctx.db.item.id.delete(i.id);
+    for (const i of keptAll(ctx, roomId, town)) if (town) h.lay(ctx, i.id, roomId, i); else h.unmake(ctx, i.id);
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
     for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'townScuff', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
@@ -1416,7 +1418,7 @@ export function townsfolk(h: Hooks) {
     }
     // What it had made goes with it, whoever that was put by for.
     if (OTHERS.length) for (const i of [...ctx.db.item.iter()])
-      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) ctx.db.item.id.delete(i.id);
+      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) h.unmake(ctx, i.id);
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
   function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
@@ -4820,14 +4822,27 @@ export function townsfolk(h: Hooks) {
 
   // ---- What they keep at home ----
 
-  /** Whether somebody stands in a building of a town. */
-  function standsIn(ctx: Context, c: Actor, work: string): boolean {
-    const w = towns ? ctx.db.townWork.key.find(work) : undefined, {x, z} = c.body ?? c;
-    if (!w || w.roomId !== c.roomId) return false;
-    return !!townsIn(ctx, w.roomId, h.seedOf(ctx, w.roomId)).find(o => w.roomId + '/' + o.name === w.town)?.worksAt(cellOf(x), cellOf(z)).includes(w.index);
+  /** Whether somebody stands in a building of a town: on a floor that one can walk to from its rooms or the places in them without leaving it. So
+   * not in the air there, nor up on its roof. One with nothing known in it, as laid out before there was any of that, goes by its door. In ruins,
+   * maybe without those floors, on whatever is left of it no higher than they were (as storesAt has it). */
+  function standsIn(ctx: Context, c: Actor, work: string, {columns, solid, slopes}: Scene): boolean {
+    const w = towns ? ctx.db.townWork.key.find(work) : undefined, b = c.body;
+    if (!w || !b || b.vy || b.grip || w.roomId !== c.roomId) return false;
+    const here = townsIn(ctx, w.roomId, h.seedOf(ctx, w.roomId)).find(o => w.roomId + '/' + o.name === w.town), x = cellOf(b.x), z = cellOf(b.z);
+    if (!here?.worksAt(x, z).includes(w.index)) return false;
+    const {rooms, stations} = laidOut(ctx, work), known: Node[] = [...rooms, ...stations], door = known.length ? undefined : doorOf(here, w.index), from = door ? [door] : known;
+    const ground: Ground = {columns, solid, slopes}, seen: Node[] = [], near = (n: Node, o: Node) => n.x === o.x && n.z === o.z && Math.abs(n.y - o.y) < 1;
+    if (!inUse(w) && !isHall(w)) return standAt(ground, x, z, b.y) !== undefined && from.some(n => b.y - n.y < 1);
+    const inside = (k: number, j: number) => here.worksAt(k, j).includes(w.index) || !!door && far({x: k, z: j}, door) <= 3;
+    for (const at of from) if (!seen.some(n => near(n, at))) {
+      const got = flood(ground, at, {inside, hands: false});
+      if (got.some(n => near(n, {x, z, y: b.y}))) return true;
+      seen.push(...got);
+    }
+    return false;
   }
   /** Whether a character may use what is in that home now: standing in it, and theirs to use (residence.ts). */
-  const uses = (ctx: Context, c: Actor, work: string): boolean => standsIn(ctx, c, work) && mayUse(residence(ctx, work), c.key);
+  const uses = (ctx: Context, c: Actor, work: string, scene: Scene): boolean => mayUse(residence(ctx, work), c.key) && standsIn(ctx, c, work, scene);
   /** With nothing else to do, home to their own bed with gear of their own that is of no use to them (h.spare), to put it away there. With a bed
    * somewhere else than before they get what they left there first, as much as they would carry, and bring it here. Whoever has no bed to
    * walk up to keeps it all on them. False with nothing to bring or get, or no way there for now. */

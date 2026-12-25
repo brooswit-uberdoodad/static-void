@@ -2990,8 +2990,8 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
   else if (intent.act === 'work') people.work(ctx, c, intent.task, scene);
   else if (intent.act === 'use') return use.use(ctx, c, intent.slot, intent, scene, intent.item);
   else if (intent.act === 'trade') trade(ctx, c, intent, scene);
-  else if (intent.act === 'keep') keep(ctx, c, intent.item, intent.work);
-  else if (intent.act === 'fetch') fetch(ctx, c, intent.item);
+  else if (intent.act === 'keep') keep(ctx, c, intent.item, intent.work, scene);
+  else if (intent.act === 'fetch') fetch(ctx, c, intent.item, scene);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
 
@@ -3334,24 +3334,25 @@ function drop(ctx:Context, c:Actor, id:bigint) {
 
 // Put one of its items away at home: the very same one, theirs still, and nobody else's to take or to count (holdings.ts homeFor). Only in a
 // home it may use what is in (residence.ts), standing in there, and no more in one than a backpack holds. Of one of the server's people only
-// what is their own; what somebody was only handed is nobody's to keep (as in trade).
-function keep(ctx:Context, c:Actor, id:bigint, work:string) {
+// what is their own; what somebody was only handed is nobody's to keep (as in trade). What goes from a backpack to a home or back has no name
+// for anybody else (gear_in_my_room), as what is moved about in a backpack.
+function keep(ctx:Context, c:Actor, id:bigint, work:string, scene:Scene) {
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined, owner = homeFor(c.key);
   if (!it || it.owner !== carrierOf(c) || c.kind === 'npc' && !isKept(it.slot) || ctx.db.issued.id.find(id)) return;
-  if (!people.uses(ctx, c, work) || piecesOf(ctx, owner).filter(i=>i.slot===work).length >= backpack) return;
+  if (piecesOf(ctx, owner).filter(i=>i.slot===work).length >= backpack || !people.uses(ctx, c, work, scene)) return;
   const was = readied(ctx, c), had = inHands(ctx, c), {x, z} = spot(c);
   putItem(ctx, {...it, roomId:c.roomId, owner, slot:work, scope:awayOf(owner), x, z});
   rearmed(ctx, c, was);
-  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
+  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:it.slot.startsWith('pack:')});
 }
 // And back out of there into its backpack, if there is a place. Its own it gets back also where it lives no more, and out of ruins.
-function fetch(ctx:Context, c:Actor, id:bigint) {
+function fetch(ctx:Context, c:Actor, id:bigint, scene:Scene) {
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined, owner = carrierOf(c);
-  if (!it || it.owner !== homeFor(c.key) || !people.standsIn(ctx, c, it.slot)) return;
+  if (!it || it.owner !== homeFor(c.key) || !people.standsIn(ctx, c, it.slot, scene)) return;
   const slot = (c.kind === 'npc' ? keepPack : freePack)(carried(ctx, owner), backpack);
   if (!slot) return;
   putItem(ctx, {...it, roomId:c.roomId, owner, slot, scope:scopeFor(owner, slot, c.roomId), x:0, z:0});
-  handled(ctx, c.key, inHands(ctx, c), {kind:'move', item:it.def, other:'', hidden:false});
+  handled(ctx, c.key, inHands(ctx, c), {kind:'move', item:it.def, other:'', hidden:true});
 }
 
 // The melee weapons it swings, which ones they are and their arcs, '' with none: an item change
@@ -5648,7 +5649,7 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
     const never = gear.filter(i=>!sells.includes(i)), held = all.length - never.length;
     return {over:[...never, ...sells.slice(0, Math.max(0, held - most))].map(i=>i.id), room:Math.max(0, most - all.length), holds:backpack};
   },
-  lay:(ctx, id, roomId, at) => itemsOn && lay(ctx, id, roomId, at),
+  lay:(ctx, id, roomId, at) => itemsOn && lay(ctx, id, roomId, at), unmake,
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),

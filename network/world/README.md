@@ -3259,9 +3259,11 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   no beds there from then on, so it houses nobody in it and raises nobody for it. It stays theirs while they are away and through a new
   build, and goes back to the town with an owner who is gone for good. Only one that is nobody's and that nobody has a
   bed in may be given over (`vacant`), so nobody loses theirs. Nothing sells one yet, and older rooms have no such row.
-- **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character: standing in
-  the building, `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back
-  also where they live no more. `keptIn(ctx, work)` in `holdings.ts` is everything anybody has in a building: whoever comes to sell homes
+- **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character standing in
+  the building: on a floor that one can walk to from its rooms without leaving it, so not in the air over it or on its roof; in ruins on
+  whatever is left. `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back
+  also where they live no more. Of what goes in from a backpack, or back into one, nobody else in the room is told the name.
+  `keptIn(ctx, work)` in `holdings.ts` is everything anybody has in a building: whoever comes to sell homes
   asks for one that is `vacant` and has nothing in it. Players get no reducer or view for either yet; those come with buying a home.
 
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
