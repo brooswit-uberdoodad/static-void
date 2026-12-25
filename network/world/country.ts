@@ -316,7 +316,7 @@ const keep = <T>(of: Map<string, T>, key: string, value: T): T => { if (of.size 
 /** Where the hall of one goes, as it will be kept: in the middle of its square, or as near to that as it stands on little footing and has
  * room for a road before its door, the way its main gate would look if it can, where it has a layout that stands. undefined: nowhere. */
 export const hallFor = (roomId: string, seed: number, here: TownHere): LotRow | undefined => finish(seekingHall(roomId, seed, here));
-/** The same a little at a time, as layouts take long. It is looked for once; after so many layouts it is the best there is by then. */
+/** The same a little at a time, as layouts take long. It is looked for once; after so many layouts without one there is no such place. */
 export function* seekingHall(roomId: string, seed: number, here: TownHere): Seeking<LotRow | undefined> {
   const key = seed + '/' + here.index;
   return halls.has(key) ? halls.get(key) : keep(halls, key, yield* hallAmong(roomId, seed, here, ALL * 4));
@@ -332,25 +332,32 @@ function* hallAmong(roomId: string, seed: number, here: TownHere, much?: number)
   const things = thingsOut([here]), land = streetland(roomId, seed, here, things, openIn(roomId, seed, here, things.built)), room = Math.floor(n / 4);
   for (let i = -room; i <= room; i += 4) for (let j = -room; j <= room; j += 4) for (let d = 0; d < 4; d++)
     all.push({x: x + (n >> 1) + i, z: z + (n >> 1) + j, front: (here.site.front + d) & 3, off: Math.hypot(i, j) + (d && 4)});
-  let best: {row: LotRow, cost: number} | undefined;
-  for (const at of all.sort((a, b) => a.off - b.off)) {
-    if (best && at.off >= best.cost) break; // each block of footing under a corner of it is as bad as four cells further out
-    const half = plotOf(at.front, structure), bed = standing(land, at.x, at.z, half, at.front, structure, () => undefined);
-    if (!bed || !starting(streetRules(), groundRules(), land, startAt(bed.door, at.front, bed.foot, road.size))) continue;
-    const row = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
-      base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
-    const cost = at.off + 4 * Math.max(...[row.minX, row.maxX].flatMap(i => [row.minZ, row.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
-    if (best && cost >= best.cost) continue;
-    if (much !== undefined) {
-      const asked = stands(here.index, half, at.front, layoutOf(seed, at), row.name, structure);
+  // Those with ground for it, as they are found: a layout, which is what takes long, is only asked of the best once none further out can be better.
+  const found: {row: LotRow, cost: number, stands: () => Seeking<boolean>}[] = [];
+  const best = function* (off: number): Seeking<LotRow | undefined> {
+    for (;;) {
+      const at = found.reduce((a, o, i) => a < 0 || o.cost < found[a].cost ? i : a, -1);
+      if (at < 0 || found[at].cost > off) return undefined;
+      const [{row, stands}] = found.splice(at, 1);
+      if (much === undefined) return row;
+      const asked = stands();
       let step = asked.next();
       for (; !step.done && much > 0; step = asked.next()) { much -= Math.abs(step.value); yield step.value; }
-      if (!step.done) break;
-      if (!step.value) continue;
+      if (step.done && step.value) return row;
+      if (!step.done) { found.length = 0; return undefined; }
     }
-    best = {row, cost};
+  };
+  for (const at of all.sort((a, b) => a.off - b.off)) {
+    const row = yield* best(at.off); // each block of footing under a corner of it is as bad as four cells further out
+    if (row || much !== undefined && much <= 0) return row;
+    const half = plotOf(at.front, structure), bed = standing(land, at.x, at.z, half, at.front, structure, () => undefined);
+    if (!bed || !starting(streetRules(), groundRules(), land, startAt(bed.door, at.front, bed.foot, road.size))) continue;
+    const lot = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
+      base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
+    const cost = at.off + 4 * Math.max(...[lot.minX, lot.maxX].flatMap(i => [lot.minZ, lot.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
+    found.push({row: lot, cost, stands: () => stands(here.index, half, at.front, layoutOf(seed, at), lot.name, structure)});
   }
-  return best?.row;
+  return yield* best(Infinity);
 }
 const settled = new WeakMap<TownHere, Map<string, TownHere>>();
 /** The town with its site at the door of its hall, saved or as it will be: there is no more to its site than that. Any other town is itself. */
