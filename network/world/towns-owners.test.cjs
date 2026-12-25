@@ -1,4 +1,4 @@
-// Whose a home is (residence.ts, and the table home_owner in index.ts). Nobody can buy one yet, so rows are put there by hand:
+// Whose a home is (residence.ts, and the table home_owner in index.ts). Buying one is towns-buys.test.cjs; here rows are put there by hand:
 //   rule    Only who bought it may use what is in it, or, with nobody having bought it, only who has a bed there. The same for a
 //           player and somebody of a town. Vacant is only one that nobody bought and nobody has a bed in.
 //   town    A town whose empty house is somebody's houses nobody there and raises nobody for its beds, while the other town fills

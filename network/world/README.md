@@ -3229,6 +3229,7 @@ down before they are in there, on its floor.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
+`towns-buys.test.cjs` sells the spare homes of two towns to a player and to somebody of a town, and none that anybody needs.
 `towns-people-jobs.test.cjs` gives a town of five jobs twice the beds: it stops at five, and one saved with more keeps them all.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
@@ -3282,7 +3283,20 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **A home somebody bought** has a row in the private table `home_owner`: the building, its town, and the character. The town has
   no beds there from then on, so it houses nobody in it and raises nobody for it. It stays theirs while they are away and through a new
   build, and goes back to the town with an owner who is gone for good. Only one that is nobody's and that nobody has a
-  bed in may be given over (`vacant`), so nobody loses theirs. Nothing sells one yet, and older rooms have no such row.
+  bed in may be given over (`vacant`), so nobody loses theirs. Older rooms have no such row.
+- **Buying one** is the intent `buyHome` (`home`, and `gold`, the most they agreed to), the same for a player and somebody of a town.
+  `sales: {homes: 100}` in the game's data turns it on: what a home costs, in percent of what its ground came to and its blocks cost, in gold,
+  goods at what a hundred of them are worth (`hundred`), rounded up. Without `sales` nothing is for sale. What the ground came to is kept when it is
+  paid, in the private table `home_ground`, so a new price for ground changes nothing for what stands. A home from the first day, which nobody
+  paid ground for, or from before that table goes by what ground costs now. With goods in it that the game gives no price, a home isn't sold.
+- **For sale is only a spare one**: a home that is whole and nobody's, that nobody has a bed, grows up or keeps anything in, with no goods or gear of
+  the town's there. And only while the beds in the town's other whole buildings are enough for everybody who lives there or is on the way, and for
+  every job with a number of places, had or not. A job with no number of places keeps no bed free, but a town with one goes on raising people
+  while it has beds, so its homes fill up: give each job its `places` where homes are to be spare.
+- **They buy it standing in it**, up, no foe of its town, with all of the gold in their own backpack. The town gets exactly what they pay, and
+  the row in `home_owner` is written with it, or nothing happens at all. People of a town never buy one by themselves: towns give them theirs.
+- **A client** reads `homes_in_my_room` (what is for sale and for how much, and what is mine) and `my_things_at_home` (mine alone), and calls
+  `buy_home_intent`, `keep_at_home` and `fetch_from_home`. Nobody is told who bought a home, only that it is no longer for sale.
 - **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character standing in
   the building: on a floor that one can walk to from its rooms without leaving it, so not in the air over it or on its roof; in ruins on
   whatever is left. `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back

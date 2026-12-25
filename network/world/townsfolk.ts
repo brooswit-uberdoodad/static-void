@@ -77,10 +77,10 @@ import {along, atWar, blockOf, built, hasBeds, isHome, landOf, saddled, studied,
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import {floorOf, pieces, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
-import {asideFor, boundAt, countOf, fenceOf, giveBack, homeFor, keptAll, loadBy, made, onTheWay, piecesOf, send, setAside, shelfOf, shelve, stockOf, waitsAt} from './holdings';
+import {asideFor, boundAt, countOf, fenceOf, giveBack, homeFor, keptAll, loadBy, made, onTheWay, piecesOf, send, setAside, shelfOf, shelve, stockOf, keptIn, waitsAt} from './holdings';
 import {advanced, attainable, may, spares, type Step} from './steps';
 import {brave, heir} from './masters';
-import {mayUse, type Residence} from './residence';
+import {mayUse, vacant, type Residence} from './residence';
 import {DEAL, type Stand} from './stalls';
 import {isLikeness} from './likeness';
 import {isCalled} from './called';
@@ -170,6 +170,8 @@ export interface Hooks {
   pocket(ctx: Context, c: Actor): Hands | undefined;
   /** So much gold is theirs from now on, to keep. What a town had of it is gone from there by then. */
   earns(ctx: Context, c: Actor, gold: number): void;
+  /** What a hundred units of something are worth in gold (items.ts hundred); undefined for what can't be weighed in it, and for all with no gold to carry. */
+  worth(what: Resource): number | undefined;
   /** Whether they have room in their own pack for all of that. */
   pockets(ctx: Context, key: string, gold: number): boolean;
   /** The next piece of gear in their backpack that is their own and that somebody would have, and for how much. stand: who, asked only with something to sell. */
@@ -303,6 +305,8 @@ const SCOUT = 'scout:';          // or where the next outpost goes was looked in
 const KNOWN = 'known:';          // which stays, as this, once it has been learnt
 const RIDE = 'ride:';            // or something to ride that is being made, its kind after this, its key the work's and this after it
 const RIDDEN = 'ridden:';        // or that a unit has what it rides made for it, its creature after this, its key the town's, /ridden/ and the creature
+/** Whether a training row is somebody the town raises or trains, and none of those above. */
+const isRaised = (r: {unit: string}): boolean => ![FORGE, MAKE, CALLED, STUDY, KNOWN, SCOUT, RIDE, RIDDEN].some(other => r.unit.startsWith(other));
 const npcKey = (key: string) => 'npc:' + key;
 const workKey = (town: string, index: number) => town + '/' + index;
 /** The number of a work in its town's plan. */
@@ -1435,7 +1439,7 @@ export function townsfolk(h: Hooks) {
   /** Everything of a room's towns, or of one of them. */
   function clear(ctx: Context, roomId: string, town?: string) {
     // By the town each row names, whatever its key does and whatever the pack has now: a bed goes also when whoever had it is long gone.
-    for (const table of ['home', 'homeOwner', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
+    for (const table of ['home', 'homeOwner', 'homeGround', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
       if (row.roomId === roomId && (!town || row.town === town)) ctx.db[table].key.delete(row.key);
     // What anybody had put away in its homes is theirs and not the town's: it lies there, as what they carry does. In a fresh room there is nothing.
     for (const i of keptAll(ctx, roomId, town)) if (town) h.lay(ctx, i.id, roomId, i); else h.unmake(ctx, i.id);
@@ -1450,6 +1454,18 @@ export function townsfolk(h: Hooks) {
     // What it had made goes with it, whoever that was put by for.
     if (OTHERS.length) for (const i of [...ctx.db.item.iter()])
       if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) || i.owner.startsWith(boundAt(town + '/')) : /^(stock|fence|aside|bound|load):/.test(i.owner))) h.unmake(ctx, i.id);
+  }
+  /** What something is worth in gold, in hundredths: undefined if any of it can't be weighed in gold. */
+  const worthOf = (price: Price): number | undefined => parts(price).reduce<number | undefined>((sum, [what, n]) => {
+    const each = h.worth(what);
+    return sum === undefined || each === undefined ? undefined : sum + n * each;
+  }, 0);
+  /** A home keeps what its ground came to when that was paid, for whoever buys it one day (onSale). */
+  function grounded(ctx: Context, town: Town, index: number, name: string, price: Price) {
+    const worth = isHome(towns!, name) ? worthOf(price) : undefined, key = workKey(town.key, index);
+    if (worth === undefined) return;
+    ctx.db.homeGround.key.delete(key);
+    ctx.db.homeGround.insert({key, roomId: town.roomId, town: town.key, worth});
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
   function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
@@ -1749,7 +1765,7 @@ export function townsfolk(h: Hooks) {
     converted(t, town, here, works);
     if (folk) graduate(t, town, here, works, canLearn);
     const all = t.folk.filter(f => f.town === town.key), mine = all.filter(f => !guestOf(town, f.unit));
-    const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => ![FORGE, MAKE, CALLED, STUDY, KNOWN, SCOUT, RIDE, RIDDEN].some(other => r.unit.startsWith(other)));
+    const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(isRaised);
     const inTraining: typeof rows = [], held = new Set<string>();
     // How many there are of each, those in training too: kept up as they arrive and
     // begin below, so that everything decided in this look goes by the same numbers.
@@ -1777,6 +1793,7 @@ export function townsfolk(h: Hooks) {
     if (!t.opened && ground && covers(ownedBy(ctx, town).town, ground, only(kept, ground))) {
       t.opened = true;
       if (total(ground)) town = spend(ctx, town, ground)!;
+      grounded(ctx, town, town.next, here.plan.works[town.next].name, ground);
       town = open(ctx, town, here, t.seed, town.next, false);
       t.works.delete(town.key);
     }
@@ -1925,6 +1942,7 @@ export function townsfolk(h: Hooks) {
     const begin = (index: number, name: string, raised: Raised | undefined, price: Stock, structure?:string) => {
       t.opened = true;
       if (total(price)) town = spend(ctx, town, price)!;
+      grounded(ctx, town, index, name, price);
       layDown(ctx, town, index, name, raised, false,structure);
       frames.delete(town.key);
       t.works.delete(town.key);
@@ -2488,11 +2506,11 @@ export function townsfolk(h: Hooks) {
   /** Whether a building others need is there, or comes too late in the town's own plan for them to wait for. */
   const metBy = (here: TownHere, works: Work[], n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
   /** How many people a town has jobs for that somebody can come to (jobs.ts employs, steps.ts attainable), those at the outposts it has and is building too. */
-  const jobsFor = (town: Town, works: Work[], met: (building: string) => boolean, have: {creature: string, out: boolean}[] = []): number => {
+  const jobsFor = (town: Town, works: Work[], met: (building: string) => boolean, have: {creature: string, out: boolean}[] = [], numbered = false): number => {
     const {units} = defOf(town), jobs = units.map(jobOf), folk = units.find(u => u.role === 'folk')!.creature;
     const offer: Employer = {met, workers: towns!.workers, hands: towns!.folk!.hands, posts: works.filter(w => outAt(w) && (!w.finished || inUse(w))).length, places: towns!.outposts?.jobs ?? {},
       offered: (j, name) => works.filter(w => w.name === name && !outAt(w) && offers(w, j)).length};
-    return employs(jobs, offer, attainable(jobs, offer, folk), have);
+    return employs(jobs, offer, attainable(jobs, offer, folk), have, numbered);
   };
   /** The structures with beds in their rooms. */
   const withBeds = new Set(bedded ? Object.keys(towns!.structures).filter(structure => hasBeds(towns!, {structure})) : []);
@@ -2520,7 +2538,7 @@ export function townsfolk(h: Hooks) {
     }
     const age = (key: string) => Number(key.slice(key.lastIndexOf('#') + 1));
     for (const key of [...without].sort((a, b) => age(a) - age(b))) {
-      const old = ctx.db.home.key.find(key), c = h.characterOf(ctx, npcKey(key)), open = works.filter(w => free.get(w.key)?.size);
+      const old = ctx.db.home.key.find(key), c = h.characterOf(ctx, npcKey(key)), open = works.filter(w => free.get(w.key)?.size && !ctx.db.homeOwner.key.find(w.key));
       const off = (w: Work) => { const door = doorOf(here, w.index), {x, z} = c ? spot(c) : door; return Math.hypot(door.x - x, door.z - z); };
       const w = open.map(w => ({w, off: off(w)})).sort((a, b) => a.off - b.off || a.w.index - b.w.index)[0]?.w;
       if (w) {
@@ -4985,6 +5003,84 @@ export function townsfolk(h: Hooks) {
     }
     return false;
   }
+  // ---- Homes to buy ----
+
+  /** What the blocks of a building cost, in hundredths of gold, by the town's looks and its blueprint: the same for as long as those are. */
+  const blocksWorth = new Map<string, number | undefined>();
+  function builtFor(town: Town, blocks: string): number | undefined {
+    const key = town.index + ' ' + blocks;
+    if (!blocksWorth.has(key)) {
+      const price = stock();
+      for (const {id} of unpackBlocks(blocks)) for (const [what, n] of parts(blockOf(towns!, town.index, id))) price[what] += n;
+      if (blocksWorth.size >= 256) blocksWorth.clear();
+      blocksWorth.set(key, worthOf(price));
+    }
+    return blocksWorth.get(key);
+  }
+  /** What a home is sold for: the game's part (`sales`) of what its ground came to, as it was paid, and what its blocks cost, in whole gold and never
+   * for nothing. One that was there on the first day or is from before that was written down goes by what such ground costs now. undefined: it can't be. */
+  function askedFor(ctx: Context, town: Town, here: TownHere, w: Work): number | undefined {
+    const plan = ctx.db.townPlan.key.find(w.key), structure = fittingStructure(ctx, here, w), s = structure && towns!.structures[structure];
+    const ground = ctx.db.homeGround.key.find(w.key)?.worth ?? (s ? worthOf(plus({}, towns!.land?.plot ?? {}, s.width * s.depth)) : undefined);
+    const blocks = plan && builtFor(town, plan.blocks);
+    if (ground === undefined || blocks === undefined) return undefined;
+    const gold = Math.max(1, Math.ceil((ground + blocks) * towns!.sales!.homes / 10000));
+    return noPrice({gold}) ? undefined : gold;
+  }
+  /** The homes a town has no need of, and what it asks for each. One it sells stands whole and is nobody's: not bought, nobody has a bed or grows up in
+   * it, and neither what somebody keeps nor anything of the town's is in it. Without it the town still has, in what stands whole, a bed for everybody who
+   * lives there or is on the way and for every job with a number of places. Nobody is ever put out for it. */
+  function onSale(ctx: Context, town: Town): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!towns?.sales || !Number(ctx.db.townWork.count())) return out;
+    const works = worksOf(ctx, town), idle = works.filter(w => isHome(towns!, w.name) && w.finished && !w.missing && !w.hurt
+      && vacant(residence(ctx, w.key)) && !ctx.db.training.key.find(w.key));
+    const here = idle.length ? townsIn(ctx, town.roomId, h.seedOf(ctx, town.roomId)).find(o => town.roomId + '/' + o.name === town.key) : undefined;
+    if (!here) return out;
+    const beds = new Map(works.filter(w => w.finished && !w.missing && !ctx.db.homeOwner.key.find(w.key)).map(w => [w.key, bedsMade(ctx, here, w)]));
+    const living = [...ctx.db.folk.iter()].filter(f => f.town === town.key && !guestOf(town, f.unit)).length + [...ctx.db.training.iter()].filter(r => r.town === town.key && isRaised(r)).length;
+    const needs = Math.max(living, jobsFor(town, works, n => metBy(here, works, n), [], true)), all = [...beds.values()].reduce((n, made) => n + made, 0);
+    for (const w of idle) {
+      const made = beds.get(w.key)!;
+      if (!made || all - made < needs || keptIn(ctx, w.key).length || holdsTowns(ctx, town, w)) continue;
+      const gold = askedFor(ctx, town, here, w);
+      if (gold !== undefined) out.set(w.key, gold);
+    }
+    return out;
+  }
+  /** Whether anything of the town's lies in a building, whatever that was before: goods, gear, or a piece that waits there for another. */
+  const holdsTowns = (ctx: Context, town: Town, w: Work): boolean => [...ctx.db.workStock.iter()].some(r => r.work === w.key && (r.amount || r.war))
+    || OTHERS.length > 0 && [...ctx.db.item.iter()].some(i => i.slot === w.key && (i.owner === stockOf(town.key) || i.owner.startsWith(boundAt(town.key + '/'))));
+  /** The home a character stands in, if its town would sell it to them: whose it is and for how much. Never to a foe. The same for everybody. */
+  function homeOffer(ctx: Context, c: Actor, work: string, scene: Scene): {town: string, gold: number} | undefined {
+    const w = towns?.sales ? ctx.db.townWork.key.find(work) : undefined, town = w && w.roomId === c.roomId ? ctx.db.town.key.find(w.town) : undefined;
+    const gold = town && onSale(ctx, town).get(work);
+    if (!town || gold === undefined || relation(c, {key: '', faction: town.name}, h.feudIn(ctx, town.roomId)) === 'foe' || !standsIn(ctx, c, work, scene)) return undefined;
+    return {town: town.key, gold};
+  }
+  /** It is theirs from now on, and the town has their gold. Whoever buys it pays in the same reducer. Both, or neither. */
+  function sellHome(ctx: Context, c: Actor, work: string, scene: Scene): boolean {
+    const sale = homeOffer(ctx, c, work, scene);
+    if (!sale || !deal(ctx, sale.town, {takes: {gold: sale.gold}})) return false;
+    ctx.db.homeOwner.insert({key: work, roomId: c.roomId, town: sale.town, owner: c.key});
+    return true;
+  }
+  /** The homes of a room that somebody could buy or has bought, with where their doors are. gold: what is asked; 0 for one of their own.
+   * What others have bought is not said. */
+  function homesFor(ctx: Context, roomId: string, who: string): {key: string, town: string, name: string, x: number, z: number, beds: number, gold: number, mine: boolean}[] {
+    if (!towns) return [];
+    const own = [...ctx.db.homeOwner.iter()].filter(r => r.roomId === roomId && r.owner === who).map(r => ({key: r.key, town: r.town, gold: 0, mine: true}));
+    const sales = towns.sales ? [...ctx.db.town.iter()].filter(t => t.roomId === roomId).flatMap(t => [...onSale(ctx, t)].map(([key, gold]) => ({key, town: t.key, gold, mine: false}))) : [];
+    if (!own.length && !sales.length) return [];
+    const all = new Map(townsIn(ctx, roomId, h.seedOf(ctx, roomId)).map(o => [roomId + '/' + o.name, o]));
+    return [...own, ...sales].flatMap(r => {
+      const here = all.get(r.town), w = ctx.db.townWork.key.find(r.key);
+      if (!here || !w) return [];
+      const {x, z} = doorOf(here, w.index);
+      return [{...r, name: w.name, x, z, beds: bedsMade(ctx, here, w)}];
+    });
+  }
+
   /** Whether a character may use what is in that home now: standing in it, and theirs to use (residence.ts). */
   const uses = (ctx: Context, c: Actor, work: string, scene: Scene): boolean => mayUse(residence(ctx, work), c.key) && standsIn(ctx, c, work, scene);
   /** With nothing else to do, home to their own bed with gear of their own that is of no use to them (h.spare), to put it away there. With a bed
@@ -5370,5 +5466,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates, residence, standsIn, uses};
+  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates, residence, standsIn, uses, homeOffer, sellHome, homesFor};
 }

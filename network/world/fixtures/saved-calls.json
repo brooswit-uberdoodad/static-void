@@ -95,5 +95,10 @@
  "blowsInMyRoom": "view {name:\"blows_in_my_room\",public:true} t.array(t.row(\"BlowInMyRoom\",{id:t.string().primaryKey(),key:t.string(),roomId:t.string(),target:t.string(),who:t.string(),seq:t.u32(),part:t.string(),weapon:t.string(),outcome:t.string(),swing:t.u32()}))",
  "tiesInMyRoom": "view {name:\"ties_in_my_room\",public:true} t.array(t.row(\"TieInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),other:t.string(),until:t.u64()}))",
  "likenessesInMyRoom": "view {name:\"likenesses_in_my_room\",public:true} t.array(t.row(\"LikenessInRoom\",{key:t.string().primaryKey(),of:t.string()}))",
- "npcKitsInMyRoom": "view {name:\"npc_kits_in_my_room\",public:true} t.array(t.row(\"NpcKit\",{key:t.string().primaryKey(),activeKit:t.u8(),disarmed:t.bool()}))"
+ "npcKitsInMyRoom": "view {name:\"npc_kits_in_my_room\",public:true} t.array(t.row(\"NpcKit\",{key:t.string().primaryKey(),activeKit:t.u8(),disarmed:t.bool()}))",
+ "homesInMyRoom": "view {name:\"homes_in_my_room\",public:true} t.array(t.row(\"HomeInRoom\",{key:t.string(),town:t.string(),name:t.string(),x:t.i32(),z:t.i32(),beds:t.u32(),gold:t.u32(),mine:t.bool()}))",
+ "buyHomeIntent": "reducer {sequence:t.u32(),home:t.string(),gold:t.u32()}",
+ "keepAtHome": "reducer {itemId:t.u64(),home:t.string()}",
+ "fetchFromHome": "reducer {itemId:t.u64()}",
+ "myThingsAtHome": "view {name:\"my_things_at_home\",public:true} t.array(t.row(\"ThingAtHome\",{id:t.u64(),home:t.string(),def:t.string(),amount:t.u32()}))"
 }

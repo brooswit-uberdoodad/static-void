@@ -240,12 +240,13 @@ export const placesOf = (j: Job, town: Pick<Employer, 'offered'>): number => roo
  * the most it keeps, and what its outposts have places for besides. No end to it where a job says no number of places, a soldier's
  * say: whoever wants a town to stop there says how many each building has.
  * reach: the jobs somebody can come to, in the town and at its outposts (steps.ts attainable). Places nobody can ever fill are no work.
- * have: what those who live there do already. Whoever has a job nobody could come to now keeps it, and takes no place from the next one. */
-export function employs(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[] = []): number {
+ * have: what those who live there do already. Whoever has a job nobody could come to now keeps it, and takes no place from the next one.
+ * numbered: leave out the jobs that say no number of places, so that there always is an end to it. */
+export function employs(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[] = [], numbered = false): number {
   const sum = (of: Job[]) => of.reduce((n, j) => n + placesOf(j, town), 0), works = (j: Job) => ROLES[j.role].works;
   // Whoever is the master of those who ride has one of their places, and is nobody more.
   const own = jobs.filter(j => reach.home.has(j.creature) && !jobs.some(o => o.mounts && o.creature === j.master));
-  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
+  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j) && !(numbered && placesOf(j, town) === Infinity))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
     + have.filter(h => !(h.out ? reach.out : reach.home).has(h.creature) && jobs.some(j => j.creature === h.creature && j.role !== 'folk')).length;
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
