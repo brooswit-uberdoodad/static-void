@@ -6,6 +6,9 @@
 //   raid     It is made of those who march, no sooner or later for the escorts, who go when theirs goes,
 //            keep near and out from under the feet of the one from their own building, and go
 //            for whoever comes near that one, not for others farther off.
+//   step     Each has a turn right after theirs, whichever second and number it began on, so it is as far from them all
+//            through a second. A turn a second, all along: none missed and none too many, also when theirs falls, is off
+//            its mount, stays behind or is another now.
 //   lost     Theirs dies while they are out: off the raid and back to town, before they go with anybody else, also
 //            another of the same building who is out and near; whoever is in sight is left alone, who is at them is
 //            not, and then it is on home. There they are given somebody as ever. No way to theirs: another.
@@ -47,9 +50,22 @@ const folk = kind => w.people('ember').filter(f => f.unit === 'ember-' + kind), 
 const building = f => db.townWork.key.find(db.station.key.find(f.key).work).name, on = f => db.riding.key.find('npc:' + f.key)?.on
 const off = (p, q) => Math.hypot(body(p).x - body(q).x, body(p).z - body(q).z), now = f => db.folk.key.find(f.key)
 const at = name => folk('escort').filter(f => building(f) === name), wardOf = f => now(f).job === 'follow' ? now(f).at.split(',').slice(2).join().replace('npc:', '') : undefined
-const learnt = new Set()
+const learnt = new Set(), turns = new Map(), moved = {shift: 0, of: 0}
+/** Every escort has its turn each second: later once by less than another when it is given somebody else, or theirs has moved. */
+const beat = () => {
+  for (const f of folk('escort')) {
+    const was = turns.get(f.key), at = now(f).nextAt; turns.set(f.key, at)
+    if (!(db.npc.key.find(f.key)?.health > 0)) continue
+    assert.ok(w.clock <= at + 100_000n, 'none missed, whatever became of theirs')
+    // Near a player they have every look, and asked out of somebody's way one at once, as anybody does.
+    if (was === undefined || at === was || at <= w.clock || db.watched.key.find(f.key) || db.hiring.key.find(f.key)) continue
+    const step = at - was; moved.of++; if (step > 1_000_000n) moved.shift++
+    // Who finds no way to somebody rests longer before the next look, as anybody does.
+    assert.ok(step >= 1_000_000n && (step <= 2_000_000n || now(f).shun), 'and none too many or too few: ' + step)
+  }
+}
 const look = () => {
-  w.books()
+  w.books(); beat()
   for (const h of db.hiring.iter()) if (h.until) learnt.add(h.key)
   for (const [unit, name, most] of [['rider', 'stable', 2], ['pilot', 'works', 1], ['escort', 'works', 2], ['escort', 'stable', 1]])
     assert.ok([...db.station.iter()].filter(r => r.unit === 'ember-' + unit && db.townWork.key.find(r.work).name === name).length <= most, 'no more than it has places for')
@@ -82,6 +98,19 @@ console.log('on the way: nearest', gaps[0].toFixed(1), 'half within', gaps[gaps.
 assert.ok(share(8) > 0.9, 'they keep by the pilot: ' + share(8)); assert.ok(gaps[0] >= 0.9 && gaps[Math.floor(gaps.length / 20)] > 1.3, 'and out from under their feet')
 const up = k => db.npc.key.find(k)?.health > 0
 assert.ok(now(pilot).raid && up(pilot.key) && mine.some(up), 'there, though somebody may have fallen on the way')
+
+// ---- In step ----
+// Whatever tenth of a second either of them has its turn on: a moment later the escort's comes in the same look as the pilot's, and so
+// nobody sees it nearer in one part of a second than in another.
+{
+  const phase = f => now(f).nextAt % 1_000_000n
+  for (let n = 0n; n < 10n; n++) {
+    const k = {key: mine[Number(n) % 2]}; if (!up(k.key)) continue
+    for (const f of [k, pilot]) db.folk.key.update({...now(f), nextAt: now(f).nextAt + (f === k ? n : 3n) * 100_000n})
+    turns.delete(k.key); w.run(2.5, look)
+    if (up(k.key) && up(pilot.key)) assert.equal(phase(k), phase(pilot), n + ' tenths apart')
+  }
+}
 
 // ---- Somebody comes for the pilot ----
 {
@@ -135,11 +164,14 @@ const after = (k, one) => !!db.folk.key.find(k)?.foe.includes(one.key)
   const lost = folk('rider').find(f => f.key === wardOf(guard)), other = folk('rider').find(f => f.key !== lost.key)
   // Up on the hall's roof, on foot: nobody walks there.
   const blocks = require(out + '/check/masonry.js').unpackBlocks(db.townPlan.key.find(w.works('ember', 'hall')[0].key).blocks), high = Math.max(...blocks.map(b => b.y)), top = blocks.find(b => b.y === high)
-  const own = [...db.ridable.iter()].find(r => r.keeper === 'npc:' + lost.key), hold = () => { look(); db.npcBody.key.update({...body(lost), x: top.x, z: top.z, y: high + 1, vy: 0, grip: 0}) }
-  w.lose(() => { db.riding.key.delete('npc:' + lost.key); if (own.rider) db.ridable.key.update({...own, rider: ''}); db.route.key.delete(lost.key); hold() })
+  const own = [...db.ridable.iter()].find(r => r.keeper === 'npc:' + lost.key), hold = () => { look(); db.npcBody.key.update({...body(lost), x: top.x, z: top.z, y: high + 1, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(lost.key), x: top.x, z: top.z}) }
+  // They have no turn of their own up there: the escort's comes right after it, and would see them where that took them.
+  const still = seconds => db.folk.key.update({...now(lost), nextAt: now(lost).nextAt + BigInt(seconds) * 1_000_000n})
+  w.lose(() => { db.riding.key.delete('npc:' + lost.key); if (own.rider) db.ridable.key.update({...own, rider: ''}); db.route.key.delete(lost.key); hold(); still(200) })
   w.until('no way to that one: with the other', 90, () => wardOf(guard) === other.key, hold)
   assert.ok(db.npc.key.find(lost.key).health > 0 && db.station.key.find(lost.key), 'who still has their job')
   console.log('no way to one rider: with the other')
+  still(-200)
   db.town.key.update({...w.town('ember'), raidUntil: w.clock})
   w.until('home, all of them, each by theirs', 500, () => folk('escort').every(f => !now(f).raid && (!wardOf(f) || off(f, folk('pilot').concat(folk('rider')).find(r => r.key === wardOf(f))) < 8)), look)
 }
@@ -181,4 +213,5 @@ const after = (k, one) => !!db.folk.key.find(k)?.foe.includes(one.key)
   assert.equal(db.minding.key.find(guard.key).who, 'npc:' + second.key)
   console.log('their rider fell', from.toFixed(0), 'cells from home, the other one by them: home first, and with that one from there')
 }
+assert.ok(moved.of > 1000 && moved.shift < moved.of / 20, 'a turn a second: ' + JSON.stringify(moved))
 console.log('books kept on', w.ledger.ticks, 'ticks; made', JSON.stringify(w.ledger.made), 'learnt', w.ledger.learnt)

@@ -33,3 +33,12 @@ export function beside(at: {x: number, z: number}, ward: {x: number, z: number},
   const dx = at.x - ward.x, dz = at.z - ward.z, d = Math.hypot(dx, dz);
   return d >= CLOSE && d <= BY && !(facing && (facing.x || facing.z) && dx * facing.x + dz * facing.z > 0.5 * d * Math.hypot(facing.x, facing.z));
 }
+/** Who has a turn, in what order: as they come, but whoever looks after somebody right after them. `minds`: the key
+ * of whom one of them looks after, if anybody, and `key` their own. Nobody is left out, and nobody has two. */
+export function inStep<T>(due: readonly T[], minds: (one: T) => string | undefined, key: (one: T) => string): T[] {
+  const lead = new Map(due.filter(o => !minds(o)).map(o => [key(o), o])), sets = new Map<T, T[]>();
+  for (const o of due) { const who = lead.get(minds(o) ?? '') ?? o; sets.set(who, [...sets.get(who) ?? [], ...who === o ? [] : [o]]); }
+  return [...sets].flatMap(([who, others]) => [who, ...others]);
+}
+/** How long after `at` the other one's next turn is, of turns `every` so long: 0 when they fall together, and always less than one of them. */
+export const lateBy = (at: bigint, theirs: bigint, every: bigint): bigint => ((theirs - at) % every + every) % every;
