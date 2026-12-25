@@ -3240,7 +3240,7 @@ down before they are in there, on its floor.
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
 `towns-buys.test.cjs` sells the spare homes of two towns to a player and to somebody of a town, and none that anybody needs,
-nor one that somebody is on the way to a job in.
+nor one that somebody is on the way to a job in or where something paid for isn't done.
 `towns-people-jobs.test.cjs` gives a town of five jobs twice the beds: it stops at five, and one saved with more keeps them all.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
@@ -3302,7 +3302,7 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   paid ground for, or from before that table goes by what ground costs now. With goods in it that the game gives no price, a home isn't sold.
 - **For sale is only a spare one**: a home that is whole and nobody's, that nobody has a bed, grows up or keeps anything in, with no goods or gear of
   the town's there or meant for it. Nor while somebody is on the way to a job there or has a set put by for one, as in a room saved when that house
-  still had jobs: it is sold once both are done with. A home once bought gives nobody of the town a job either, whatever a later build makes of it.
+  still had jobs: it is sold once both are done with. The same for anything the town has paid for there and that isn't done (next). A home once bought gives nobody of the town a job either, whatever a later build makes of it.
   It stays private in any later build, also one that says such a house takes loads, grows, makes or sells something: nobody of the town
   puts anything down there, takes anything up, picks, works or learns there, the town counts nothing in it as its own, and plans on other
   buildings for all that. Only the walls are still the town's to mend. The houses nobody bought are what that build says.
@@ -3310,6 +3310,12 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   more for each place at a job that nobody has and nobody without a job can take. So seven who fight with no number of places and seven places nobody
   has are fourteen beds. Places nobody can ever come to keep none free. A job with no number of places keeps no bed free, but a town with one goes on raising people
   while it has beds, so its homes fill up: give each job its `places` where homes are to be spare.
+- **What a town pays for ahead of time** is written down in the private table `paid_for`: what its people make at a bench, a batch of metal, a piece at a
+  smith's, a mount or a machine, and what a job takes besides the pay, with the building, what it cost and whether that came from what is put by
+  for war. The row goes when the thing is done. Where it can't be done any more, as the building is gone, makes no such thing in this build or is somebody's
+  home now, the town has all of it back, once, where it came from and never in a home; whoever was learning keeps their pay. What
+  was begun before that table is written down as soon as a build that knows it runs. One that doesn't know what it came to leaves it as it is, and that
+  home unsold, for a build that does.
 - **They buy it standing in it**, up, no foe of its town, with all of the gold in their own backpack. The town gets exactly what they pay, and
   the row in `home_owner` is written with it, or nothing happens at all. People of a town never buy one by themselves: towns give them theirs.
 - **A client** reads `homes_in_my_room` (what is for sale and for how much, and what is mine) and `my_things_at_home` (mine alone), and calls

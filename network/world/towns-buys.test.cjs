@@ -9,12 +9,15 @@
 //   turned   A home somebody has bought stays theirs in a later build where such a house is something else: takes loads, grows, makes, keeps a shop, has jobs.
 //            Nobody of the town puts anything down there, takes anything up, picks, works, learns or sleeps there, and its owner goes on keeping their
 //            things in it, there and back in the build it was bought in. The other houses are what the new build says.
+//   paid     A house that was a workshop isn't sold while anything there is paid for and not done. In a build where it is only a home the town has what
+//            went into that back, once and in the purse it came out of, and then it is for sale. The same for one somebody has already, and nothing
+//            is put down in it. Where nobody can say what it came to it stays, unsold, until a build can. Done before, what was made is there.
 //   rule     Only standing in it, up, no foe of the town's, for no more than was said, and with all of the gold. Then it is theirs, the town has
 //            exactly that gold and they have exactly that much less. Whoever else comes is too late.
 //   use      A player's own calls: what is for sale in their room and what is theirs, buy it, put something in, leave, come back and take it out.
 //   saved    A room from before any of this sells what is spare, and one with a home sold goes on with that. A town cleared takes only its own.
 //   nobody   Rich as they are, nobody of a town buys one by themselves, and a game that says nothing about sales sells none.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-buys.test.cjs [price|spare|hired|turned|rule|use|saved|nobody]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-buys.test.cjs [price|spare|hired|turned|paid|rule|use|saved|nobody]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
@@ -34,7 +37,7 @@ const pack = (sales, plot = 2, endless = false, job = '', house = '') => p => {
   // One more job, for one with a sword out of the town's own stores, at each house or only at the barracks: a house is a home and nothing else then.
   if (job) {
     t.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
-    for (const town of t.towns) town.units.push({creature: town.name + '-watch', role: 'soldier', at: job, cost: {gold: 30}, seconds: 20, equipment: 'sword', health: 3, places: 1, rest: 1, station: ['drill'], kit: [{'kit0.mainHand': 'sword'}]})
+    for (const town of t.towns) town.units.push({creature: town.name + '-watch', role: 'soldier', at: job, cost: {gold: 30, wood: 6}, seconds: 20, equipment: 'sword', health: 3, places: 1, rest: 1, station: ['drill'], kit: [{'kit0.mainHand': 'sword'}]})
   }
   if (house === 'store') t.buildings.house.takes = ['ore']
   if (house === 'all') Object.assign(t.buildings.house, {takes: ['ore', 'gold', 'wood', 'food', 'stone', 'metal'], grows: {each: 40, again: 90}, makes: {from: {stone: 5}, to: {metal: 5}, seconds: 15},
@@ -166,12 +169,20 @@ const parts = {
     }
     const refused = why => { rich(old, me(old), 9999); goes(old, me(old), bed); const [items, jobs] = [plain(db.item), plain(db.hiring)]; assert.equal(asked(), undefined, why)
       assert.equal(buy(old, me(old), key, 9999), undefined, why); assert.deepEqual([plain(db.item), plain(db.hiring)], [items, jobs], why) }
-    const free = () => { db.hiring.key.delete(r.key) }, back = () => { for (const o of [...db.item.iter()]) if (o.owner === 'aside:' + r.key) db.item.id.update({...o, owner: 'stock:' + r.town, slot: r.town + '/0'}) }
+    const free = () => { db.hiring.key.delete(r.key); db.paidFor.key.delete(r.key) }, back = () => { for (const o of [...db.item.iter()]) if (o.owner === 'aside:' + r.key) db.item.id.update({...o, owner: 'stock:' + r.town, slot: r.town + '/0'}) }
     trying(old, () => { quiet(); refused('somebody is on the way to a job there'); back(); refused('also with nothing put by') })
     trying(old, () => { quiet(); free(); refused('what is put by for them is there'); back(); assert.ok(asked(), 'neither'); assert.equal(buy(old, me(old), key, 9999), me(old)) })
     for (const [owner, slot, why] of [['bound:' + key, r.town + '/0', 'a piece waits there for another building'], ['load:' + r.key, key, 'one is on its way there']])
       trying(old, () => { quiet(); free(); back(); db.item.insert({id: 0n, roomId: ROOM, def: 'sword', owner, slot, scope: 'away:' + owner, x: 0, z: 0}); refused(why) })
     trying(old, () => { quiet(); free(); back(); db.training.insert({key: key + 'make:', roomId: ROOM, town: r.town, unit: 'make:house', until: old.clock}); refused('something is made there') })
+    // Paid for, and then somebody's (a saved room from before a sale waited for that): they keep their pay, the town has the rest back, once, and nothing of it is in there.
+    const paid = asWork.open(ROOM, {from: w}); paid.until('paid for', 120, () => !!paid.db.hiring.key.find(r.key)?.until)
+    const note = paid.db.paidFor.key.find(r.key); assert.deepEqual([note.work, JSON.parse(note.cost)], [key, {wood: 6}]); paid.db.homeOwner.insert({key, roomId: ROOM, town: r.town, owner: me(old)})
+    for (const known of [true, false]) {
+      const next = asWork.open(ROOM, {from: paid}), none = asWork.open(ROOM, {from: paid}); if (!known) next.db.paidFor.key.delete(r.key); none.db.hiring.key.delete(r.key); none.db.paidFor.key.delete(r.key)
+      const all = [next, none].map(o => { o.run(1.2); return o.stores(town) }); assert.deepEqual(Object.fromEntries(Object.keys(all[0]).filter(k => all[0][k] !== all[1][k]).map(k => [k, all[0][k] - all[1][k]])), {wood: 6})
+      next.run(10, () => assert.ok(next.db.paidFor.key.find(r.key)?.work !== key && ![...next.db.workStock.iter()].some(o => o.work === key && o.amount))); assert.ok(next.db.folk.key.find(r.key))
+    }
     // They learn it there and have their sword, and then the home is free.
     old.until('they have the job', 240, () => { assert.equal(asked(), undefined); return !db.hiring.key.find(r.key) })
     assert.equal(db.folk.key.find(r.key).unit, r.unit); assert.ok([...db.item.iter()].some(i => i.owner === who && i.def === 'sword')); assert.ok(![...db.item.iter()].some(i => i.owner === 'aside:' + r.key))
@@ -241,6 +252,57 @@ const parts = {
     })
     for (const t of ['training', 'craft', 'hiring', 'station', 'growth']) assert.ok(seen.has(t), t + ' at the houses nobody bought')
     return 'whatever a house is later, one somebody bought is theirs'
+  },
+  paid() {
+    const shop = stage(true, 2, false, 'house', 'all'), pure = stage(true), old = shop.open(ROOM, {from: town()}), {db} = old, open = (build, from) => build.open(ROOM, {from}), id = ROOM + '/' + n()
+    const at = (w, key) => ['craft', 'training', 'paidFor'].flatMap(t => [...w.db[t].iter()].filter(r => (r.work ?? r.key).startsWith(key) && !/\d/.test((r.work ?? r.key)[key.length] ?? '') && r.unit !== n() + '-folk').map(r => [t, r.key]))
+    const paid = (w, k, work, cost) => { const r = w.db.paidFor.key.find(k); assert.deepEqual([r?.town, r?.work, r?.war, r && JSON.parse(r.cost)], [id, work, false, cost], k) }
+    const whole = r => r.town === id && r.paid && isHouse(r.work), isHouse = work => db.townWork.key.find(work).name === 'house'
+    // A batch goes into a house as soon as there is no metal, and a sword is begun in one now that there is.
+    const poor = open(shop, old), row = poor.db.townStock.key.find(id + '/stock/metal'), made = () => [...poor.db.training.iter()].find(r => r.key.startsWith(id + '/') && r.unit === 'make:house')
+    poor.db.townStock.key.update({...row, amount: 0, war: 0}); poor.until('a batch', 60, () => !!made()); paid(poor, made().key, made().key.slice(0, -5), {stone: 5})
+    old.until('a sword paid for in a house', 400, () => [...db.craft.iter()].some(whole))
+    const craft = [...db.craft.iter()].find(whole), key = craft.work, batch = key + 'make:'; paid(old, craft.key, key, {metal: 10})
+    db.training.key.delete(batch); db.paidFor.key.delete(batch)
+    db.training.insert({key: batch, roomId: ROOM, town: id, unit: 'make:house', until: old.clock + 9_000_000n}); db.paidFor.insert({key: batch, roomId: ROOM, town: id, work: key, war: false, cost: '{"stone":5}'})
+    // Everything else that would keep that house from being sold is somewhere else, so that it is for what is being made there or for nothing.
+    for (const [t, its] of Object.entries({home: r => r.work === key, hiring: r => r.work === key, workStock: r => r.work === key, item: r => r.slot === key || r.owner === 'bound:' + key, training: r => r.key === key, station: r => r.work === key}))
+      for (const r of [...db[t].iter()]) if (its(r)) db[t][t === 'item' ? 'id' : 'key'].delete(r[t === 'item' ? 'id' : 'key'])
+    const forge = key + 'forge:', ride = key + 'ride:', later = old.clock + 9_000_000_000n, more = {[forge]: {metal: 7}, [ride]: {food: 9, wood: 3}}
+    const extra = w => { for (const k in more) { w.db.training.insert({key: k, roomId: ROOM, town: id, unit: k.slice(key.length) + 'thing', until: later}); w.db.paidFor.insert({key: k, roomId: ROOM, town: id, work: key, war: true, cost: JSON.stringify(more[k])}) } }
+    const drop = (w, ...tables) => { for (const t of tables) for (const r of [...w.db[t].iter()]) if ((r.work ?? r.key).startsWith(key) && [craft.key, batch, forge, ride].includes(r.key)) w.db[t].key.delete(r.key) }
+    const purses = w => { const t = w.town(n()), sum = (f, g) => Object.fromEntries(Object.keys(w.stores(n())).map(r => [r, (r === 'gold' || r === 'wood' ? t[f + r[0].toUpperCase() + r.slice(1)] ?? t[r] : [...w.db.townStock.iter()].find(o => o.town === id && o.resource === r)?.[g] ?? 0)
+      + [...w.db.workStock.iter()].filter(o => o.town === id && o.resource === r).reduce((k, o) => k + o[g], 0)])); return {town: {...sum('', 'amount'), gold: undefined}, all: w.stores(n())} }
+    const looks = w => { w.run(1.2); return purses(w) }, less = (a, b) => Object.fromEntries(Object.keys(a.all).filter(r => a.all[r] !== b.all[r]).map(r => [r, a.all[r] - b.all[r]]))
+    const owned = (w, who = 'player:elsewhere') => w.db.homeOwner.insert({key, roomId: ROOM, town: id, owner: who}), listed = w => sale(w, n()).some(r => r.key === key)
+    const tries = w => { const who = me(w); rich(w, who, 9999); goes(w, who, bedIn(w, key)); return buy(w, who, key, 9999) }
+    for (const k of [craft.key, batch, forge, ride]) {
+      const w = open(pure, old); extra(w); for (const t of ['craft', 'training', 'paidFor']) for (const r of [...w.db[t].iter()]) if ([craft.key, batch, forge, ride].includes(r.key) && r.key !== k) w.db[t].key.delete(r.key)
+      assert.ok(!listed(w), 'not for sale with only that in it, ' + k); drop(w, 'craft', 'training'); assert.ok(!listed(w), 'nor while it is owed for, ' + k); drop(w, 'paidFor'); assert.ok(listed(w), k)
+    }
+    // The same room with nothing paid for there is what it is held against: with it the town has exactly that much more a second later, and never again.
+    for (const build of [pure, shop]) for (const sold of build === pure ? [false, true] : [true]) {
+      const why = (build === pure ? 'only a home' : 'a workshop again') + (sold ? ', bought before' : ''), w = open(build, old), none = open(build, old); extra(w); drop(none, 'craft', 'training', 'paidFor'); if (sold) { owned(w); owned(none) }
+      assert.equal(at(w, key).length, 8, why); if (!sold) { assert.ok(!listed(w), 'not for sale with that in it'); assert.equal(tries(w), undefined); assert.ok(listed(none), 'and for sale but for that'); rich(none, me(none), 9999); goes(none, me(none), bedIn(none, key)) }
+      const a = looks(w), b = looks(none); assert.deepEqual(less(a, b), {wood: 3, stone: 5, metal: 17, food: 9}, why); assert.deepEqual(at(w, key), [], why)
+      const war = o => o.db.town.key.find(id).warWood; assert.equal(war(w) - war(none), 3, 'for war as before, ' + why)
+      assert.ok(![...w.db.workStock.iter()].some(r => r.work === key), 'nothing put down there, ' + why)
+      if (sold) { w.run(30, () => assert.deepEqual(at(w, key), [], why)); assert.equal(w.db.homeOwner.key.find(key).owner, 'player:elsewhere'); continue }
+      for (const r of [...w.db.home.iter()].filter(r => r.work === key)) w.db.home.key.delete(r.key) // Whoever moved in meanwhile lives elsewhere.
+      assert.ok(listed(w)); assert.equal(tries(w), me(w)); const again = open(shop, w); again.run(30, () => assert.deepEqual(at(again, key), [], 'bought, and a workshop again')); assert.equal(again.db.homeOwner.key.find(key).owner, me(w))
+    }
+    // From before any of that was written down. The game that makes such things says what they came to; one that knows of no such thing leaves them be.
+    const was = open(shop, old); drop(was, 'paidFor'); const knows = open(shop, was); knows.run(1.2); assert.ok(knows.db.paidFor.key.find(craft.key) || !knows.db.craft.key.find(craft.key)?.paid); assert.ok(at(knows, key).length)
+    const blank = open(pure, was); blank.run(20, () => { assert.ok(blank.db.craft.key.find(craft.key)?.paid && blank.db.training.key.find(batch), 'still there'); assert.ok(!listed(blank)) }); assert.equal(tries(blank), undefined)
+    const back = open(shop, blank), swords = () => [...back.db.item.iter()].filter(i => i.def === 'sword').length, had = swords(); let done = false
+    back.until('both done after all', 400, () => { done ||= !back.db.craft.key.find(craft.key); return done && swords() > had && back.db.training.key.find(batch)?.until !== blank.db.training.key.find(batch).until })
+    // Done first: the sword lies there, and it isn't sold with that in it.
+    const soon = open(shop, old); drop(soon, 'training'); soon.until('the sword done', 60, () => !soon.db.craft.key.find(craft.key)); const its = [...soon.db.item.iter()].filter(i => i.slot === key)
+    assert.deepEqual(its.map(i => i.def), ['sword']); const next = open(pure, old); drop(next, 'craft', 'training', 'paidFor'); assert.ok(listed(next)); next.db.item.insert(its[0]); assert.ok(!listed(next))
+    // One town cleared takes what it was at with it, and leaves the other's.
+    const other = sites => [...sites.db.paidFor.iter()].filter(r => r.town !== id).length, both = open(shop, old), theirs = other(both); both.api.inside.people.clear(now(both), ROOM, id)
+    assert.deepEqual([...both.db.craft.iter(), ...both.db.paidFor.iter()].filter(r => r.town === id), []); assert.equal(other(both), theirs)
+    return 'what was paid for comes back once, and only then is it sold'
   },
   rule() {
     const w = town(), {db} = w, {key, gold} = sale(w, n())[0], bed = bedIn(w, key), here = w.sites[0], npc = 'npc:' + w.people(n(), 'militia')[0].key, foe = 'npc:' + w.people(far(), 'militia')[0].key
