@@ -8,7 +8,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const {createHash} = require('node:crypto')
-const {spawnSync} = require('node:child_process')
+const http = require('node:http')
+const {spawn, spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
 const {openProject, kindOf} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
@@ -16,6 +17,7 @@ const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
+const {host, backups, KEY} = require('./host.cjs')
 const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
@@ -436,6 +438,77 @@ test('a save of one number leaves every other byte, also of what nobody describe
   fs.writeFileSync(own, twice)
   assert.throws(() => saveProject(p, [{file: 'data/tiles.json', was: twice, text}], {trust}), {code: 'bad-json'})
   assert.equal(fs.readFileSync(own, 'utf8'), twice)
+})
+
+/** As a program that has the key asks, or one that hasn't. */
+const ask = (to, method, url, body, headers = {}) => new Promise((resolve, reject) => {
+  const request = http.request(to.address + url, {method, headers: {[KEY]: to.key, ...headers}}, response => {
+    const parts = []
+    response.on('data', d => parts.push(d)).on('end', () => resolve({status: response.statusCode, headers: response.headers, body: JSON.parse(Buffer.concat(parts))}))
+  }).on('error', reject)
+  request.end(body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body))
+})
+
+test('the host: one game, to who has the key', async () => {
+  const dir = copy(), before = print(dir), kept = path.join(scratch, 'kept by the host')
+  const h = await host(dir, {copy: true, backup: () => kept})
+  try {
+    const game = await ask(h, 'GET', '/game')
+    assert.equal(game.status, 200)
+    assert.equal(game.headers['access-control-allow-origin'], undefined)
+    assert.equal(game.body.copy, true)
+    assert.deepEqual(game.body.project, JSON.parse(JSON.stringify(openProject(dir))))
+    for (const [file, text] of Object.entries(game.body.files)) assert.equal(text, fs.readFileSync(path.join(dir, file), 'utf8'))
+    assert(game.body.files['data/tiles.json'])
+
+    // Neither without the key, nor by another name that leads here, as a page's own can be made to.
+    for (const headers of [{[KEY]: ''}, {[KEY]: h.key.slice(1)}, {[KEY]: h.key.slice(1) + (h.key[0] === '0' ? '1' : '0')}, {host: 'game.example:' + new URL(h.address).port}, {host: 'localhost:' + new URL(h.address).port}])
+      for (const [method, url] of [['GET', '/game'], ['POST', '/save']]) {
+        const no = await ask(h, method, url, method === 'POST' ? {} : undefined, headers)
+        assert.equal(no.status, 403)
+        assert.deepEqual(Object.keys(no.body), ['problem'])
+      }
+    for (const [method, url] of [['GET', '/'], ['GET', '/save'], ['POST', '/game'], ['GET', '/../static-void.json'], ['GET', '/game?x']]) assert.equal((await ask(h, method, url)).status, 404, method + url)
+    for (const body of ['', '{', '[]', 'null', {changes: []}, {changes: [{file: 'data/tiles.json'}]}, {changes: [null]}]) assert.equal((await ask(h, 'POST', '/save', body)).status, 409)
+
+    // First what would run, then, on that hash, the save.
+    const was = game.body.files['data/tiles.json'], text = was.replace(/"rgb": \d+/, '"rgb": 16711935'), changes = [{file: 'data/tiles.json', was, text}]
+    const first = (await ask(h, 'POST', '/save', {trust: null, changes})).body, rules = rulesOf(openProject(dir))
+    assert.deepEqual([first.ok, first.code, first.rules], [false, 'untrusted', {file: 'rules.ts', text: rules.bytes.toString('utf8'), hash: rules.hash}])
+    assert.equal(print(dir), before)
+    const wrong = (await ask(h, 'POST', '/save', {trust: rules.hash, changes: [{file: 'data/tiles.json', was, text: was.replace(/"rgb": \d+/, '"rgb": -1')}]})).body
+    assert.equal(wrong.ok, false)
+    assert(wrong.problem)
+    assert.equal(print(dir), before)
+    const saved = (await ask(h, 'POST', '/save', {trust: rules.hash, changes})).body
+    assert.deepEqual([saved.ok, saved.problem], [true, undefined])
+    assert.equal(fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'), text)
+    assert.equal(fs.readFileSync(path.join(kept, 'data/tiles.json'), 'utf8'), was)
+    assert.equal((await ask(h, 'POST', '/save', {trust: rules.hash, changes})).body.code, 'changed')
+
+    // A file that isn't text is said, and the rest still opens.
+    fs.writeFileSync(path.join(dir, 'data/world.json'), Buffer.concat([fs.readFileSync(path.join(dir, 'data/world.json')), Buffer.from([0xff])]))
+    const some = await ask(h, 'GET', '/game')
+    assert.deepEqual([some.status, Object.keys(some.body.files), some.body.project.problems.map(x => x.file)], [200, ['data/tiles.json'], ['data/world.json']])
+  } finally { await h.close() }
+  await assert.rejects(ask(h, 'GET', '/game'))
+})
+
+test('the host from a shell: a copy, or the game itself when told so, until its input ends', async () => {
+  const dir = copy(), before = print(dir), to = path.join(scratch, 'a new copy')
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'host.cjs'), ...args], {encoding: 'utf8', input: ''})
+  for (const args of [[], [dir], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x']]) assert.equal(run(...args).status, 2)
+  assert.equal(run(dir, '--copy', dir).status, 1)
+  const child = spawn(process.execPath, [path.join(__dirname, 'host.cjs'), dir, '--copy', to], {stdio: ['pipe', 'pipe', 'inherit']})
+  const over = new Promise(done => child.on('exit', done))
+  const said = JSON.parse(await new Promise(done => child.stdout.once('data', d => done(String(d)))))
+  assert.deepEqual([said.root, said.copy, /^http:\/\/127\.0\.0\.1:\d+$/.test(said.address)], [to, true, true])
+  assert.equal((await ask(said, 'GET', '/game')).body.project.root, to)
+  child.stdin.end()
+  assert.equal(await over, 0)
+  assert.equal(print(dir), before)
+  const folder = backups('A/../b: c', scratch)()
+  assert.equal(path.dirname(path.dirname(folder)), path.join(scratch, '.static-void', 'backups'))
 })
 
 const trusted = process.argv.includes('--trust-rules')

@@ -115,6 +115,11 @@ static class ProjectDataCheck
         p.Undo();
         Same(p.TextOf("t.json"), was["t.json"], "the first drag at once");
         That(p.CanUndo == null, "two steps");
+        // A drag that is of several fields, of which one wasn't there.
+        for (int i = 1; i < 5; i++) { p.Set(p.Find("tile", "1"), P("rgb"), i.ToString(), "drag"); p.Set(p.Find("tile", "1"), P("height"), i.ToString(), "drag"); }
+        That(p.Find("tile", "1").Node["height"].Text == "4", "a field put in by a drag");
+        p.Undo();
+        That(p.TextOf("t.json") == was["t.json"] && p.CanUndo == null, "two fields in one drag");
         int before = p.Version;
         p.Set(p.Find("tile", "1"), P("rgb"), "255");
         That(p.Version == before && p.CanUndo == null, "the same value is no change");

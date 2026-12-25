@@ -185,17 +185,19 @@ namespace StaticVoid.Authoring
         // ---- changes
 
         /// Puts a value, as JSON, at a field that is there or not yet. merge:
-        /// one name for changes that are one to a person, like a drag.
+        /// one name for changes to a record that are one to a person, like a
+        /// drag, until something else is done or Settle.
         public void Set(ResourceRecord r, string[] path, string raw, string merge = null)
         {
             Free(r, path);
             var json = File(r).Json;
             var node = r.Node.At(path);
-            if (node != null) { if (json.Raw(node) != raw) Do(r, "Change " + Words(path), Whole(r, json.Replace(node, raw)), merge == null ? null : merge + "|" + r.File + "|" + string.Join("/", r.Path.Concat(path))); return; }
+            if (merge != null) merge += "|" + r.File + "|" + string.Join("/", r.Path);
+            if (node != null) { if (json.Raw(node) != raw) Do(r, "Change " + Words(path), Whole(r, json.Replace(node, raw)), merge); return; }
             var holder = r.Node.At(path.Take(path.Length - 1));
             if (holder == null || holder.Kind != JsonKind.Object) throw new InvalidOperationException("There is nowhere to put " + Words(path) + ".");
             var fields = FieldsAt(r.Type, path.Take(path.Length - 1).ToArray());
-            Do(r, "Add " + Words(path), Whole(r, json.Add(holder, path[path.Length - 1], raw, fields?.Select(f => f.Key).ToList())), null);
+            Do(r, "Add " + Words(path), Whole(r, json.Add(holder, path[path.Length - 1], raw, fields?.Select(f => f.Key).ToList())), merge);
         }
         public void Remove(ResourceRecord r, string[] path)
         {

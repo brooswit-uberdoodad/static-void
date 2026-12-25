@@ -9,7 +9,11 @@ node project/inventory.cjs DIRECTORY               # what data it has, by kind, 
 node project/check.cjs DIRECTORY --trust-rules     # whether the engine takes it: RUNS THE GAME'S RULES (needs typescript)
 ```
 
-What uses `open.cjs` today is those two and their tests, and no more:
+```sh
+node project/host.cjs DIRECTORY --copy NEWFOLDER   # gives the editor a copy of it (EDITOR.md)
+```
+
+What uses `open.cjs` today is those three and their tests, and no more:
 
 | | Today | To be |
 | --- | --- | --- |
@@ -17,7 +21,7 @@ What uses `open.cjs` today is those two and their tests, and no more:
 | Recent games | `recents.cjs`, with nothing that shows them | the desktop app asks which game to open |
 | World server's build | `network/world/build.sh`, given the three files by name | from an opened game |
 | The game people play | its data is baked into its own Unity build | opens a directory |
-| Editor | there is none | opens a directory |
+| Editor | its window works on an opened game in the checks, and there is no app of it yet ([EDITOR.md](EDITOR.md)) | an app that opens a directory |
 
 ## What makes a directory a game
 

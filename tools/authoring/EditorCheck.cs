@@ -1,0 +1,387 @@
+// The editor's whole window without Unity, on a copy of a game that the real
+// host (project/host.cjs) makes, by somebody who sees only what is drawn: they
+// press words, drag a box and type. The engine takes the game after it, and the
+// game that the copy was made from is as it was. Run by check.sh with
+//   EditorCheck GAME_DIRECTORY NEW_FOLDER [PICTURES_FOLDER]
+// It RUNS THE RULES of the game, as a save does.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using StaticVoid.Authoring;
+
+/// The host over HTTP. Its answers come a few passes later, as they may in a window.
+sealed class Link : IHost, IDisposable
+{
+    readonly Process host;
+    readonly string address, key;
+    readonly Queue<Action> later = new Queue<Action>();
+    public readonly string Root;
+    public int Saves;
+    public Link(string game, string copy)
+    {
+        host = Process.Start(new ProcessStartInfo("node", "project/host.cjs \"" + game + "\" --copy \"" + copy + "\"") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true });
+        string line = host.StandardOutput.ReadLine();
+        if (line == null) throw new Exception("FAIL the host didn't start");
+        var said = new JsonText(line).Root;
+        address = said["address"].Text; key = said["key"].Text; Root = said["root"].Text;
+    }
+    public string Ask(string path, string body, string with = null)
+    {
+        var ask = (HttpWebRequest)WebRequest.Create(address + path);
+        ask.Proxy = null;
+        ask.Headers["X-Static-Void-Key"] = with ?? key;
+        if (body != null)
+        {
+            ask.Method = "POST";
+            ask.ServicePoint.Expect100Continue = false;
+            var bytes = Encoding.UTF8.GetBytes(body);
+            using (var to = ask.GetRequestStream()) to.Write(bytes, 0, bytes.Length);
+        }
+        WebResponse answer;
+        try { answer = ask.GetResponse(); } catch (WebException e) when (e.Response != null) { answer = e.Response; }
+        using (answer) using (var from = new StreamReader(answer.GetResponseStream(), Encoding.UTF8)) return from.ReadToEnd();
+    }
+    public void Open(Action<OpenedGame> opened, Action<string> failed)
+    {
+        string said = Ask("/game", null), problem = HostMessages.Problem(said);
+        later.Enqueue(() => { if (problem != null) failed(problem); else opened(HostMessages.Opened(said)); });
+    }
+    public void Save(IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer)
+    {
+        Saves++;
+        string said = Ask("/save", HostMessages.Saving(changes, trust));
+        later.Enqueue(() => answer(HostMessages.Saved(said)));
+    }
+    int passes;
+    public void Pass() { if (later.Count > 0 && ++passes % 3 == 0) later.Dequeue()(); }
+    public void Dispose() { host.StandardInput.Close(); if (!host.WaitForExit(5000)) host.Kill(); }
+}
+
+static class EditorCheck
+{
+    static int checks;
+    static string pictures;
+    static void That(bool ok, string what) { checks++; if (!ok) throw new Exception("FAIL " + what); }
+    static void Same(string a, string b, string what) => That(a == b, what + ": \"" + a + "\" is not \"" + b + "\"");
+    static void Picture(Page p, string game, string name) { if (pictures != null) p.Save(Path.Combine(pictures, game + "-" + name + ".page.json")); }
+    static string Of(EditorScreen e, params string[] path) => e.Record.Node.At(path)?.Text;
+    static double Number(EditorScreen e, params string[] path) { double v = 0; e.Record.Node.At(path)?.TryNumber(out v); return v; }
+    static Dictionary<string, string> Files(string root) => Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+        .Where(f => !f.Substring(root.Length).Contains("/.git/")).ToDictionary(f => f.Substring(root.Length), f => new FileInfo(f).Length < 4 << 20 ? Convert.ToBase64String(File.ReadAllBytes(f)) : new FileInfo(f).Length + " " + File.GetLastWriteTimeUtc(f).Ticks);
+
+    static int Main(string[] args)
+    {
+        string root = Path.GetFullPath(args[0]).TrimEnd('/'), game = Path.GetFileName(root);
+        if (args.Length > 2) pictures = args[2];
+        var original = Files(root);
+        using (var link = new Link(root, args[1]))
+        {
+            That(HostMessages.Problem(link.Ask("/game", null, "nobody")) != null, "it answers without the key");
+            var before = Files(link.Root);
+            var e = new EditorScreen(link);
+            var p = new Page(e);
+            p.Pass();
+            That(p.Sees("Opening the game…"), "it says that it opens");
+            string tile = Work(e, Window(e, link), link, game, before);
+            Look(e, Window(e, link), game);
+            string another = Wrong(e, Window(e, link), link, game, tile);
+            Again(link, game, tile, another);
+            Meanwhile(link, game, tile);
+        }
+        That(ugly.Count == 0, "how it looks:\n" + string.Join("\n", ugly));
+        var now = Files(root);
+        That(original.Count == now.Count && original.All(f => now[f.Key] == f.Value), "the game itself was changed");
+        Console.WriteLine("PASS editor window: " + checks + " checks on a copy of " + game);
+        return 0;
+    }
+
+    static readonly SortedSet<string> ugly = new SortedSet<string>();
+    static Page Window(EditorScreen e, Link link, float width = 1400, float height = 860)
+    {
+        var p = new Page(e, ugly) { Between = link.Pass, Width = width, Height = height };
+        Wait(p);
+        return p;
+    }
+    static void Wait(Page p) { for (int i = 0; i < 8; i++) p.Pass(); }
+    static string S(int i) => i.ToString(CultureInfo.InvariantCulture);
+    static int Boxes(ResourceRecord r) => r.Node["boxes"]?.Members.Count ?? 0;
+    static string Now(Link link, string file) => File.ReadAllText(link.Root + "/" + file);
+    static void Find(EditorScreen e, Page p, ResourceRecord r)
+    {
+        p.Hit(EditorKey.Find);
+        p.Type(e.NameOf(r));
+        p.Hit(EditorKey.Enter);
+        Same(e.Record.Key, r.Key, "found by its name");
+    }
+
+    /// Finds a tile, changes it by hand, saves it. Its key.
+    static string Work(EditorScreen e, Page p, Link link, string game, Dictionary<string, string> before)
+    {
+        var data = e.Data;
+        That(p.Sees(data.Name) && p.Sees("No changes") && p.Sees("You're working on a copy.*"), "where one is");
+        Picture(p, game, "1-opened");
+
+        // One of a few boxes, made by hand; a shape where there is one, as the engine draws those.
+        var tile = data.Records(data.TypeOf("tile")).Where(r => data.Locked(r) == null && Boxes(r) >= 2).OrderBy(r => r.Node["shape"] == null ? 1 : 0).ThenBy(Boxes).First();
+        string key = tile.Key, was = Now(link, tile.File);
+        Find(e, p, tile);
+        That(p.Sees("From above, north is up") && p.Sees("From the south") && p.Sees("Boxes (" + Boxes(tile) + ")"), "its form and pictures");
+        Picture(p, game, "2-tile");
+
+        // A box, by its picture: marked, moved, made wider.
+        var list = new[] { "boxes" };
+        var form = p.Find("Number");
+        var at = default(Box);
+        int box = -1;
+        foreach (int b in Enumerable.Range(0, Boxes(tile)).OrderByDescending(i => Number(e, "boxes", S(i), "base") + Number(e, "boxes", S(i), "height")).ToList())
+        {
+            if (box >= 0) break;
+            foreach (var f in p.Fills((int)Number(e, "boxes", S(b), "rgb"), "From above, north is up", "From the south"))
+            {
+                if (f.W < 30 || f.H < 12) continue;
+                p.Press(f);
+                if (e.PickedIn(list) != b) continue;
+                at = f; box = b;
+                break;
+            }
+        }
+        That(box >= 0, "a press on a box marks it");
+        string B = S(box);
+        That(p.Sees("Bottom") && p.Sees("Width"), "its fields are shown");
+        That(!data.Changed, "a press changes nothing");
+        double x = Number(e, "boxes", B, "x"), width = Number(e, "boxes", B, "width"), depth = Number(e, "boxes", B, "depth"), one = at.W / width;
+        Picture(p, game, "3-box");
+        p.Drag(at.X + at.W / 2, at.Y + at.H / 2, (float)one * .2f, 0);
+        That(Math.Abs(Number(e, "boxes", B, "x") - x - .2) < 1e-6 && Number(e, "boxes", B, "width") == width && Number(e, "boxes", B, "depth") == depth, "a drag of a fifth of a block east: " + Of(e, "boxes", B, "x"));
+        That(p.Sees("1 change"), "and that is said");
+        p.Press("Undo");
+        That(!data.Changed && data.TextOf(tile.File) == was, "the whole drag is taken back at once");
+        p.Press("Redo");
+        That(data.Changed, "and done again");
+        p.Hit(EditorKey.Undo);
+        That(!data.Changed, "by the keys too");
+        p.Drag(at.Right - 1, at.Y + at.H / 2, (float)one * .1f, 0);
+        That(Math.Abs(Number(e, "boxes", B, "width") - width - .1) < 1e-6 && Math.Abs(Number(e, "boxes", B, "x") - x - .05) < 1e-6, "its east side alone: " + Of(e, "boxes", B, "width") + " at " + Of(e, "boxes", B, "x"));
+        p.Press("Undo");
+        That(!data.Changed, "taken back");
+
+        // By typing, by the buttons, and what can't be.
+        p.Press(p.Beside("Width")[0]);
+        p.Type("0.65");
+        That(Number(e, "boxes", B, "width") == .65, "it is typed");
+        p.Type("wide");
+        That(p.Sees("*Until then it stays*") && Number(e, "boxes", B, "width") == .65, "what isn't a number is said, and isn't taken: " + p.All());
+        Picture(p, game, "4-wrong");
+        p.Type("0.65");
+        p.Hit(EditorKey.Next);
+        p.Type("0.75");
+        That(Number(e, "boxes", B, "depth") == .75, "on to the next field by the keys");
+        p.Hit(EditorKey.Enter);
+        p.Press(p.Beside("Width", "−")[0]);
+        That(Math.Abs(Number(e, "boxes", B, "width") - .55) < 1e-6, "less, by a button: " + Of(e, "boxes", B, "width"));
+        p.Press("Undo"); p.Press("Undo"); p.Press("Undo");
+        That(!data.Changed, "each is taken back by itself");
+
+        // Another box and out again: nothing is left of it.
+        int n = Boxes(e.Record);
+        p.Press(p.Reach("+ Add", form));
+        That(Boxes(e.Record) == n + 1 && e.PickedIn(list) == n && p.Sees("#" + (n + 1)), "another box, and it is marked");
+        p.Press(p.Beside("#" + (n + 1), "×")[0]);
+        That(Boxes(e.Record) == n && data.TextOf(tile.File) == was, "and out again");
+
+        // Its colour, by the picker. It is what is saved.
+        p.Press(p.Reach("#" + (box + 1), form));
+        if (!p.Sees("Width")) p.Press("#" + (box + 1));
+        p.Press(p.Swatch("Width", "Colour"));
+        That(p.Sees("Used most"), "colours to pick from");
+        Picture(p, game, "5-colour");
+        p.Press(p.Left("Done"));
+        p.Type("#ff00ff");
+        p.Press("Done");
+        That(!p.Sees("Used most") && Of(e, "boxes", B, "rgb") == "16711935", "the colour: " + Of(e, "boxes", B, "rgb"));
+        string made = data.TextOf(tile.File);
+        That(made.Split('\n').Length == was.Split('\n').Length && made != was, "a colour and no more");
+
+        // What was changed, to look at.
+        p.Press("1 change");
+        That(p.Sees("Changed since the last save") && p.Sees("Tile *"), "what was changed");
+        Picture(p, game, "6-changes");
+        p.Press("Close");
+
+        // Saved: only after the rules were seen.
+        p.Press("Save");
+        Wait(p);
+        That(p.Sees("Run this game's rules?"), "it asks before it runs the rules: " + p.All());
+        Picture(p, game, "7-trust");
+        Same(Now(link, tile.File), was, "nothing is saved until then");
+        p.Press("Don't save");
+        That(p.Sees("Not saved. The rules weren't run.") && data.Changed, "no means no");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        p.Press("Trust them and save");
+        Wait(p);
+        That(p.Sees("Saved *") && p.Sees("No changes"), "it is saved: " + p.All());
+        Picture(p, game, "8-saved");
+        var after = Files(link.Root);
+        Same(string.Join(" ", after.Where(f => !before.ContainsKey(f.Key) || before[f.Key] != f.Value).Select(f => f.Key)), "/" + tile.File, "the one file that changed");
+        Same(Now(link, tile.File), made, "what is in it");
+        return key + " " + B;
+    }
+
+    /// What can only be looked at, going from one thing to another, and less room.
+    static void Look(EditorScreen e, Page p, string game)
+    {
+        var data = e.Data;
+        var other = data.Types.First(t => !t.Saves && data.Records(t).Count > 0);
+        p.Press(other.Label);
+        That(e.Record != null, "something is open");
+        var first = e.Record;
+        p.Press(p.Row(0));
+        That(e.Record.Type == other && data.Locked(e.Record) != null, "one of another kind is open");
+        That(p.Sees(data.Locked(e.Record)), "why it can't be changed: " + p.All());
+        That(!p.Sees("−") && !p.Sees("+ Add") && !p.Sees("Shape  ▼"), "nothing to change it with");
+        Picture(p, game, "9-to-look-at");
+        p.Press("Back");
+        That(e.Record.Is(first), "back");
+        // Every kind has a page that can be read, whatever is in it.
+        foreach (var t in data.Types)
+            foreach (var r in data.Records(t).Take(3).Concat(data.Records(t).Skip(Math.Max(3, data.Records(t).Count - 1))))
+            {
+                e.Go(r);
+                p.Hit(EditorKey.None);
+                That(e.Record.Is(r) && p.Sees("*" + e.NameOf(r).Substring(0, Math.Min(8, e.NameOf(r).Length)) + "*"), "the page of " + t.Label + " " + r.Name);
+                p.Roll(700, 500, 400);
+            }
+        // Up and down the list, and to what uses a tile.
+        p.Press("Tile");
+        p.Press(p.Row(1));
+        p.Press(p.Row(2));
+        string second = e.Record.Key;
+        p.Hit(EditorKey.Up);
+        That(e.Record.Key != second, "up the list");
+        p.Hit(EditorKey.Down);
+        Same(e.Record.Key, second, "and down");
+        var used = data.Records(data.TypeOf("tile")).First(r => data.UsedBy(r).Count > 0);
+        Find(e, p, used);
+        var user = data.UsedBy(used)[0];
+        p.Press(user.Type.Label + ": " + e.NameOf(user));
+        That(e.Record.Is(user), "to what uses it");
+        p.Press("Back");
+        That(!data.Changed, "looking changes nothing");
+        foreach (var size in new[] { (w: 1000f, h: 700f), (w: 1920f, h: 1080f) })
+        {
+            float w = size.w, h = size.h;
+            p.Width = w; p.Height = h;
+            Wait(p);
+            p.Move(10, 300);
+            p.Hit(EditorKey.None);
+            That(p.Sees("Save") && p.Sees("Number"), "at " + w + " by " + h);
+            Picture(p, game, "9-" + w);
+            if (w > 1080) continue;
+            p.Press("Tile");
+            That(p.Sees("What to show"), "the kinds, where there is no room for them");
+            Picture(p, game, "9-kinds");
+            p.Hit(EditorKey.Escape);
+            That(!p.Sees("What to show"), "and away");
+        }
+        p.Width = 1400; p.Height = 860;
+        Wait(p);
+    }
+
+    /// Another tile: with a number that is taken, which isn't saved; with its own, which is. Its number.
+    static string Wrong(EditorScreen e, Page p, Link link, string game, string tile)
+    {
+        var data = e.Data;
+        var from = data.Records(data.TypeOf("tile")).First(r => r.Key == tile.Split(' ')[0]);
+        string was = Now(link, from.File);
+        int saves = link.Saves;
+        Find(e, p, from);
+        That(!p.Sees("Delete"), "one that is saved can't be deleted");
+        p.Press("Duplicate");
+        string key = e.Record.Key;
+        That(key != from.Key && data.Changed && p.Sees("Delete"), "another like it, " + key);
+        p.Press(p.Beside("Number")[0]);
+        p.Type(from.Key);
+        That(p.Sees("Another tile has this too."), "its number is taken: " + p.All());
+        p.Press("Save");
+        Wait(p);
+        That(p.Sees("Not saved. *") && link.Saves == saves, "it isn't even sent: " + p.All());
+        Picture(p, game, "9-taken");
+        p.Press("Undo");
+        Same(e.Record.Key, key, "its own number again");
+        That(!p.Sees("Not saved. *"), "and what was wrong is no longer said");
+        // A reference, picked by name.
+        var corner = data.Records(data.TypeOf("tile")).FirstOrDefault(r => r.Node.At(new[] { "ledge", "corner" }) != null && data.Locked(r) == null);
+        if (corner != null)
+        {
+            Find(e, p, corner);
+            string before = Of(e, "ledge", "corner");
+            var to = data.Records(data.TypeOf("tile")).First(r => r.Key != before && r.Key != corner.Key && r.Node["shape"]?.Text == "block");
+            p.Press(p.Beside("Corner piece")[0]);
+            That(p.Sees("Search"), "a list to pick from");
+            p.Type(to.Key);
+            Picture(p, game, "9-pick");
+            p.Hit(EditorKey.Enter);
+            Same(Of(e, "ledge", "corner"), to.Key, "picked");
+            p.Press("Undo");
+            Same(Of(e, "ledge", "corner"), before, "and back");
+        }
+        // All of it dropped, then the same again and saved.
+        p.Press("1 change");
+        p.Press("Drop them all");
+        That(p.Sees("Drop all changes?") && e.Data.Changed, "it asks first");
+        p.Press("Drop them");
+        Wait(p);
+        That(!e.Data.Changed && e.Data != data && Now(link, from.File) == was, "opened again as it is saved");
+        Find(e, p, e.Data.Find("tile", from.Key));
+        p.Press("Duplicate");
+        Same(e.Record.Key, key, "the same number again");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Saved *") && !p.Sees("Run this game's rules?"), "saved, and the rules it trusts aren't asked about again: " + p.All());
+        That(!p.Sees("Delete"), "now it is the game's");
+        return key;
+    }
+
+    /// Another window on the same copy: what was saved is there, and the engine takes it.
+    static void Again(Link link, string game, string tile, string another)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        That(e.Data != null && !e.Data.Changed && e.Data.Problems().Count == 0, "it opens again, and nothing is wrong with it");
+        Find(e, p, e.Data.Find("tile", tile.Split(' ')[0]));
+        Same(Of(e, "boxes", tile.Split(' ')[1], "rgb"), "16711935", "what was saved");
+        var form = p.Find("Number");
+        p.Press(p.Reach("#" + (int.Parse(tile.Split(' ')[1]) + 1), form));
+        p.Reach("#ff00ff", form);
+        That(e.Data.Find("tile", another) != null, "so is the other one");
+        Picture(p, game, "9-again");
+    }
+
+    /// Something else writes the file while it is open here.
+    static void Meanwhile(Link link, string game, string tile)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var r = e.Data.Find("tile", tile.Split(' ')[0]);
+        Find(e, p, r);
+        p.Press(p.Beside("How high it is*", "+")[0]);
+        That(e.Data.Changed, "changed here");
+        string theirs = Now(link, r.File) + "\n";
+        File.WriteAllText(link.Root + "/" + r.File, theirs);
+        p.Press("Save");
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("The files were changed by something else"), "it says so: " + p.All());
+        Picture(p, game, "9-meanwhile");
+        Same(Now(link, r.File), theirs, "theirs stays");
+        p.Press("Open again");
+        Wait(p);
+        That(!e.Data.Changed && e.Data.TextOf(r.File) == theirs, "and is what is open now");
+    }
+}
