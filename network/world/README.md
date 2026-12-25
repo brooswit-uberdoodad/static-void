@@ -3069,8 +3069,8 @@ Whoever has a job has a bed for good, and only fighters go on a raid. So while a
 the others on out of the beds that are over (`jobs.ts` `bedsKept`), and always keeps enough for whoever holds it and for
 as many as go on a raid:
 
-- A worker past its `hands` waits for those, and for its fence and custodian, once a building that trains fighters is among what it means to build. Those
-  taken `from` its workers don't count: they have a worker's bed already.
+- A worker past its `hands` waits for those, and for its fence and custodian, once a building that trains fighters is
+  among what it means to build. Those taken `from` its workers don't count: they have a worker's bed already.
 - A fence and a custodian wait for those, and for the workers it has.
 - A shopkeeper waits for all of them, for every worker it may still take on, for its fence and custodian, and for whoever
   its outposts have places for.
