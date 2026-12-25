@@ -240,14 +240,29 @@ export const placesOf = (j: Job, town: Pick<Employer, 'offered'>): number => roo
  * the most it keeps, and what its outposts have places for besides. No end to it where a job says no number of places, a soldier's
  * say: whoever wants a town to stop there says how many each building has.
  * reach: the jobs somebody can come to, in the town and at its outposts (steps.ts attainable). Places nobody can ever fill are no work.
- * have: what those who live there do already. Whoever has a job nobody could come to now keeps it, and takes no place from the next one.
- * numbered: leave out the jobs that say no number of places, so that there always is an end to it. */
-export function employs(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[] = [], numbered = false): number {
+ * have: what those who live there do already. Whoever has a job nobody could come to now keeps it, and takes no place from the next one. */
+export function employs(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[] = []): number {
   const sum = (of: Job[]) => of.reduce((n, j) => n + placesOf(j, town), 0), works = (j: Job) => ROLES[j.role].works;
   // Whoever is the master of those who ride has one of their places, and is nobody more.
   const own = jobs.filter(j => reach.home.has(j.creature) && !jobs.some(o => o.mounts && o.creature === j.master));
-  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j) && !(numbered && placesOf(j, town) === Infinity))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
+  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * [...reach.out].reduce((n, c) => n + (town.places[c] ?? 0), 0)
     + have.filter(h => !(h.out ? reach.out : reach.home).has(h.creature) && jobs.some(j => j.creature === h.creature && j.role !== 'folk')).length;
+}
+/** How many beds a town needs for everybody it has and everybody it could still take on: those who live there or are on the way, and one more for each
+ * place somebody can come to (`reach`) that nobody has yet or is on the way to, but for as many of those as there are people without a job, who have a
+ * bed already. A job that says no number of places has none to keep a bed for, and whoever has it takes no place from another. have: as for employs,
+ * everybody counted once, by the job they are on the way to if they are. */
+export function bedsNeeded(jobs: readonly Job[], town: Employer, reach: {home: ReadonlySet<string>, out: ReadonlySet<string>}, have: readonly {creature: string, out: boolean}[]): number {
+  const works = (j: Job) => ROLES[j.role].works, open = (places: number, held: number) => places === Infinity ? 0 : Math.max(0, places - held);
+  const at = (creature: string, out: boolean) => have.filter(h => h.out === out && h.creature === creature).length, own = jobs.filter(j => reach.home.has(j.creature));
+  // Whoever is the master of those who ride has one of their places.
+  const led = (j: Job) => jobs.some(o => o.mounts && o.creature === j.master), masters = (j: Job) => j.mounts ? own.filter(o => o.master === j.creature) : [];
+  const workers = own.filter(works), sum = (of: Job[], each: (j: Job) => number) => of.reduce((n, j) => n + each(j), 0);
+  const left = open(Math.min(town.workers, sum(workers, j => placesOf(j, town))), sum(workers, j => at(j.creature, false)))
+    + sum(own.filter(j => !works(j) && !led(j)), j => open(placesOf(j, town), at(j.creature, false) + sum(masters(j), o => at(o.creature, false))))
+    + [...reach.out].reduce((n, c) => n + open(town.posts * (town.places[c] ?? 0), at(c, true)), 0);
+  const idle = have.filter(h => jobs.some(j => j.creature === h.creature && j.role === 'folk')).length;
+  return have.length + Math.max(0, left - idle);
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */

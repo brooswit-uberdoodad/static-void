@@ -3229,7 +3229,8 @@ down before they are in there, on its floor.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
-`towns-buys.test.cjs` sells the spare homes of two towns to a player and to somebody of a town, and none that anybody needs.
+`towns-buys.test.cjs` sells the spare homes of two towns to a player and to somebody of a town, and none that anybody needs,
+nor one that somebody is on the way to a job in.
 `towns-people-jobs.test.cjs` gives a town of five jobs twice the beds: it stops at five, and one saved with more keeps them all.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
@@ -3290,8 +3291,11 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   paid, in the private table `home_ground`, so a new price for ground changes nothing for what stands. A home from the first day, which nobody
   paid ground for, or from before that table goes by what ground costs now. With goods in it that the game gives no price, a home isn't sold.
 - **For sale is only a spare one**: a home that is whole and nobody's, that nobody has a bed, grows up or keeps anything in, with no goods or gear of
-  the town's there. And only while the beds in the town's other whole buildings are enough for everybody who lives there or is on the way, and for
-  every job with a number of places, had or not. A job with no number of places keeps no bed free, but a town with one goes on raising people
+  the town's there or meant for it. Nor while somebody is on the way to a job there or has a set put by for one, as in a room saved when that house
+  still had jobs: it is sold once both are done with. A home once bought gives nobody of the town a job either, whatever a later build makes of it.
+  And only while the beds in the town's other whole buildings are enough (`bedsNeeded`): one for everybody who lives there or is on the way, and one
+  more for each place at a job that nobody has and nobody without a job can take. So seven who fight with no number of places and seven places nobody
+  has are fourteen beds. Places nobody can ever come to keep none free. A job with no number of places keeps no bed free, but a town with one goes on raising people
   while it has beds, so its homes fill up: give each job its `places` where homes are to be spare.
 - **They buy it standing in it**, up, no foe of its town, with all of the gold in their own backpack. The town gets exactly what they pay, and
   the row in `home_owner` is written with it, or nothing happens at all. People of a town never buy one by themselves: towns give them theirs.

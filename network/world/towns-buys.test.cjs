@@ -2,30 +2,37 @@
 // or somebody's of a town, by one and the same rule. Beds are places in the rooms here, and three houses are more than either town needs.
 //   price    What its ground came to when it was paid and what its blocks cost, in gold: the game's percentage of that. The ground of one that was
 //            there on the first day goes by what it costs now, and what was paid stays what it was when a new build asks more.
-//   spare    Only while a bed is left for everybody who lives there or is on the way, and for every job with a number of places, had or not. None
+//   spare    Only while a bed is left for everybody who lives there or is on the way, and for each place at a job that nobody has or without a job can take. None
 //            that somebody has a bed in, bought, grows up in or keeps something in, with a block gone or cracked, or with goods of the town's in it.
+//   hired    A town whose houses had jobs, saved with somebody on the way to one and their sword put by, goes on where a house is a home and nothing else.
+//            It isn't sold before they have both. One bought first gives nobody a job or a bed, whatever a later build makes of it.
 //   rule     Only standing in it, up, no foe of the town's, for no more than was said, and with all of the gold. Then it is theirs, the town has
 //            exactly that gold and they have exactly that much less. Whoever else comes is too late.
 //   use      A player's own calls: what is for sale in their room and what is theirs, buy it, put something in, leave, come back and take it out.
 //   saved    A room from before any of this sells what is spare, and one with a home sold goes on with that. A town cleared takes only its own.
 //   nobody   Rich as they are, nobody of a town buys one by themselves, and a game that says nothing about sales sells none.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-buys.test.cjs [price|spare|rule|use|saved|nobody]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-buys.test.cjs [price|spare|hired|rule|use|saved|nobody]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
 const ROOM = 'alpha', PART = 150, WORTH = {gold: 100, wood: 30, stone: 20}
-const pack = (sales, plot = 2, endless = false) => p => {
+const pack = (sales, plot = 2, endless = false, job = '') => p => {
   const t = p.towns
   t.raid = {size: 2, first: 36_000, for: 60}
   t.order = ['hall', 'farm', 'house', 'smelter', 'barracks', 'house', 'house', 'house', 'farm', 'ring']
   t.start = {...t.start, gold: 3000, wood: 3000, metal: 400, food: 2000, stone: 2000, built: 14}
   t.workers = 2; Object.assign(t.folk, {start: 3, hands: 2})
   t.land.plot = {gold: plot, wood: 1}
-  if (sales) t.sales = {homes: PART}
+  if (sales && job !== 'house') t.sales = {homes: PART}
   t.tilesets.town.tiles.find(o => o.room === 'stores').stations.push({kind: 'till', x: 3, z: 2})
   for (const town of t.towns) for (const u of town.units) if (['militia', 'guard', 'soldier'].includes(u.role)) { if (endless && u.role === 'soldier') delete u.places; else u.places = 1 }
   for (const b of Object.values(t.buildings)) if (b.structure === 'farm') b.homes ??= 0
-  const cells = [[2, 4], [2, 3], [3, 2]], rooms = {council: ['desk', 'bed', 'bed'], granary: ['bed', 'bed', 'bed']}
+  const cells = [[2, 4], [2, 3], [3, 2]], rooms = {council: ['desk', 'bed', 'bed'], granary: ['bed', 'bed', job ? 'drill' : 'bed']}
+  // One more job, for one with a sword out of the town's own stores, at each house or only at the barracks: a house is a home and nothing else then.
+  if (job) {
+    t.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
+    for (const town of t.towns) town.units.push({creature: town.name + '-watch', role: 'soldier', at: job, cost: {gold: 30}, seconds: 20, equipment: 'sword', health: 3, places: 1, rest: 1, station: ['drill'], kit: [{'kit0.mainHand': 'sword'}]})
+  }
   for (const o of t.tilesets.town.tiles) if (rooms[o.room]) o.stations = rooms[o.room].map((kind, i) => ({kind, x: cells[i][0], z: cells[i][1]}))
 }
 const ruled = s => [['twoHandedEquipment?:string,', '$& resource?:string, stack?:number, hundred?:number,'],
@@ -77,7 +84,7 @@ function begun(sales = true, from) {
 let first; const town = () => first ??= begun(), n = () => town().sites[0].name, far = () => town().sites[1].name
 /** Tries it, and puts everything back as it was. */
 function trying(w, what) {
-  const tables = ['folk', 'homeOwner', 'item', 'stack', 'town', 'townStock', 'workStock', 'home', 'training', 'townWork', 'npcBody', 'player', 'motion', 'explorer', 'npc'], was = tables.map(t => [...w.db[t].iter()])
+  const tables = ['folk', 'homeOwner', 'item', 'stack', 'town', 'townStock', 'workStock', 'home', 'training', 'hiring', 'townWork', 'npcBody', 'player', 'motion', 'explorer', 'npc'], was = tables.map(t => [...w.db[t].iter()])
   what()
   tables.forEach((t, i) => { const key = {item: 'id', stack: 'id', player: 'identity', motion: 'identity', explorer: 'identity'}[t] ?? 'key'
     for (const r of [...w.db[t].iter()]) w.db[t][key].delete(r[key]); for (const r of was[i]) w.db[t].insert(r) })
@@ -99,7 +106,7 @@ const parts = {
     return 'a home costs ' + PART + '% of ' + costs(w, n(), sale(w, n())[0].key, area(w)) / PART * 100 + ' gold, its ground as it was paid'
   },
   spare() {
-    const w = town(), {db} = w, homes = w.works(n(), 'house'), key = sale(w, n())[0].key, k = db.townWork.key.find(key), who = w.people(n())[0]
+    const w = town(), {db} = w, homes = w.works(n(), 'house'), key = sale(w, n())[0].key, k = db.townWork.key.find(key), who = w.people(n())[0], person = {...db.folk.key.find(who.key)}
     const gone = (what, why) => trying(w, () => { what(); assert.ok(!sale(w, n()).some(r => r.key === key), why); rich(w, me(w), 9999); goes(w, me(w), bedIn(w, key)); assert.notEqual(buy(w, me(w), key, 9999), me(w), why); assert.equal(goldOf(w, hex(w)), 9999) })
     gone(() => db.home.key.update({...db.home.key.find(who.key), work: key, n: 0}), 'somebody has a bed there')
     gone(() => db.homeOwner.insert({key, roomId: ROOM, town: k.town, owner: 'player:cc'}), 'somebody bought it')
@@ -109,8 +116,10 @@ const parts = {
     gone(() => db.workStock.insert({key: key + '/stock/ore', roomId: ROOM, town: k.town, work: key, resource: 'ore', amount: 3, war: 0}), 'goods of the town\'s are there')
     for (const o of [{missing: 1}, {hurt: 1}, {finished: false}]) gone(() => db.townWork.key.update({...k, ...o}), 'it isn\'t whole')
     // Beds: four in the hall and three in each house. Jobs: two workers, a militia, a guard and a fighter at the barracks, two militia and a guard at the
-    // hall. So with nobody there the town still needs those eight, and with eleven there or on the way, eleven. A job with no number of places needs none.
+    // hall. So with nobody there the town needs those eight, and with people who have none of them yet the same, or a bed for each if there are more. But
+    // whoever has a job with no number of places, or one too many for its places, takes none of those eight: a bed for them, and one for each place left.
     const alone = w => { for (const t of ['home', 'folk', 'training']) for (const r of [...w.db[t].iter()]) if (r.town === k.town) w.db[t].key.delete(r.key) }
+    const live = (w, ...has) => { const f = {...w.db.folk.key.find(who.key) ?? person}; alone(w); for (const [unit, many] of has) for (let i = 0; i < many; i++) w.db.folk.insert({...f, key: unit + i, unit: n() + '-' + unit}) }
     const spare = (w, need, most) => {
       for (let sold = 0; ; sold++) {
         const [next] = sale(w, n()); if (!next) { assert.equal(sold, most, need + ' needed'); return }
@@ -120,12 +129,58 @@ const parts = {
     trying(w, () => { alone(w); assert.equal(sale(w, n()).length, 4, 'any of them'); spare(w, 8, 2) })
     for (const [there, most] of [[7, 2], [10, 2], [11, 1], [13, 1], [14, 0]]) {
       trying(w, () => { alone(w); for (let i = 0; i < there; i++) db.training.insert({key: k.town + '/9' + i, roomId: ROOM, town: k.town, unit: n() + '-folk', until: w.clock}); spare(w, there, most) })
-      trying(w, () => { const f = {...db.folk.key.find(who.key)}; alone(w); for (let i = 0; i < there; i++) db.folk.insert({...f, key: 'someone' + i}); spare(w, there, most) })
+      trying(w, () => { live(w, ['folk', there]); spare(w, there, most) })
     }
+    for (const [has, need, most] of [[[['worker', 2]], 8, 2], [[['worker', 7]], 13, 1], [[['worker', 7], ['folk', 6]], 13, 1], [[['worker', 7], ['folk', 7]], 14, 0], [[['militia', 3], ['worker', 1]], 8, 2]])
+      trying(w, () => { live(w, ...has); spare(w, need, most) })
     // What it learns, makes and forges is nobody who needs a bed.
     trying(w, () => { alone(w); for (let i = 0; i < 14; i++) db.training.insert({key: k.town + '/study/' + i, roomId: ROOM, town: k.town, unit: 'study:' + i, until: w.clock}); spare(w, 8, 2) })
-    const endless = stage(true, 2, true).open(ROOM, {from: w}); alone(endless); spare(endless, 7, 3)
+    const endless = stage(true, 2, true).open(ROOM, {from: w}); trying(endless, () => { alone(endless); spare(endless, 7, 3) })
+    // Seven fighters at a job without an end, and seven places nobody has: fourteen beds, of the sixteen there are.
+    for (const [has, need, most] of [[[['fighter', 7]], 14, 0], [[['fighter', 6]], 13, 1], [[['fighter', 3], ['folk', 4]], 10, 2], [[['fighter', 7], ['worker', 2], ['folk', 2]], 14, 0]])
+      trying(endless, () => { live(endless, ...has); spare(endless, need, most) })
+    // Somebody on the way to a place has it already, and to one without an end leaves it for another.
+    for (const [unit, work, need, most] of [['militia', 'barracks', 13, 1], ['fighter', 'barracks', 14, 0]]) trying(endless, () => {
+      live(endless, ['fighter', 6], ['folk', 1]); endless.db.hiring.insert({key: 'folk0', roomId: ROOM, town: k.town, work: endless.works(n(), work)[0].key, unit: n() + '-' + unit, until: 0n}); spare(endless, need, most) })
     return 'only an empty, whole one, with a bed left for everybody and every job'
+  },
+  hired() {
+    const asHome = stage(true, 2, false, 'barracks'), asWork = stage(true, 2, false, 'house')
+    const w = asWork.open(ROOM); let r
+    w.until('somebody on the way to a house for a job there, with a sword put by', 1500, () => (r = [...w.db.hiring.iter()].find(r => r.work.startsWith(ROOM) && w.db.townWork.key.find(r.work).name === 'house' && !r.until
+      && w.works(w.sites.find(s => ROOM + '/' + s.name === r.town).name, 'house').filter(k => k.finished && !k.missing).length === 4)) && [...w.db.item.iter()].some(i => i.owner === 'aside:' + r.key && i.slot === r.work))
+    // The new build makes a house a home and nothing else, with that person and their sword on the way.
+    const old = asHome.open(ROOM, {from: w}), {db} = old, key = r.work, who = 'npc:' + r.key, town = r.town.split('/')[1], bed = bedIn(old, key), asked = () => sale(old, town).find(o => o.key === key)
+    /** That home as it is but for them: nobody's bed or things are in it, and nobody else lives in the town. */
+    const quiet = () => {
+      for (const t of ['home', 'folk', 'training']) for (const o of [...db[t].iter()]) if (o.town === r.town && o.key !== r.key || t === 'home' && o.work === key) db[t].key.delete(o.key)
+      for (const o of [...db.item.iter()]) if (o.slot === key && !o.owner.startsWith('aside:')) db.item.id.delete(o.id)
+      for (const o of [...db.workStock.iter()]) if (o.work === key) db.workStock.key.delete(o.key)
+    }
+    const refused = why => { rich(old, me(old), 9999); goes(old, me(old), bed); const [items, jobs] = [plain(db.item), plain(db.hiring)]; assert.equal(asked(), undefined, why)
+      assert.equal(buy(old, me(old), key, 9999), undefined, why); assert.deepEqual([plain(db.item), plain(db.hiring)], [items, jobs], why) }
+    const free = () => { db.hiring.key.delete(r.key) }, back = () => { for (const o of [...db.item.iter()]) if (o.owner === 'aside:' + r.key) db.item.id.update({...o, owner: 'stock:' + r.town, slot: r.town + '/0'}) }
+    trying(old, () => { quiet(); refused('somebody is on the way to a job there'); back(); refused('also with nothing put by') })
+    trying(old, () => { quiet(); free(); refused('what is put by for them is there'); back(); assert.ok(asked(), 'neither'); assert.equal(buy(old, me(old), key, 9999), me(old)) })
+    for (const [owner, slot, why] of [['bound:' + key, r.town + '/0', 'a piece waits there for another building'], ['load:' + r.key, key, 'one is on its way there']])
+      trying(old, () => { quiet(); free(); back(); db.item.insert({id: 0n, roomId: ROOM, def: 'sword', owner, slot, scope: 'away:' + owner, x: 0, z: 0}); refused(why) })
+    trying(old, () => { quiet(); free(); back(); db.training.insert({key: key + 'make:', roomId: ROOM, town: r.town, unit: 'make:house', until: old.clock}); refused('something is made there') })
+    // They learn it there and have their sword, and then the home is free.
+    old.until('they have the job', 240, () => { assert.equal(asked(), undefined); return !db.hiring.key.find(r.key) })
+    assert.equal(db.folk.key.find(r.key).unit, r.unit); assert.ok([...db.item.iter()].some(i => i.owner === who && i.def === 'sword')); assert.ok(![...db.item.iter()].some(i => i.owner === 'aside:' + r.key))
+    // The other way round: bought first, and then a build with jobs in houses. Nobody goes there for one, is raised or sleeps there, and it has no place of theirs.
+    trying(old, () => {
+      for (const t of ['home']) for (const o of [...db[t].iter()]) if (o.work === key) db[t].key.delete(o.key)
+      for (const o of [...db.item.iter()]) if (o.slot === key) db.item.id.delete(o.id)
+      db.homeOwner.insert({key, roomId: ROOM, town: r.town, owner: me(old)})
+      const next = asWork.open(ROOM, {from: old}), at = new Set(); next.run(5)
+      next.run(240, () => {
+        for (const t of ['hiring', 'station', 'home', 'training']) for (const o of next.db[t].iter()) assert.ok((o.work ?? o.key) !== key, t + ' at a home that was bought')
+        assert.ok(![...next.db.item.iter()].some(i => i.slot === key), 'and nothing is put by there'); for (const o of next.db.hiring.iter()) at.add(next.db.townWork.key.find(o.work)?.name)
+      })
+      assert.equal(next.db.homeOwner.key.find(key).owner, me(old)); assert.ok(at.has('house'), 'the other houses have somebody on the way')
+    })
+    return 'a home and a job in it are never both given, whichever came first'
   },
   rule() {
     const w = town(), {db} = w, {key, gold} = sale(w, n())[0], bed = bedIn(w, key), here = w.sites[0], npc = 'npc:' + w.people(n(), 'militia')[0].key, foe = 'npc:' + w.people(far(), 'militia')[0].key
