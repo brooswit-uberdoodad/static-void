@@ -793,7 +793,8 @@ const homeGround = table({name:'home_ground', public:false}, {
 });
 // What went into something a town is making and isn't done with, by the key of its row in craft or training: at which building (work), of what is
 // put by for those in arms (war) or not, and how much of each resource (cost, JSON). It comes back if a later build of the game makes no such
-// thing there (townsfolk.ts repaid), and goes once it is done. No row: nothing was paid, or it was before this was kept.
+// thing there (townsfolk.ts repaid), and goes once it is done or whoever was learning the job dies. No row: nothing was paid, or it was before this
+// was kept, and then nobody says what it was.
 const paidFor = table({name:'paid_for', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), war:t.bool(), cost:t.string()
 });
@@ -1541,6 +1542,8 @@ function dropNpc(ctx:Context, key:string) {
   if (itemsOn && towns?.folk) for (const i of piecesOf(ctx, homeFor(npcKey(key)))) lay(ctx, i.id, i.roomId, i);
   calm(ctx, npcKey(key));
   ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
+  // What a job they were learning took is used up with them: nobody has it back (townsfolk.ts graduate).
+  ctx.db.paidFor.key.delete(key);
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
