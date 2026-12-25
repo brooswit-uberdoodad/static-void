@@ -4,6 +4,7 @@
 //          goes on that raid in full.
 //   shops  With another house up, each shop has its shopkeeper too, and they come on top of the others.
 //   again  Published before that, it goes on the same way.
+//   post   It keeps beds for whoever its outpost has places for too, and none for the people of the other town, whose places are written down with them.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-shops-last.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -24,12 +25,12 @@ const change = pack => {
     for (const role of ['fence', 'custodian']) town.units.push({creature: n + '-' + role, role, at: 'hall', cost: {gold: 20}, seconds: 6, equipment: '', health: 2, places: 1, station: ['desk']})
   }
 }
-const {towns, check, open} = homes({metal: 600, coast: true, stations: true, change}); check(towns)
+let {towns, check, open} = homes({metal: 600, coast: true, stations: true, change}), kept = KEPT; check(towns)
 
 let w = open('alpha')
 const beds = () => w.works(T).filter(k => k.finished).reduce((n, k) => n + (towns.buildings[k.name]?.homes ?? 0), 0)
 const has = role => w.people(T, role).length, coming = role => [...w.db.hiring.iter()].filter(r => r.town === KEY && w.unit(T, r.unit).role === role).length
-const look = () => { w.books(); const n = has('shopkeeper') + coming('shopkeeper'); assert.ok(n <= Math.max(0, beds() - KEPT), n + ' shopkeepers with ' + beds() + ' beds') }
+const look = () => { w.books(); const n = has('shopkeeper') + coming('shopkeeper'); assert.ok(n <= Math.max(0, beds() - kept), n + ' shopkeepers with ' + beds() + ' beds') }
 const says = () => JSON.stringify({at: Number(w.clock / 1_000_000n), beds: beds(), ...Object.fromEntries(['folk', 'worker', 'militia', 'soldier', 'fence', 'custodian', 'shopkeeper'].map(r => [r, has(r)])), raids: w.town(T).raids})
 const until = (what, seconds, yes) => { try { w.until(what, seconds, yes, look) } catch (e) { console.log(what, says()); throw e } }
 
@@ -45,3 +46,18 @@ w = open('alpha', {from: w})
 until('every shop has its shopkeeper', 3600, () => SHOPS.every(at => w.people(T).some(f => f.unit === T + '-' + at + '-keeper')))
 console.log('shops', says())
 assert.equal(beds(), KEPT + 6)
+
+// ---- post ----
+// One house for its shops and whoever goes to the outpost, and the next one behind a piece of its wall.
+const FAR = ['worker', 'militia', 'fence', 'custodian'];
+({towns, check, open} = homes({metal: 600, coast: true, stations: true, outposts: true, change: pack => {
+  change(pack); const t = pack.towns
+  t.order = ['hall', 'farm', 'barracks', 'farm', 'house', 'ring', 'house']; t.buildings.house.homes = FAR.length + SHOPS.length
+  Object.assign(t.outposts, {most: 1, after: 5, jobs: Object.fromEntries(t.towns.flatMap(o => FAR.map(role => [o.name + '-' + role, 1])))})
+}})); check(towns); kept = KEPT + FAR.length; w = open('alpha')
+assert.ok(towns.towns.length > 1 && Object.keys(towns.outposts.jobs).length === towns.towns.length * FAR.length)
+const houses = () => w.works(T).filter(k => k.name === 'house' && k.finished).length, post = () => w.works(T).some(k => k.name === 'outpost')
+until('its house and its outpost', 1500, () => houses() && post())
+until('every shop has its shopkeeper', 900, () => SHOPS.every(at => w.people(T).some(f => f.unit === T + '-' + at + '-keeper')))
+console.log('post', says())
+assert.equal(houses(), 1, 'before it has another house'); assert.equal(beds(), kept + SHOPS.length)

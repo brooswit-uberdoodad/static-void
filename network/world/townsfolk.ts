@@ -2590,7 +2590,7 @@ export function townsfolk(h: Hooks) {
     // A shopkeeper has a bed for good, and a town has as many of those as shops: they are taken on out of the beds that are over (jobs.ts bedsKept).
     // That is for as long as it has more homes to build. One that has all of them gets no more beds, and its shops are to have somebody too.
     const shops = units.filter(u => trades(u.role) === 'shop'), growing = !!shops.length && grows(ctx, town, here, works);
-    const kept = growing ? bedsKept(units.map(jobOf), employer(works, met), towns!.raid.size, count) : 0;
+    const theirs = units.map(jobOf), offer = employer(works, met), kept = growing ? bedsKept(theirs, offer, attainable(theirs, offer, folk.creature), towns!.raid.size, count) : 0;
     const later = (creature: string) => trades(as(creature).role) === 'shop' ? growing && kept + shops.reduce((n, u) => n + count(u.creature), 0) >= beds
       : enough && marches(as(creature).role) && !stands(as(creature)) && spare() <= 0;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
