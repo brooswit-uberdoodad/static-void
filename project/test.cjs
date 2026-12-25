@@ -12,7 +12,7 @@ const {spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
 const {openProject, kindOf} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
-const {inventory} = require('./inventory.cjs')
+const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
@@ -262,6 +262,12 @@ test('a copy to work on is whole and apart from the game', () => {
   assert.throws(() => copyProject(openProject(linked), path.join(scratch, 'copies/two')), {code: 'outside'})
 })
 
+const kept = require('./validate.cjs')
+/** Runs something as if a kind had a validator that takes anything. */
+const asIfChecked = (id, run) => { kept.validators[id] = () => []; try { run() } finally { delete kept.validators[id] } }
+/** Tries to save data that a change makes of a file, and gives what the save says. */
+const save = (p, file, change, as = JSON.stringify) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return saveProject(p, [{file, was, text: as(data)}], {trust: rulesOf(p).hash}) }
+
 test('saving: what was changed and no more, all of it or nothing', () => {
   const dir = copy(d => fs.chmodSync(path.join(d, 'data/world.json'), 0o640)), before = print(dir), p = openProject(dir), backup = path.join(scratch, 'kept'), trust = rulesOf(p).hash
   const tiles = readDocument(p, 'data/tiles.json'), world = readDocument(p, 'data/world.json')
@@ -270,18 +276,21 @@ test('saving: what was changed and no more, all of it or nothing', () => {
   const spaced = {file: 'data/world.json', was: world, text: world + '\n'}
   const refused = (changes, code) => { assert.throws(() => saveProject(p, changes, {trust}), {code}); assert.equal(print(dir), before) }
   refused([{...better, was: tiles + ' '}], 'changed')
-  refused([spaced, {...better, text: '{'}], 'bad-json')
+  refused([better, {...spaced, text: '{'}], 'bad-json')
+  refused([{...better, text: tiles.replace(rgb, rgb + ', "rgb": 1')}], 'bad-json')
   refused([better, better], 'twice')
   refused([{file: 'static-void.json', was: '', text: '{}'}], 'not-data')
   refused([{file: '../kept', was: '', text: '{}'}], 'not-data')
-  const wrong = saveProject(p, [spaced, change('data/tiles.json', tiles, '"format": 2', '"format": 3')], {trust})
-  assert.throws(() => saveProject(p, [spaced, better]), {code: 'untrusted'})
-  assert.equal(wrong.ok, false)
-  assert(wrong.problem)
-  assert.equal(print(dir), before)
-  const saved = saveProject(p, [spaced, better], {trust, backup})
-  assert.equal(saved.problem, undefined)
-  assert.equal(saved.hash, createHash('sha256').update(better.text).digest('hex'))
+  // One file that can be saved doesn't take another along that can't, nor does it go alone.
+  refused([better, spaced], 'no-validator')
+  assert.throws(() => saveProject(p, [better]), {code: 'untrusted'})
+  asIfChecked('structure', () => {
+    const wrong = saveProject(p, [better, change('data/world.json', world, '"object": 1', '"object": 99')], {trust})
+    assert.equal(wrong.ok, false)
+    assert(wrong.problem)
+    assert.equal(print(dir), before)
+    assert.equal(saveProject(p, [spaced, better], {trust, backup}).problem, undefined)
+  })
   assert.equal(readDocument(p, 'data/tiles.json'), better.text)
   assert.equal(readDocument(p, 'data/world.json'), spaced.text)
   assert.equal(fs.statSync(path.join(dir, 'data/world.json')).mode & 0o777, 0o640)
@@ -294,15 +303,90 @@ test('saving: what was changed and no more, all of it or nothing', () => {
 
 test('saving leaves alone what a script makes and what nobody says is made by hand', () => {
   const game = m => { const dir = copy(d => edit(path.join(d, 'static-void.json'), x => { Object.assign(x, m) })); return [dir, openProject(dir), print(dir)] }
-  const save = ([, p], change) => { const was = readDocument(p, 'data/tiles.json'), data = JSON.parse(was); change(data.definitions); return saveProject(p, [{file: 'data/tiles.json', was, text: JSON.stringify(data)}], {trust: rulesOf(p).hash}) }
-  const no = (g, change, code, words) => { assert.throws(() => save(g, change), e => { assert.equal(e.code, code); assert.match(e.message, words); return true }); assert.equal(print(g[0]), g[2]) }
-  no(game({authored: undefined}), t => { t[0].name = 'x' }, 'unknown-owner', /doesn't say/)
+  const tiles = ([, p], change) => save(p, 'data/tiles.json', d => change(d.definitions))
+  const no = (g, change, code, words) => { assert.throws(() => tiles(g, change), e => { assert.equal(e.code, code); assert.match(e.message, words); return true }); assert.equal(print(g[0]), g[2]) }
+  no(game({authored: undefined}), t => { t[0].solidHeight = 2 }, 'unknown-owner', /doesn't say/)
   const some = game({generated: [{file: 'data/tiles.json', type: 'tile', keys: [1], by: 'tools/tiles.py'}, {file: 'data/tiles.json', type: 'tile', keys: [2], fields: ['boxes'], by: 'tools/boxes.py'}]})
-  no(some, t => { t.find(x => x.id === 1).name = 'x' }, 'generated', /tools\/tiles.py/)
+  no(some, t => { t.find(x => x.id === 1).solidHeight = 2 }, 'generated', /tools\/tiles.py/)
   no(some, t => { t.splice(t.findIndex(x => x.id === 1), 1) }, 'generated', /tools\/tiles.py/)
   no(some, t => { t.find(x => x.id === 2).boxes = [{x: 0, y: 0, z: 0, width: 1, height: 1, depth: 1, rgb: 1}] }, 'generated', /tools\/boxes.py/)
-  assert.equal(save(some, t => { t.find(x => x.id === 2).name = 'Mine'; t.find(x => x.id === 3).name = 'Mine too' }).problem, undefined)
-  no(game({generated: [{file: 'data/tiles.json', by: 'tools/all.py'}]}), t => { t[0].name = 'x' }, 'read-only', /tools\/all.py/)
+  assert.equal(tiles(some, t => { t.find(x => x.id === 2).solidHeight = 2; t.find(x => x.id === 3).solidHeight = 1 }).problem, undefined)
+  no(game({generated: [{file: 'data/tiles.json', by: 'tools/all.py'}]}), t => { t[0].solidHeight = 2 }, 'read-only', /tools\/all.py/)
+})
+
+// A record of every kind that there is, in files a game says are made by hand:
+// what stands between them and a save is only that nothing can check them.
+function everyKind(dir) {
+  const put = (data, type, record) => {
+    let at = data
+    const steps = type.at.map(s => s === '*' ? 'some' : s)
+    if (type.shape === 'record') { for (const s of steps) at = at[s] ??= {}; at[type.keys[0]] ??= 1; return }
+    steps.forEach((s, i) => { at = Array.isArray(at) ? (at[0] ??= {}) : (at[s] ??= i === steps.length - 1 ? type.shape === 'list' ? [] : {} : {}) })
+    if (Array.isArray(at)) { if (!at.length) at.push(record); else Object.assign(at[0], record) } else at.some = {...at.some, ...record}
+  }
+  const fill = (data, id) => { for (const t of registry.types) if (t.document === id) put(data, t, {[t.key || 'name']: 'one'}) }, names = {}
+  edit(path.join(dir, 'data/world.json'), w => fill(w, 'world'))
+  for (const {id} of registry.documents) if (!['tiles', 'world'].includes(id)) {
+    const data = {}
+    fill(data, id)
+    fs.writeFileSync(path.join(dir, names[id] = `data/${id}.json`), JSON.stringify(data))
+  }
+  edit(path.join(dir, 'static-void.json'), m => { m.data = names; m.authored.push(...Object.values(names)) })
+}
+
+test('a kind that nothing can check is not saved, and its file stays as it is', () => {
+  const dir = copy(d => {
+    everyKind(d)
+    fs.writeFileSync(path.join(d, 'types.json'), JSON.stringify({documents: [{id: 'banners', label: 'Banners', looks: {keys: ['banners']}}],
+      types: [{id: 'banner', label: 'Banner', document: 'banners', shape: 'list', at: ['banners'], key: 'id', saves: true, fields: [{key: 'id', kind: 'text', label: 'Name'}]},
+        {id: 'mood', label: 'Mood', document: 'tiles', shape: 'list', at: ['moods'], key: 'id', saves: true}]}))
+    fs.writeFileSync(path.join(d, 'data/banners.json'), '{"banners": [{"id": "a"}]}')
+    edit(path.join(d, 'static-void.json'), m => { m.types = 'types.json'; m.authored.push('data/banners.json') })
+    edit(path.join(d, 'data/tiles.json'), t => { t.moods = [{id: 'calm'}] })
+  }), p = openProject(dir), before = print(dir)
+  const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
+  // As the editor is told, by the engine's own word and not the game's.
+  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), ['tile'])
+  assert.deepEqual(Object.keys(kept.validators), ['tile'])
+  const tried = new Set(['tile'])
+  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && t.id !== 'tile')) {
+    const readOnly = p.types.documents.find(d => d.id === document).readOnly
+    const change = data => { const [r] = valuesAt(data, type.at); assert(r, type.id)
+      if (type.shape === 'record') r[type.keys[0]] = 'other'; else { const one = Array.isArray(r) ? r[0] : Object.values(r)[0]; assert(one, type.id); one.different = true } }
+    if (readOnly) { assert.throws(() => save(p, file, change), {code: 'read-only'}); assert.equal(print(dir), before) }
+    else no(file, change, document === 'tiles' ? /Mood data/ : /only be looked at/)
+    tried.add(type.id)
+  }
+  assert.deepEqual(p.types.types.filter(t => !tried.has(t.id)).map(t => t.id), [])
+  // Not by a change of only spaces, nor through a file that has some that can be saved.
+  no('data/items.json', () => {}, /Items/i, d => JSON.stringify(d, null, 1))
+  no('data/tiles.json', t => { t.format = 3 }, /besides its records/)
+  no('data/tiles.json', t => { t.more = 1 }, /besides its records/)
+  no('data/tiles.json', t => { t.definitions = {} }, /besides its records/)
+  no('data/tiles.json', t => { t.definitions[0].solidHeight = 2; t.moods.push({id: 'angry'}) }, /Mood data/)
+})
+
+test('a tile is saved only if every field of it is right', () => {
+  const {good, bad} = require('./cases/tile.json'), dir = copy(d => edit(path.join(d, 'data/tiles.json'), t => { t.definitions[0].mine = {a: 1}; t.definitions[1].boxes[0].mine = 1 }))
+  const p = openProject(dir), before = print(dir), tiles = change => save(p, 'data/tiles.json', d => change(d.definitions))
+  const no = (change, says, key) => { const r = tiles(change); assert.equal(r.ok, false); if (says) assert(r.problems.some(x => x.path.join('/') + ': ' + x.text === says && (key === undefined || x.key === key)), JSON.stringify([says, r])); else assert.equal(r.problems, undefined, r.problem); assert.equal(print(dir), before) }
+  const covered = new Set()
+  for (const c of bad) {
+    const tile = structuredClone(good[c.tile])
+    if ('value' in c) tile[c.field] = c.value; else delete tile[c.field]
+    covered.add(c.field)
+    no(t => { t.push(...Object.values(good).filter(x => x !== good[c.tile]), tile) }, c.server ? undefined : `${c.at ?? c.field}: ${c.says}`)
+  }
+  assert.deepEqual(registry.types.find(t => t.id === 'tile').fields.map(f => f.key).filter(k => !covered.has(k)), [])
+  no(t => { t.push({...good.ledged, ledge: {...good.ledged.ledge, corner: 77}}) }, 'ledge/corner: There is no tile 77.', '904')
+  no(t => { t.push({...good.flat, id: 1}) }, 'id: Another tile has this too.', '1')
+  no(t => { t.pop() }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
+  no(t => { t[2].id = 4 }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
+  // What nobody described is kept, wherever it is, and isn't touched.
+  for (const [change, at] of [[t => { t[0].mine.a = 2 }, 'mine'], [t => { t[2].colour = 'red' }, 'colour'], [t => { t[1].boxes[0].mine = 2 }, 'boxes/0/mine'], [t => { t[0].boxes[0].y = 1 }, 'boxes/0/y']])
+    no(change, at + ': Nothing can check this field, so it has to stay as it was.')
+  assert.equal(tiles(t => { t[0].solidHeight = 1.5; t[1].boxes[0].width = 2; t.push(...Object.values(good)) }).problem, undefined)
+  assert.deepEqual(openProject(dir).problems, [])
 })
 
 const trusted = process.argv.includes('--trust-rules')

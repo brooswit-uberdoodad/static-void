@@ -13,9 +13,16 @@ Who owns a record decides what editing it means:
 Which records are generated is up to each game to say (`authored` and
 `generated` in its manifest). Prototype Night doesn't say it yet, so by
 `project/ownership.cjs` all of it is unknown and read only. The column is what
-reading its scripts showed. **Form** is what `resource-types.json` has: *described* is labels,
+reading its scripts showed.
+
+**Only tiles can be saved**, those made by hand and in a game that says so. All
+the other kinds are read only, by the save itself, until each has a validator
+([EDITOR.md](EDITOR.md)). The engine's check is no such thing for the world:
+it refuses much, and nobody has gone through what it doesn't.
+
+**Form** is what `resource-types.json` has: *described* is labels,
 limits, choices and references, *plain* is fields by the kind of value they
-have. No editor exists yet, so nothing here is editable today.
+have. The editor has no window yet.
 
 | Kind | Prototype Night has | Its records are | Form | Picture |
 | --- | --- | --- | --- | --- |

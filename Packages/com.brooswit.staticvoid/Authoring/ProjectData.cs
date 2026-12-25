@@ -176,6 +176,9 @@ namespace StaticVoid.Authoring
                     return "Made by " + g.By + (g.From == "" ? "" : " from " + g.From) + ", which would write over a change here.";
             if (!authored.Contains(r.File))
                 return Name + " doesn't say whether this is made by hand or by a script, so it can only be looked at. Its " + manifest + " can say so (\"authored\", \"generated\").";
+            if (!r.Type.Saves) return "Nothing here can tell yet whether a change to this is right, so it can only be looked at.";
+            if (path != null && path.Length > 0 && r.Type.Fields != null && FieldAt(r.Type, path) == null)
+                return "Nothing can check this field, so it has to stay as it was.";
             return null;
         }
 
@@ -239,11 +242,19 @@ namespace StaticVoid.Authoring
         {
             Free(r, null);
             if (r.Type.Shape == "record") throw new InvalidOperationException("The game needs these.");
+            if (WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
             var used = UsedBy(r);
             if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             var json = File(r).Json;
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
             Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[r.Path.Length - 1])), null);
+        }
+        /// Whether the file had it when it was last saved. What only the game's
+        /// code or a saved world goes by can't be seen from here.
+        bool WasThere(ResourceRecord r)
+        {
+            var was = new JsonText(File(r).Saved).Root.At(r.Path.Take(r.Path.Length - 1));
+            return was != null && was.Members.Any(m => (r.Type.Shape == "map" ? m.Key : r.Type.Key == "" ? null : m.Value[r.Type.Key]?.Text) == r.Key);
         }
         string FreeKey(ResourceRecord r)
         {
@@ -437,12 +448,14 @@ namespace StaticVoid.Authoring
                 case "int":
                 case "number":
                 case "colour":
-                    if (!value.TryNumber(out double n)) return "This must be a number.";
+                    // The client keeps numbers in 32 bits.
+                    if (!value.TryNumber(out double n) || float.IsInfinity((float)n) || float.IsNaN((float)n)) return "This must be a number.";
                     if (f.Kind != "number" && n != Math.Floor(n)) return "This must be a whole number.";
                     if (f.Kind == "colour") return n < 0 || n > 0xffffff ? "This isn't a colour." : null;
                     if (f.Min != null && n < f.Min) return "This must be " + Said(f.Min) + " or more.";
-                    if (f.Above != null && n <= f.Above) return "This must be more than " + Said(f.Above) + ".";
-                    return f.Max != null && n > f.Max ? "This must be " + Said(f.Max) + " or less." : null;
+                    if (f.Above != null && (float)n <= f.Above) return "This must be more than " + Said(f.Above) + ".";
+                    if (f.Max != null && n > f.Max) return "This must be " + Said(f.Max) + " or less.";
+                    return f.Kind == "int" && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
                 case "choice": return value.Kind == JsonKind.String && f.Options.Contains(value.Text) ? null : "This must be " + string.Join(", ", f.Options) + ".";
                 case "text":
                 case "asset": return value.Kind == JsonKind.String ? null : "This must be text.";

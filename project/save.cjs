@@ -1,15 +1,16 @@
 'use strict'
-// Copies a game to work on, and saves what the editor changed: only data that
-// the game says people make (ownership.cjs), only if nobody else changed it
-// since it was read, only once the engine takes the game with it, and all of
-// it or none. The engine's check runs the game's rules (check.cjs), so a save
+// Copies a game to work on, and saves what the editor changed: only kinds of
+// data that can be checked (validate.cjs), only what the game says people make
+// (ownership.cjs), only if nobody else changed it since it was read, only once
+// every record in it and the engine take it, and all of it or none. The engine's check runs the game's rules (check.cjs), so a save
 // needs the user's trust in them as a check does. Copying and reading don't.
 const fs = require('node:fs')
 const path = require('node:path')
 const {openProject, ProjectError} = require('./open.cjs')
 const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
-const {keyedRecordsOf} = require('./inventory.cjs')
+const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
+const {validators, saves} = require('./validate.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
 // What tools make again, and the history, which a copy to try things in has no use for.
@@ -58,19 +59,86 @@ function ours(project, whose, file, was, now) {
   }
 }
 
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+/** A name that is twice in one object of a JSON text: readers differ on which counts. */
+function doubled(text) {
+  const open = []
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}[\]]/g)) {
+    if (token === '{' || token === '[') open.push(new Set())
+    else if (token === '}' || token === ']') open.pop()
+    else if (token.endsWith(':')) {
+      const name = JSON.parse(token.slice(0, -1)), names = open[open.length - 1]
+      if (names.has(name)) return name
+      names.add(name)
+    }
+  }
+}
+/** The records of a kind as they are to compare: of a document's own keys, those that are the kind's. */
+const seen = (type, data) => keyedRecordsOf(type, data).map(({key, record}) =>
+  [key, type.shape === 'record' ? type.keys.map(k => record[k] ?? null) : record])
+/** What is left of a document without the records that can be checked. */
+function rest(types, data) {
+  const left = structuredClone(data)
+  for (const t of types) if (saves(t.id)) for (const holder of valuesAt(left, t.at.slice(0, -1))) {
+    const last = t.at.at(-1)
+    if (t.shape !== 'record' && isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) holder[last] = null
+  }
+  return JSON.stringify(left)
+}
+
+/** Refuses a new text for a file that differs in anything but records of kinds
+ * that can be checked, and says what is wrong with those that do. */
+function checked(project, {file, was, text}, before, after) {
+  const {document} = project.documents.find(d => d.file === file), {label} = project.types.documents.find(d => d.id === document)
+  const types = project.types.types.filter(t => t.document === document), no = what => fail('no-validator', `${file} can't be saved: ${what}`)
+  const nothing = 'Nothing here can tell yet whether a change to it is right, so it can only be looked at.'
+  // The engine's check reads one file of tiles, and that is the one.
+  if (!types.some(t => saves(t.id)) || document === 'tiles' && file !== project.files.tiles) no(`it holds ${label.toLowerCase()} data. ${nothing}`)
+  const other = types.find(t => !saves(t.id) && JSON.stringify(seen(t, before)) !== JSON.stringify(seen(t, after)))
+  if (other) no(`${other.label} data is different in it. ${nothing}`)
+  if (rest(types, before) !== rest(types, after)) no(`something besides its records is different in it. ${nothing}`)
+  const name = doubled(text)
+  if (name !== undefined) fail('bad-json', `${file} can't be saved: "${name}" is there twice in one place.`)
+
+  const all = []
+  for (const type of types) if (saves(type.id)) {
+    const old = new Map(keyedRecordsOf(type, before).map(r => [String(r.key), r.record])), now = new Map()
+    const say = (key, path, problem) => { all.push({file, type: type.id, key, path, text: problem}) }
+    const known = (kind, key) => project.types.types.some(t => t.id === kind && project.documents.some(d => d.document === t.document &&
+      keyedRecordsOf(t, d.file === file ? after : JSON.parse(readDocument(project, d.file).replace(/^\uFEFF/, ''))).some(r => r.key === key)))
+    for (const {key, record} of keyedRecordsOf(type, after)) {
+      const name = String(key), stood = old.get(name)
+      if (now.has(name) && !type.many) say(name, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
+      now.set(name, record)
+      if (stood === undefined || JSON.stringify(stood) !== JSON.stringify(record)) for (const p of validators[type.id](type, record, stood, known)) say(name, p.path, p.text)
+    }
+    // Worlds that were saved, the game's own code and data nobody can check may still go by it.
+    for (const key of old.keys()) if (!now.has(key)) say(key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+  }
+  return all
+}
+
 /** Saves changes, [{file, was, text}]: was is what the file held when it was read.
  * trust: as check wants it. Without it nothing is saved ('untrusted').
  * backup: a folder outside the game that gets the files as they were.
- * {ok: true, hash} or, with nothing written, {ok: false, problem}. */
+ * {ok: true, hash} or, with nothing written, {ok: false, problem}, and
+ * problems, [{file, type, key, path, text}], where it is known which records have them. */
 function saveProject(project, changes, {trust, backup} = {}) {
   // Opened again: the folder may be another by now.
   const now = openProject(project.root), whose = ownership(now), parse = text => JSON.parse(text.replace(/^\uFEFF/, ''))
   if (new Set(changes.map(c => c.file)).size !== changes.length) fail('twice', 'A file is there twice.')
+  const problems = []
   for (const c of changes) {
     if (readDocument(now, c.file) !== c.was) fail('changed', `${c.file} was changed by something else since you opened it. Nothing was saved.`)
     let next
     try { next = parse(c.text) } catch (error) { fail('bad-json', `${c.file} wouldn't be valid JSON: ${error.message}`) }
-    ours(now, whose, c.file, parse(c.was), next)
+    const was = parse(c.was)
+    ours(now, whose, c.file, was, next)
+    problems.push(...checked(now, c, was, next))
+  }
+  if (problems.length) {
+    const [{type, key, path: at, text}] = problems, {label} = now.types.types.find(t => t.id === type)
+    return {ok: false, problem: `${label} ${key}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}
   }
   const files = changes.map(c => {
     // Through a link, to what it leads to: the link stays.

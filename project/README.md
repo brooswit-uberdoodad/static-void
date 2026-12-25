@@ -79,7 +79,8 @@ record that isn't there. It can't tell whether what a game says is true.
 ## Kinds of data
 
 [`resource-types.json`](resource-types.json) says what kinds of records there
-are, which file each is in and where, and which fields it has. The editor is to
+are, which file each is in and where, and which fields it has. That a kind is
+in it doesn't mean that it can be saved. The editor is to
 make its lists and forms from it, so a new kind takes an entry and no code. A field
 that isn't described is to show by the kind of value it has. A few kinds are to
 have a picture as well (`view`), which will be code in the editor.
@@ -121,7 +122,11 @@ look at what only the game's client reads, such as sounds and character art.
 tools make again, and saves what the editor changed in one. It writes only files
 of data the game has, refuses a file that something else changed since it was
 read, puts the game with the changes through the check first, and saves all of
-the files or none. [EDITOR.md](EDITOR.md) is about the editor itself.
+the files or none.
+
+**It saves tiles only, so far.** A kind of data that has no validator in
+[`validate.cjs`](validate.cjs) is refused, whoever asks. [EDITOR.md](EDITOR.md)
+has what can be saved and why, and is about the editor itself.
 
 ## Recent games
 

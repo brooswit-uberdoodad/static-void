@@ -57,6 +57,9 @@ namespace StaticVoid.Authoring
         public string[] At, Keys;
         /// Several may have the same key: it only says what to list them by.
         public bool Many;
+        /// Whether whoever saves the game can tell if a change to one is right
+        /// (project/validate.cjs). The rest can only be looked at.
+        public bool Saves;
         /// Null where nobody has described them: the form goes by what is there.
         public FieldType[] Fields;
         public Reference[] References;
@@ -64,7 +67,7 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Many = FieldType.Yes(n, "many"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),

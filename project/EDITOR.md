@@ -8,6 +8,10 @@ the engine's own rules decide what is valid. It knows no game.
 `tools/authoring/check.sh`: the data, its forms, undo, and saving. There is
 no window yet, no picture of a tile, and nothing to start.
 
+**Only tiles can be saved.** Every other kind of data can be looked at and no
+more, until there is a way to tell whether a change to it is right. See "What
+can be saved" below.
+
 ## The parts
 
 | Part | Where | Does |
@@ -20,8 +24,8 @@ no window yet, no picture of a tile, and nothing to start.
 The host gives the editor one thing, what `openProject` says of a directory,
 and the text of the files it names. It gets back the text of the files that
 changed. So the editor can't write a file, and the one place that can
-(`saveProject`) checks who owns a record and what the engine thinks of it,
-whatever the editor did.
+(`saveProject`) checks what kind of record it is, who owns it, every field of
+it and what the engine thinks of the game, whatever the editor did.
 
 ## What nobody touched stays as it was
 
@@ -29,6 +33,32 @@ A file is kept as text and a change replaces just the piece that it is about
 (`JsonText`). Opening and saving gives the same bytes, and changing a tile's
 colour changes one number in one line. Fields that the editor doesn't know are
 kept, and shown.
+
+## What can be saved
+
+A kind of data can be saved once [`validate.cjs`](validate.cjs) has a
+validator for it. That has to know everything that the server and the client
+make of each field. The engine's own check isn't enough by itself: it is what
+the server does with the tiles, world and rules when it starts, so it doesn't
+see sounds, items or characters at all, and says nothing of a tile's colours.
+
+| Kind | Can be saved | Why |
+| --- | --- | --- |
+| Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
+| The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
+| Items, conditions, usable items, characters, props, sounds, goals | no | nothing checks them |
+| A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
+
+The save holds to this by itself. A changed file must be the same as it was in
+everything but its tiles, or nothing is saved (`no-validator`). In a tile, a
+field that isn't described has to stay as it was. A tile can be added, but not
+taken out or get another number, as saved worlds and a game's code may go by
+it. The editor is told which kinds can be saved and locks the others, but
+that is only to say so sooner.
+
+To make another kind savable, describe all of its fields, add its validator
+and a file of [`cases`](cases/tile.json) with what each field may not be. The
+save and the editor are both held to the same cases.
 
 ## Adding to it
 
@@ -38,7 +68,8 @@ Most of what a new kind of data needs is data:
   [`resource-types.json`](resource-types.json), or in a game's own `types`
   file. The list, the form, the pickers, "used by", search and checks of
   numbers and choices follow from it. A kind that nobody described still has a
-  form, by what is in it.
+  form, by what is in it. All of that is for looking at it: saving it takes a
+  validator.
 - **Whose it is**: `authored` and `generated` in the game's `static-void.json`.
   What a script makes can be looked at, and says which script.
 
@@ -46,8 +77,9 @@ The rest is code, by the name the data gives:
 
 - **A picture to work in**: a type or a field has a `view`, and the window
   has an editor registered under that name. Without one it is a plain form.
-- **A check** that a description can't say: `ProjectData.Rules`. The engine's
-  check has the last word all the same.
+- **A check** that a description can't say: in `validate.cjs`, for the save, and
+  as one of `ProjectData.Rules` to show it while editing. The engine's check
+  has the last word all the same.
 
 None of it goes by a game's name or by a path.
 

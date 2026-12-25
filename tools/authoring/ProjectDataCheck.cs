@@ -1,8 +1,9 @@
 // The editor's data on its own, without Unity: what it leaves alone, what a
 // change changes, and what can be told about a game. Run by check.sh with
-//   ProjectDataCheck GAME_DIRECTORY DESCRIPTION [OUT]
-// where the description is what project/open.cjs says of the directory. With
-// OUT, it writes one edited file there for check.sh to compare on its own.
+//   ProjectDataCheck GAME_DIRECTORY DESCRIPTION OUT CASES
+// where the description is what project/open.cjs says of the directory. It
+// writes one edited file in OUT for check.sh to compare on its own. CASES is
+// project/cases/tile.json, which the save is held to as well.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,7 +24,8 @@ static class ProjectDataCheck
         Json();
         Small();
         Whole(args[0], File.ReadAllText(args[1]));
-        if (args.Length > 2) Edited(args[0], File.ReadAllText(args[1]), args[2]);
+        Cases(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
+        Edited(args[0], File.ReadAllText(args[1]), args[2]);
         Console.WriteLine("PASS editor data: " + checks + " checks on " + Path.GetFileName(args[0]));
         return 0;
     }
@@ -59,22 +61,23 @@ static class ProjectDataCheck
     }
 
     const string Kinds = @"{""documents"":[{""id"":""tiles"",""label"":""Tiles""},{""id"":""world"",""label"":""World""},{""id"":""away"",""label"":""Away"",""readOnly"":""Set elsewhere.""}],""types"":[
-      {""id"":""tile"",""label"":""Tile"",""document"":""tiles"",""shape"":""list"",""at"":[""definitions""],""key"":""id"",""fields"":[
+      {""id"":""tile"",""saves"":true,""label"":""Tile"",""document"":""tiles"",""shape"":""list"",""at"":[""definitions""],""key"":""id"",""fields"":[
         {""key"":""id"",""kind"":""int"",""label"":""Number"",""min"":1,""required"":true},{""key"":""shape"",""kind"":""choice"",""options"":[""block"",""floor""]},
         {""key"":""height"",""kind"":""int"",""min"":1,""max"":8,""when"":{""shape"":[""block""]}},{""key"":""rgb"",""kind"":""colour"",""label"":""Colour""},
         {""key"":""corner"",""kind"":""ref"",""to"":""tile""},{""key"":""sides"",""kind"":""list"",""max"":2,""of"":{""kind"":""choice"",""options"":[""n"",""s""]}},
         {""key"":""boxes"",""kind"":""list"",""of"":{""kind"":""record"",""fields"":[{""key"":""width"",""kind"":""number"",""above"":0,""required"":true}]}}]},
-      {""id"":""plan"",""label"":""Plan"",""document"":""world"",""shape"":""map"",""at"":[""plans""],""refs"":[{""at"":[""legend"",""*"",""id""],""to"":""tile""},{""at"":[""rows"",""*""],""to"":""tile"",""other"":[""0""]}]},
-      {""id"":""cost"",""label"":""Cost"",""document"":""world"",""shape"":""map"",""at"":[""costs""],""keyTo"":""tile""},
-      {""id"":""settings"",""label"":""Settings"",""document"":""world"",""shape"":""record"",""at"":[],""keys"":[""seeds""]},
-      {""id"":""route"",""label"":""Route"",""document"":""away"",""shape"":""list"",""at"":[""routes""],""key"":""host""}]}";
+      {""id"":""plan"",""saves"":true,""label"":""Plan"",""document"":""world"",""shape"":""map"",""at"":[""plans""],""refs"":[{""at"":[""legend"",""*"",""id""],""to"":""tile""},{""at"":[""rows"",""*""],""to"":""tile"",""other"":[""0""]}]},
+      {""id"":""cost"",""saves"":true,""label"":""Cost"",""document"":""world"",""shape"":""map"",""at"":[""costs""],""keyTo"":""tile""},
+      {""id"":""song"",""label"":""Song"",""document"":""world"",""shape"":""map"",""at"":[""songs""],""fields"":[{""key"":""loud"",""kind"":""int""}]},
+      {""id"":""settings"",""saves"":true,""label"":""Settings"",""document"":""world"",""shape"":""record"",""at"":[],""keys"":[""seeds""]},
+      {""id"":""route"",""saves"":true,""label"":""Route"",""document"":""away"",""shape"":""list"",""at"":[""routes""],""key"":""host""}]}";
 
     static ProjectData Make(out Dictionary<string, string> texts, string authored = "\"t.json\",\"w.json\"")
     {
         var t = texts = new Dictionary<string, string>
         {
             ["t.json"] = "{\n  \"format\": 2,\n  \"definitions\": [\n    {\"id\": 1, \"rgb\": 255, \"strange\": {\"deep\": [1.50, \"é\"]}},\n    {\"id\": 2, \"shape\": \"block\", \"height\": 2, \"corner\": 1, \"boxes\": [{\"width\": 1.0}]},\n    {\"id\": 5, \"shape\": \"floor\"}\n  ]\n}\n",
-            ["w.json"] = "{\"seeds\":[7],\"plans\":{\"hut\":{\"legend\":{\"#\":{\"id\":2}},\"rows\":[0,5]}},\"costs\":{\"5\":{\"wood\":1}},\"unheard\":true}",
+            ["w.json"] = "{\"seeds\":[7],\"plans\":{\"hut\":{\"legend\":{\"#\":{\"id\":2}},\"rows\":[0,5]}},\"costs\":{\"5\":{\"wood\":1}},\"songs\":{\"hum\":{\"loud\":1}},\"unheard\":true}",
             ["r.json"] = "{\"routes\":[{\"host\":\"a\"}]}",
         };
         return new ProjectData("{\"name\":\"Small\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t.json\"},{\"document\":\"world\",\"file\":\"w.json\"},{\"document\":\"away\",\"file\":\"r.json\"}],\"types\":" + Kinds +
@@ -176,11 +179,22 @@ static class ProjectDataCheck
         That(some.Locked(some.Find("tile", "2"), P("boxes")).Contains("tools/boxes.py") && some.Locked(some.Find("plan", "hut")) == null, "each by its own");
         Same(Refused(() => p.Set(p.Find("route", "a"), P("host"), "\"b\"")), "Set elsewhere.", "read only");
 
+        // Only what can be checked may be changed, by the word of whoever saves it.
+        var song = p.Find("song", "hum");
+        foreach (var refused in new[] { Refused(() => p.Set(song, P("loud"), "2")), Refused(() => p.Duplicate(song)), Refused(() => p.Delete(song)), Refused(() => p.Remove(song, P("loud"))) })
+            That(refused.Contains("whether a change to this is right"), "a kind that nobody can check");
+        That(Form.Of(p, song).All(r => r.Locked != null && r.Value != null), "shown all the same");
+        That(Refused(() => p.Set(p.Find("tile", "1"), P("strange", "deep", "0"), "2")).Contains("Nothing can check this field"), "nor a field of it");
+        That(Refused(() => p.Delete(p.Find("tile", "1"))).Contains("can't be taken out") && p.Locked(p.Find("tile", "1")) == null, "nor taken out");
+
         // Another record, and one fewer.
         Same(string.Join(",", p.UsedBy(p.Find("tile", "5")).Select(r => r.Type.Id)), "plan,cost", "used by");
-        That(Refused(() => p.Delete(p.Find("tile", "5"))).Contains("plan hut"), "still in use");
         var copy = p.Duplicate(p.Find("tile", "1"));
         Same(copy.Key, "3", "the next number that is free");
+        p.Set(p.Find("tile", "5"), P("corner"), "3");
+        That(Refused(() => p.Delete(p.Find("tile", "3"))).Contains("tile 5"), "still in use");
+        p.Undo();
+        copy = p.Find("tile", "3");
         That(p.TextOf("t.json").Contains("\n    {\"id\": 3, \"rgb\": 255, \"strange\": {\"deep\": [1.50, \"é\"]}},\n"), "a line of its own, whole");
         Same(string.Join(";", p.Changes().Select(c => c.Name + " " + c.What)), "3 new", "a new one, and no other");
         p.Delete(copy);
@@ -211,7 +225,11 @@ static class ProjectDataCheck
     // a change to any of them that can be taken back to the last character.
     static void Whole(string root, string description)
     {
-        var p = Open(root, description);
+        var told = Open(root, description);
+        foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile" }), "what can be saved");
+        // The rest is as if all of it could be: every kind will.
+        var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
         foreach (var x in problems.Take(20)) Console.WriteLine("  " + x.Record.Type.Label + " " + x.Record.Name + ", " + string.Join(" ", x.Path) + ": " + x.Text);
         That(problems.Count == 0, problems.Count + " problems in a game that runs");
@@ -247,6 +265,27 @@ static class ProjectDataCheck
         That(!p.Changed, "left as it was");
         Console.WriteLine("  " + shown + " records shown whole, " + changed + " kinds changed and taken back");
     }
+
+    // What is said of a tile, field by field, is what the save says of it.
+    static void Cases(string description, string cases)
+    {
+        var all = new JsonText(cases);
+        var good = all.Root["good"];
+        Func<string, ProjectData> game = tiles => new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => "{\"format\":2,\"definitions\":[" + tiles + "]}");
+        var fine = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
+        That(fine.Problems().Count == 0, "good tiles");
+        foreach (var c in all.Root["bad"].Members.Select(m => m.Value))
+        {
+            var p = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
+            var tile = p.Find("tile", good[c["tile"].Text]["id"].Text);
+            string field = c["field"].Text;
+            if (c["value"] == null) p.Remove(tile, P(field)); else p.Set(tile, P(field), all.Raw(c["value"]));
+            var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
+            string what = c["tile"].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
+            if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
+        }
+    }
+    static string Types(string description) { var d = new JsonText(description); return d.Raw(d.Root["types"]); }
 
     // One edit of the first tile, left for another reader to compare.
     static void Edited(string root, string description, string to)
