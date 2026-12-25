@@ -55,6 +55,13 @@ static class CombatEventsCheck
         Expect(got == expected, what + ": \"" + got + "\", not \"" + expected + "\"");
     }
 
+    static string Kick(string part, string stage, string outcome = "")
+    {
+        CombatEvent e;
+        return CombatEvents.Kick(new BlowEvent { stage = stage, by = "player:aa", part = part, weapon = part, outcome = outcome, seq = 7 }, out e)
+            ? e.kind + " " + e.by + " " + e.weapon + " " + e.seq : "";
+    }
+
     // What a player of sounds does with them, on a clock of its own.
     static CombatSoundQueue queue;
     static double now;
@@ -244,6 +251,15 @@ static class CombatEventsCheck
         var table = new CombatSoundTable { sounds = new[] { any, own, empty } };
         Expect(table.For("swing", "sword") == any && table.For("swing", "mace") == own && table.For("swing", "pike") == any, "a weapon's own sound, else any weapon's");
         Expect(table.For("wall", "mace") == null, "nothing named, nothing played");
+        // A kick is no weapon: its own sound or none. And only a kick is told from its blow.
+        var foot = new CombatSoundTable.Sound { @event = "flesh", weapon = "kick", clips = new[] { "k" } };
+        table.sounds = new[] { any, own, empty, foot };
+        Expect(table.For("swing", "kick") == null && table.For("flesh", "kick") == foot && table.For("flesh", "mace") == null, "a kick's own sound, else none");
+        Expect(Kick("kick", "begun") == "swing player:aa kick 7" && Kick("kick", "ended", "hit") == "flesh player:aa kick 7" && Kick("kick", "ended", "kill") == "flesh player:aa kick 7"
+            && Kick("kick", "ended", "blocked") == "block player:aa kick 7", "a kick let go, landed, blocked");
+        Expect(Kick("kick", "ended", "miss") == "" && Kick("kick", "ended") == "", "nothing more of one that met nobody, or whose end nobody told");
+        foreach (var part in new[] { "main", "off", "shield", "mount" })
+            Expect(Kick(part, "begun") == "" && Kick(part, "ended", "hit") == "" && Kick(part, "ended", "blocked") == "", "nothing of " + part + ", heard by its rows or not at all");
         Expect(CombatSoundTable.Clip(any, new CombatEvent { seq = 3 }) == "b" && CombatSoundTable.Clip(any, new CombatEvent { seq = 4 }) == "a"
             && CombatSoundTable.Clip(any, new CombatEvent { seq = uint.MaxValue, place = 1 }) == "a", "clips in turn");
 
@@ -261,7 +277,7 @@ static class CombatEventsCheck
         Expect(CombatSoundTable.ContactSeconds(1.5, .16) == .16 && CombatSoundTable.ContactSeconds(9, .16) == .16
             && CombatSoundTable.ContactSeconds(0, .16) == 0 && Math.Abs(CombatSoundTable.ContactSeconds(.75, .16) - .08) < 1e-9, "heard as the crescent gets there");
 
-        if (failures == 0) Console.WriteLine("PASS combat events: one per swing let go and per confirmed impact, players, NPCs and the creature alike; none for a wind-up, a repeat, a late join or a reconnect; each impact timed by its own swing, none carried between rooms, nothing hoarded");
+        if (failures == 0) Console.WriteLine("PASS combat events: one per swing let go and per confirmed impact, players, NPCs and the creature alike; none for a wind-up, a repeat, a late join or a reconnect; each impact timed by its own swing, none carried between rooms, nothing hoarded; a kick from its blow, by its own sound or none");
         return failures == 0 ? 0 : 1;
     }
 }

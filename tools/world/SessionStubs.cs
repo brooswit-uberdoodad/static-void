@@ -1,5 +1,6 @@
-// Just enough of Unity for SessionCheck.cs to compile and run the real
-// StaticVoidRoomSession without a player, a page or a scene.
+// Just enough of Unity for SessionCheck.cs and CombatSoundsCheck.cs to compile and
+// run the real StaticVoidRoomSession, and what plays its combat sounds, without a
+// player, a page or a scene.
 using System;
 
 namespace UnityEngine
@@ -8,19 +9,26 @@ namespace UnityEngine
     {
         public string name = "Object";
         public static void Destroy(object o) { }
+        public static T FindAnyObjectByType<T>() where T : class => null;
     }
     public class Component : Object
     {
         public Transform transform = new Transform();
         public T GetComponent<T>() where T : new() => new T();
     }
-    public class MonoBehaviour : Component { }
+    public class MonoBehaviour : Component
+    {
+        public GameObject gameObject = new GameObject();
+        public bool enabled = true, isActiveAndEnabled = true;
+    }
     public class GameObject : Object
     {
         public Transform transform = new Transform();
         public bool activeSelf = true;
+        public GameObject(string name = "") { this.name = name; }
         public static GameObject CreatePrimitive(PrimitiveType p) => new GameObject();
         public T GetComponent<T>() where T : new() => new T();
+        public T AddComponent<T>() where T : new() => new T();
         public void SetActive(bool on) { activeSelf = on; }
     }
     public class Transform
@@ -39,7 +47,34 @@ namespace UnityEngine
     public class Material { }
     public class MaterialPropertyBlock { public void SetColor(string name, Color value) { } }
     public class MeshRenderer { public Material sharedMaterial; public void SetPropertyBlock(MaterialPropertyBlock b) { } }
-    public static class Resources { public static T Load<T>(string s) => default(T); }
+    public static class Resources
+    {
+        // What a game's folder holds; empty unless a check says.
+        public static Func<string, object> Holds = s => null;
+        public static T Load<T>(string s) => (T)Holds(s);
+    }
+    public class AudioClip : Object { }
+    public class AudioListener : MonoBehaviour { }
+    public enum AudioRolloffMode { Linear }
+    public class AudioSource : MonoBehaviour
+    {
+        // Each sound as it starts.
+        public static Action<AudioSource> Played = s => { };
+        public AudioClip clip;
+        public float volume, minDistance, maxDistance, spatialBlend, dopplerLevel;
+        public bool loop, playOnAwake, isPlaying;
+        public AudioRolloffMode rolloffMode;
+        public void Play() { isPlaying = true; Played(this); }
+        public void Stop() { isPlaying = false; }
+    }
+    public class Camera : MonoBehaviour { public static Camera main; }
+    public class TextAsset { public string text; }
+    public static class Debug
+    {
+        public static void Log(object o) { }
+        public static void LogWarning(object o) { }
+        public static void LogError(object o) { }
+    }
     public struct Color { public Color(float r, float g, float b, float a = 1) { } }
     public struct Vector3
     {
@@ -49,6 +84,11 @@ namespace UnityEngine
         public float sqrMagnitude => x * x + y * y + z * z;
         public void Normalize() { var m = (float)Math.Sqrt(sqrMagnitude); if (m > 0) this /= m; }
         public static Vector3 operator /(Vector3 v, float f) => new Vector3(v.x / f, v.y / f, v.z / f);
+        public static Vector3 up => new Vector3(0, 1, 0);
+        public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+        public static Vector3 operator *(Vector3 v, float f) => new Vector3(v.x * f, v.y * f, v.z * f);
+        public static float Distance(Vector3 a, Vector3 b) => (float)Math.Sqrt((a - b).sqrMagnitude);
         public static float Angle(Vector3 a, Vector3 b) => 0;
     }
     public static class Time
