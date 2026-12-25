@@ -2835,11 +2835,11 @@ For whoever deals with a town, in the same reducer as their own side of it:
 a job takes, how many sets each building has to have by (one for each of its places a job
 is learnt at) and how many are made for it (half as many again, rounded up). Two buildings
 with a place each keep one set and make two each. Somebody is fitted out from the shelf of
-the building they learn at, and else with what no other building needs (`people.fitting`). Whoever
+the building they learn at and from no other (`people.fitting`): what is over elsewhere is carried there first. Whoever
 began with less comes by the rest at home, but gives up nothing they picked up themselves for a piece
 worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
-the way to a job, `fence:TOWN`, or `home:WHO` for what a character has put away at home. `steps.ts` says who may go from one job to another
+the way to a job, `bound:WORK` and `load:KEY` between two buildings, `fence:TOWN`, or `home:WHO` for what a character has put away at home. `steps.ts` says who may go from one job to another
 (`from`, `least`, `cooldown`, `master`).
 
 Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
@@ -2854,10 +2854,21 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
 - Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,
   for the one price, also after a new version or once a ruined building is in use again.
   Only if the place itself is gone does the town have its price back.
-- A finished piece goes on the shelf of a building that has too few of it, else on this one's.
+- A finished piece is for the shelf of a building that has too few of it, else for this one's.
   A new one goes first to a building that has none of it and a place free for somebody who takes
   one along. So nobody waits at an outpost or a guardhouse while the hall's shelf fills up.
   Somebody who came with less goes in for it, also a guard on their rounds.
+- For another building's shelf it has to be carried. It lies where it was made (`bound:WORK`, with the
+  building it is for in `slot`) until a worker with free hands comes in for it, and is in their hands
+  (`load:KEY`) until they stand inside the other building. Until then nobody is fitted out with it and no
+  shop has it, but it counts as there for what is still to be made. The next fetched is one that somebody
+  could take up a job with right away. One worker takes up to three pieces for the same building.
+- What is over on one shelf goes the same way to a building with none of it, once somebody there is short
+  of one or could take up the job it is for.
+- Called away, they bring it later. Where they fall it lies on the ground, as what they had on does, and custodians
+  or anybody else may pick it up. With the building it is for gone, it is for the next with a use for it. With the one it
+  lies in down, it waits there until that is mended, and nobody is sent into ruins for it.
+- A room saved before keeps all that is on its shelves, where it is. `towns-carried.test.cjs` does all of this.
 - A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
   fiber and dig; a job whose gear nobody has made waits.
 
@@ -2924,7 +2935,7 @@ they are: same key, same work, same name.
 - Killed on the way, or with the building gone, everything is back where it was.
 - Whoever comes to learn may have the place of somebody in arms who only keeps it between
   watches. Such a one gets the next that is free.
-- A piece goes on the shelf of the building that has least of what it has to have by. Only
+- A piece is for the shelf of the building that has least of what it has to have by, with what is on its way there. Only
   the first set of a job's `kit` is kept by; the others will do if they are there.
 - A town's outposts have their own shelf and floor, for the jobs they offer.
 

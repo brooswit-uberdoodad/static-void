@@ -109,7 +109,7 @@ export type Intent =
  * deposit (stone, ore, gems or berries), lay a load down in the stores, call something up to fight beside them, or take up the job they came
  * to a building for. */
 export type Task = {on:'block', work:string, block:number, clear?:boolean} | {on:'tree', x:number, z:number} | {on:'mine'}
-  | {on:'crop', work:string} | {on:'deposit', x:number, z:number} | {on:'craft', place:string} | {on:'store'} | {on:'call'} | {on:'job'};
+  | {on:'crop', work:string} | {on:'deposit', x:number, z:number} | {on:'craft', place:string} | {on:'store'} | {on:'gear', work:string} | {on:'call'} | {on:'job'};
 
 /** Whom an attack comes from: all of it that a hit needs, kept apart from the
  * character so a shot still lands as theirs once they have gone. */
