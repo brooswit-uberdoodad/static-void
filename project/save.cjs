@@ -12,7 +12,7 @@ const {openProject, alike, ProjectError} = require('./open.cjs')
 const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
-const {validators, saves} = require('./validate.cjs')
+const {validators, saves, wrongIn} = require('./validate.cjs')
 const {untouched, exact} = require('./untouched.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
@@ -97,6 +97,11 @@ function rest(types, data) {
     if (t.shape === 'record') { if (isObject(holder)) for (const k of t.keys) delete holder[k] }
     else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) delete holder[last]
   }
+  // Nor is there anything in what only holds such lists, once they are out.
+  for (const t of types) if (saves(t.id) && t.at.length > 1 && !t.at.includes('*')) for (const holder of valuesAt(left, t.at.slice(0, -2))) {
+    const over = isObject(holder) ? holder[t.at.at(-2)] : undefined
+    if (isObject(over) && !Object.keys(over).length) delete holder[t.at.at(-2)]
+  }
   return JSON.stringify(left)
 }
 
@@ -175,10 +180,10 @@ function checked(project, {file, was, text}) {
 
   const all = [], there = new Map(), known = {
     // Read once, however many ask.
-    record: (kind, key, by) => {
+    record: (kind, key, by, as) => {
       if (!there.has(kind)) there.set(kind, project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
         .flatMap(d => keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))))))
-      return there.get(kind).some(r => r.key === key || by.some(b => r.record?.[b] === key))
+      return there.get(kind).some(r => as ? r.record?.[as] === key : r.key === key || by.some(b => r.record?.[b] === key))
     },
     asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
   }
@@ -205,6 +210,8 @@ function checked(project, {file, was, text}) {
       found.add(stood)
       const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
       if (!same) changed.add(i)
+      const called = type.name && !stood && wrongIn({kind: 'text', ...type.name}, key)
+      if (called) say(key, [], `${type.name.label}: ${called}`)
       // Where one that is wrong costs the game all of them, those that nobody touched count as well.
       if (!same || whole) for (const p of [...validators[type.id](type, record, known), ...twice(type, records, i)]) say(key, p.path, p.text)
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
@@ -215,7 +222,7 @@ function checked(project, {file, was, text}) {
     for (const p of alikeInAll(type, records, next, held)) if (!before.has(p.as) || changed.has(p.at) || changed.has(p.other)) say(records[p.at].key, p.path, p.text)
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
     for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
-    else say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+    else say(o.key, [], `It can't be taken out or get another ${type.key || 'name'}: nothing here can tell what still needs it.`)
   }
   return all
 }

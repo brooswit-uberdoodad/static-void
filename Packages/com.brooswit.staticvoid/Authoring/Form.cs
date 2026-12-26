@@ -99,8 +99,9 @@ namespace StaticVoid.Authoring
 
         /// A record's key as JSON, to put where another refers to it. was: what
         /// stands there now, which may write as text what its own file has as a number.
-        public static string KeyOf(ResourceRecord r, JsonNode was)
+        public static string KeyOf(ResourceRecord r, JsonNode was, FieldType f = null)
         {
+            if (f != null && f.As != "") return JsonText.Quote(ProjectData.Calls(f, r));
             var own = r.Type.Shape == "list" && r.Node.Kind == JsonKind.Object ? r.Node[r.Type.Key] : null;
             bool number = was != null && !was.Holds && was.Text != "" ? was.Kind == JsonKind.Number : own != null && own.Kind == JsonKind.Number;
             return number ? r.Key : JsonText.Quote(r.Key);
@@ -158,20 +159,21 @@ namespace StaticVoid.Authoring
             {
                 case "int":
                 case "number":
-                    double n = f.Min ?? (f.Above != null ? f.Above.Value + 1 : 0);
+                    double n = f.Min != null ? Math.Max(0, f.Min.Value) : f.Above != null ? f.Above.Value + 1 : 0;
                     return (f.Kind == "int" ? Math.Ceiling(n) : n).ToString(CultureInfo.InvariantCulture);
                 case "colour": return f.AsText ? "\"#808080\"" : "8421504";
                 case "choice": return f.Options.Length > 0 ? JsonText.Quote(f.Options[0]) : null;
                 case "asset": return f.Filled && project.Assets(f.Asset) is IReadOnlyList<string> files ? files.Take(1).Select(JsonText.Quote).FirstOrDefault() : "\"\"";
                 case "text": return "\"\"";
                 case "bool": return "true";
-                case "list": return "[]";
+                // Which other record it would be is for whoever makes it to say.
+                case "list": return f.Min >= 1 && f.Of != null && f.Of.Kind != "ref" && Fresh(project, f.Of) is string one ? "[" + one + "]" : "[]";
                 case "record": return Fresh(project, f.Fields, new Dictionary<string, string>());
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
                     var first = to == null ? null : project.Records(to).FirstOrDefault();
-                    return first == null ? null : KeyOf(first, null);
+                    return first == null ? null : KeyOf(first, null, f);
                 default: return null;
             }
         }

@@ -106,6 +106,7 @@ static class EditorCheck
             Goals(link, game);
             Sounds(link, game);
             Items(link, game);
+            Worlds(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -251,11 +252,10 @@ static class EditorCheck
         return key + " " + B;
     }
 
-    /// What can only be looked at, going from one thing to another, and less room.
-    static void Look(EditorScreen e, Page p, string game)
+    /// One that can only be looked at.
+    static void Only(Page p, EditorScreen e, ResourceType other, string game)
     {
         var data = e.Data;
-        var other = data.Types.First(t => !t.Saves && data.Records(t).Count > 0);
         p.Press(other.Label);
         That(e.Record != null, "something is open");
         var first = e.Record;
@@ -266,6 +266,14 @@ static class EditorCheck
         Picture(p, game, "9-to-look-at");
         p.Press("Back");
         That(e.Record.Is(first), "back");
+    }
+    /// Going from one thing to another, and less room.
+    static void Look(EditorScreen e, Page p, string game)
+    {
+        var data = e.Data;
+        // A small game may have nothing but what can be changed.
+        var other = data.Types.FirstOrDefault(t => !t.Saves && data.Records(t).Count > 0);
+        if (other != null) Only(p, e, other, game);
         // Every kind has a page that can be read, whatever is in it.
         foreach (var t in data.Types)
             foreach (var r in data.Records(t).Take(3).Concat(data.Records(t).Skip(Math.Max(3, data.Records(t).Count - 1))))
@@ -689,6 +697,77 @@ static class EditorCheck
         if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
         That(p.Sees("Saved *") && Now(link, file).Contains("\"keys\": []"), "and saved: " + p.All());
         if (!some) Same(Now(link, file), was, "the file as it was");
+        File.WriteAllText(link.Root + "/" + file, was);
+    }
+    /// What a world is made of: a number of it, a part that is called by its name,
+    /// and something new that gets the name it will always have.
+    static void Worlds(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        Func<string, List<ResourceRecord>> all = id => e.Data.Records(e.Data.TypeOf(id)).ToList();
+        var world = all("world-settings")[0];
+        string file = world.File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        e.Go(world); Wait(p);
+        That(p.Sees("Worlds (*") && p.Sees("Worlds that people already play in *"), "a world: " + p.All());
+        Picture(p, game, "11-world");
+        var form = p.Find("#1");
+        p.Reach("Height of its hills", form);
+        Picture(p, game, "11-world-ground");
+        p.Press(p.Beside("Height of its hills")[0]);
+        p.Type("2.4"); p.Hit(EditorKey.Enter);
+        Same(Of(e, "terrain", "amplitude"), "2.4", "a hill");
+        save();
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string[] a = was.Split('\n'), b = Now(link, file).Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) == 1, "one line of the file");
+
+        // A structure: its parts go by their names, and one that isn't there can't be typed.
+        var whole = all("structure").First(r => e.Data.Locked(r) == null && r.Node["children"] != null);
+        e.Go(whole); Wait(p);
+        That(p.Sees("Parts (*") && p.Sees("Cells it takes, from its middle"), "a structure: " + p.All());
+        Picture(p, game, "11-structure");
+        string part = whole.Node.At(new[] { "children", "0", "structure" }).Text;
+        That(e.Data.UsedBy(all("structure").First(r => r.Node["name"].Text == part)).Any(r => r.Is(whole)), "what it is a part of");
+        if (!p.Sees("Which")) p.Press("#1");
+        Wait(p);
+        Picture(p, game, "11-structure-part");
+
+        // Something new, in a file that may have had no place for it.
+        var kind = e.Data.TypeOf("ridable");
+        int had = all("ridable").Count;
+        p.Press(kind.Label);
+        p.Press("New " + kind.Label.ToLowerInvariant(), had == 0 ? 1 : 0); Wait(p);
+        Same(e.Record.Key, "new-mount", "it has a name to begin with");
+        That(p.Sees("What places it stands at *"), "which can be changed: " + p.All());
+        Picture(p, game, "11-new-mount");
+        p.Press(p.Beside("Name")[0]);
+        p.Type("Pony");
+        That(p.Sees("This must begin with a small letter, *Until then it stays *"), "not to that: " + p.All());
+        Picture(p, game, "11-new-mount-wrong");
+        p.Type("pony"); p.Hit(EditorKey.Enter);
+        Same(e.Record.Key, "pony", "its name");
+        p.Press("Undo");
+        Same(e.Record.Key, "new-mount", "taken back");
+        p.Press("Redo");
+        Same(e.Record.Key, "pony", "and there again");
+        save();
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        That(!p.Sees("What places it stands at *"), "and now it keeps it: " + p.All());
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        That(e.Data.Find("ridable", "pony") != null && all("ridable").Count == had + 1, "it is there when it is opened again");
+        // Where one stands, picked from those that there are.
+        p.Press("Placed mount");
+        p.Press("New placed mount", all("placed-ridable").Count == 0 ? 1 : 0); Wait(p);
+        That(e.Record.Type.Id == "placed-ridable", "one that stands somewhere: " + p.All());
+        Picture(p, game, "11-placed");
+        while (e.Data.CanUndo != null) e.Data.Undo();
         File.WriteAllText(link.Root + "/" + file, was);
     }
     static string Of(ResourceRecord r, params string[] path) => r.Node.At(path)?.Text ?? "0";

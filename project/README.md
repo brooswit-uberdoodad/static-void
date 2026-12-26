@@ -114,14 +114,22 @@ have them: in every game, or with `where` in those that have a kind of
 be in one place. A kind of file may have a `format`, the only one that its
 records can be saved in. It is `whole` if the game takes nothing of it for one
 record that is wrong: then a save checks every record in it, also those that
-nobody changed. Its `note` is what to know of all that is in it, on every form.
+nobody changed. Its `note` is what to know of all that is in it, on every form. The `name` of a
+`map` is what may stand there for a new record: its `label` and `help`, and
+`filled` or a `pattern` as a field has them.
 
 Of a field, `required` is that it has to be there and `filled` that its text
 can't be empty. `start` is what a new record has there at first, by what it has
 in another field of its own. `when` is for which records it is: there it is
 needed if it is `required`, and anywhere else it may not be. `min`, `max` and
 `above` are for numbers, `over` is another field that a number has to be more
-than, and `long` is for text of a few lines. `said` is what the editor calls an
+than, and `long` is for text of a few lines. A number may only go by `step`,
+from 0. A text may have a `pattern`, and `says` is then what is wrong with one
+that hasn't. `not` is for other fields that this one can't be there with,
+also when it is `required` without them. `only` is for a yes or no that can
+only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
+what the record has in that field: a structure is a part of another by its
+name. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,
 unless it is `written` as `text`, such as `#a0c040`. An `asset` is the name of a
 file of the game's that isn't data, as Unity's `Resources.Load` has it. So far

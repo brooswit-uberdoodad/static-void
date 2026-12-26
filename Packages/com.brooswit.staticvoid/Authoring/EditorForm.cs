@@ -103,11 +103,29 @@ namespace StaticVoid.Authoring
             foreach (var t in Data.Types)
                 if (t.KeyTo == r.Type.Id && t.Note != "" && Data.Find(t.Id, r.Key) != null) y += Banner(x, y, w, t.Note, false);
             at = -1;
+            if (locked == null && Data.CanRename(r)) y = Named(r, x, y, w);
             if (rows.Count == 0) C.Words(x, y, w, "There is nothing in it.", Look.Text, Look.Dim);
             else y = Rows(rows, x, y, w, locked);
             if (bring && at >= 0) Controls.Show(form, Math.Max(0, at - top - 40), at - top + 120, body.H);
             bring = false;
             C.EndScroll("form", body, form, y + 20);
+        }
+        /// The name that a new record goes by in its file, for as long as it can have another.
+        float Named(ResourceRecord r, float x, float y, float w)
+        {
+            const string id = "its name";
+            float label = Math.Min(LabelWide, w * .36f), under = x + label, wide = w - label - RemoveWide;
+            C.Words(x, y + (Look.Row - C.S.Tall("x", Look.Text, 1000)) / 2, label - 10, r.Type.Name.Label, Look.Text, Look.Ink);
+            var box = new Box(under, y + 1, wide, Look.Row - 2);
+            fields.Add(new TextField { Id = id, Shown = r.Key });
+            if (C.Pointer.Down && C.Inside(box)) picked = id;
+            if (C.Field(id, box, r.Key, out var text, "", wrongAt == id, t => Left()))
+                try { wrongAt = null; Record = Data.Rename(r, text); }
+                catch (InvalidOperationException e) { wrongAt = id; wrong = e.Message + " Until then it stays " + r.Key + "."; }
+            y += Look.Row;
+            if (wrongAt == id) y += C.Words(under, y, wide, wrong, Look.Small, Look.Bad) + 3;
+            if (r.Type.Name.Help != "") y += C.Words(under, y, wide, r.Type.Name.Help, Look.Small, Look.Dim) + 3;
+            return y + 5;
         }
         // Where the marked row is.
         float at;
@@ -276,7 +294,7 @@ namespace StaticVoid.Authoring
                     if (C.Press("colour " + id, swatch)) { C.Leave(); picked = id; PickColour(row, swatch); }
                     Typed(row, id, new Box(box.X + 6, box.Y, Math.Min(box.W - 6, 116), box.H), now is int c && !f.AsText ? Hex(c) : v.Text);
                     return 0;
-                case "bool": Options(row, id, box, new[] { "true", "false" }, new[] { "Yes", "No" }, o => o); return 0;
+                case "bool": Options(row, id, box, f.Only ? new[] { "true" } : new[] { "true", "false" }, new[] { "Yes", "No" }, o => o); return 0;
                 case "choice":
                     var names = f.Options.Select(f.Say).ToArray();
                     if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, JsonText.Quote); return 0; }
@@ -310,12 +328,13 @@ namespace StaticVoid.Authoring
             C.Leave();
             picked = Id(row.Path);
             if (!row.Value.TryNumber(out double was)) return;
-            Change(row.Path, Number(Within(row.Field, was + way * (row.Field.Kind == "int" ? 1 : .1))), "nudge " + picked);
+            Change(row.Path, Number(Within(row.Field, was + way * (row.Field.Step ?? (row.Field.Kind == "int" ? 1 : .1)))), "nudge " + picked);
         }
         /// As near to a number as a field allows.
         internal static double Within(FieldType f, double v)
         {
-            double step = f.Kind == "int" ? 1 : .05;
+            double step = f.Step ?? (f.Kind == "int" ? 1 : .05);
+            if (f.Step != null) v = Math.Round(v / step) * step;
             if (f.Above != null && v <= f.Above) v = f.Above.Value + step;
             if (f.Min != null) v = Math.Max(v, f.Min.Value);
             if (f.Max != null) v = Math.Min(v, f.Max.Value);
@@ -359,7 +378,7 @@ namespace StaticVoid.Authoring
         static string Empty(FormRow row) => row.Field.None == "" ? "None" : row.Field.None;
         void Reference(FormRow row, string id, Box box)
         {
-            var to = Data.Records(row.To).FirstOrDefault(r => r.Key == row.Value.Text);
+            var to = Data.Records(row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
             string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? Form.Spoken(row.Value.Text) : row.Value.Text;

@@ -32,6 +32,7 @@ static class ProjectDataCheck
             // Those of one kind, or of a few in a game with these items and sounds.
             var all = new JsonText(File.ReadAllText(cases));
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
+            if (all.Root["beside"]?["tiles"] != null && all.Root["document"] != null) Worlds(File.ReadAllText(args[1]));
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -242,7 +243,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "spawn-list", "structure", "ridable", "placed-ridable", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -286,7 +287,7 @@ static class ProjectDataCheck
     {
         var good = cases["good"];
         string kind = cases["kind"].Text;
-        Func<ProjectData> game = () => Holding(description, kind, all, cases["document"], good.Members.Select(m => m.Value));
+        Func<ProjectData> game = () => Holding(description, kind, all, cases["document"] ?? all.Root["document"], good.Members.Select(m => m.Value), null, good.Members.Select(m => m.Key).ToArray());
         // Of its own file: the others are only there to be named.
         Func<ProjectData, IEnumerable<Problem>> wrong = p => p.Problems().Where(x => x.Record.File == "t");
         var type = game().TypeOf(kind);
@@ -404,17 +405,86 @@ static class ProjectDataCheck
         // Another file that a script writes, or one of another make, gets none.
         That(!game(was, ",{\"file\":\"i\",\"by\":\"x\"}").CanMake(of("key-binding")) && !game(was.Replace("\"keys\": []", "\"keys\": {}"), "").CanMake(of("key-binding")), "not there");
     }
+    // A document with this at a place in it, or in place of these keys of its own.
+    static string Put(Func<JsonNode, string> raw, JsonNode document, string[] at, string value, string[] keys)
+    {
+        var gone = at.Length == 0 ? keys : new[] { at[0] };
+        var all = (document?.Members ?? new List<JsonMember>()).Where(m => !gone.Contains(m.Key)).Select(m => JsonText.Quote(m.Key) + ":" + raw(m.Value)).ToList();
+        if (at.Length > 0) all.Add(JsonText.Quote(at[0]) + ":" + (at.Length == 1 ? value : Put(raw, document?[at[0]], at.Skip(1).ToArray(), value, keys)));
+        else if (value.Trim('{', '}', ' ').Length > 0) all.Add(value.Substring(1, value.Length - 2));
+        return "{" + string.Join(",", all) + "}";
+    }
     // A game of one file, with these records of a kind and what else is in it.
-    static ProjectData Holding(string description, string kind, JsonText from, JsonNode document, IEnumerable<JsonNode> records, JsonText of = null)
+    static ProjectData Holding(string description, string kind, JsonText from, JsonNode document, IEnumerable<JsonNode> records, JsonText of = null, string[] names = null)
     {
         var type = new JsonText(description).Root["types"]["types"].Members.Select(m => m.Value).First(t => t["id"].Text == kind);
-        Func<JsonNode, string> inside = o => string.Join(",", o.Members.Select(m => JsonText.Quote(m.Key) + ":" + (of != null ? m.Value.Text : from.Raw(m.Value))));
-        string text = "{" + inside(document) + "," + (type["shape"].Text == "record" ? inside(records.Single()) : JsonText.Quote(type["at"].Members[0].Value.Text) + ":[" + string.Join(",", records.Select((of ?? from).Raw)) + "]") + "}";
+        Func<JsonNode, string> raw = (of ?? from).Raw;
+        string text = Put(o => of != null ? o.Text : from.Raw(o), document, type["shape"].Text == "record" ? new string[0] : type["at"].Members.Select(m => m.Value.Text).ToArray(), type["shape"].Text == "record" ? raw(records.Single()) :
+            type["shape"].Text == "list" ? "[" + string.Join(",", records.Select(raw)) + "]" : "{" + string.Join(",", records.Select((r, i) => JsonText.Quote(names[i]) + ":" + raw(r))) + "}", type["keys"]?.Members.Select(m => m.Value.Text).ToArray());
         // What else it has: whole files of other kinds, or items, and sounds that can be played.
         var beside = from.Root["beside"]?.Members ?? new List<JsonMember>();
         var items = from.Root["items"];
         return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}" + (items == null ? "" : ",{\"document\":\"items\",\"file\":\"i\"}") + string.Concat(beside.Select(b => ",{\"document\":" + JsonText.Quote(b.Key) + ",\"file\":" + JsonText.Quote(b.Key) + "}")) + "],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[]," +
             (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},\"unusable\":{\"sound\":" + from.Raw(from.Root["unusable"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : f == "t" ? text : from.Raw(beside.Single(b => b.Key == f).Value));
+    }
+    // Records that are called what they stand under, the first of a kind that the
+    // file had no place for, and what is named by something else than its number.
+    static void Worlds(string description)
+    {
+        const string was = "{\n  \"format\": 1,\n  \"seeds\": [7, 9],\n  \"formerSeeds\": [7],\n  \"terrain\": {\"amplitude\": 2, \"scale\": 30},\n  \"tilesets\": {},\n  \"structures\": [\n    {\"id\": 4, \"name\": \"yard\", \"root\": true, \"radius\": 4, \"children\": [{\"structure\": \"post\", \"x\": 1, \"z\": 1}]},\n    {\"id\": 2, \"name\": \"post\", \"radius\": 1, \"object\": 1}\n  ]\n}\n";
+        Func<string, string, ProjectData> game = (text, more) => new ProjectData("{\"name\":\"Worlds\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"t\"],\"generated\":[" + more + "],\"types\":" + Types(description) + "}",
+            f => f == "w" ? text : "{\"format\":2,\"definitions\":[{\"id\":1,\"halfX\":1,\"halfZ\":1,\"solidHeight\":1}]}");
+        var p = game(was, "");
+        Func<string, ResourceType> of = id => p.TypeOf(id);
+        Func<string> wrong = () => string.Join("; ", p.Problems().Select(x => x.Record.Name + " " + string.Join("/", x.Path) + ": " + x.Text));
+        Same(string.Join(",", p.Types.Where(p.CanMake).Select(t => t.Id)), "tile,spawn-list,structure,ridable", "there is nothing yet to place");
+        Same(p.Locked(p.Find("world-settings", ""), P("formerSeeds")), of("world-settings").Fields.Single(f => f.Key == "formerSeeds").Fixed, "one field is only shown");
+        That(p.Locked(p.Find("world-settings", ""), P("seeds")) == null, "and not the others");
+
+        // The first, in places that weren't there.
+        var mount = p.New(of("ridable"));
+        That(p.TextOf("w").StartsWith(was.Substring(0, was.Length - 3)) && p.TextOf("w").Contains("\"ridables\": {\"kinds\": {\"new-mount\": {"), "in a place of its own: " + p.TextOf("w"));
+        Same(wrong(), "", "right as it is");
+        That(p.CanRename(mount) && !p.CanRename(p.Find("structure", "2")), "a name to change");
+        Same(Refused(() => p.Rename(mount, "Horse")), of("ridable").Name.Says, "a name that it can't have");
+        mount = p.Rename(mount, "horse");
+        That(mount.Key == "horse" && p.Records(of("ridable")).Count == 1, "it has that name");
+        var stands = p.New(of("placed-ridable"));
+        That(stands.Node["kind"].Text == "horse" && wrong() == "", "one that stands somewhere: " + wrong());
+        That(Refused(() => p.Rename(mount, "mule")).Contains("used as horse by") && Refused(() => p.Delete(mount)).Contains("used by"), "while something goes by it");
+        var other = p.Duplicate(p.Find("ridable", "horse"));
+        That(other.Key == "horse-copy" && Refused(() => p.Rename(other, "horse")) != null, "two can't have one name");
+        // Typed letter by letter it is one step.
+        other = p.Rename(p.Rename(p.Rename(other, "m"), "mu"), "mule");
+        That(other.Key == "mule" && p.Undo() != null && p.Find("ridable", "horse-copy") != null, "taken back at once");
+        p.Undo();
+        p.Delete(p.Again(stands));
+        p.Delete(p.Find("ridable", "horse"));
+        Same(p.TextOf("w"), was, "with the last goes what was made for it");
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("w"), was, "all taken back");
+        // Once saved it can't be called something else: a game's code may go by it.
+        var list = p.New(of("spawn-list"));
+        list = p.Rename(list, "meadow");
+        Same(wrong(), "meadow entries/0/creature: " + "This must be small letters, digits, - and _, and 32 of them at most.", "who comes is asked for");
+        p.Set(list, P("entries", "0", "creature"), "\"hare\"");
+        Same(wrong(), "", "a hare");
+        p.MarkSaved();
+        That(!p.CanRename(p.Find("spawn-list", "meadow")), "saved with its name");
+
+        // A structure is a part of another by its name.
+        var post = p.Duplicate(p.Find("structure", "2"));
+        That(post.Key == "3" && post.Title == "post 2" && wrong() == "", "a number and a name of its own: " + post.Name + " " + wrong());
+        p.Set(p.Find("structure", "2"), P("name"), "\"pole\"");
+        That(wrong() == "yard (4) children/0/structure: There is no structure post.", wrong());
+        That(p.UsedBy(p.Find("structure", "3")).Count == 0, "nothing goes by the copy");
+        p.Set(p.Find("structure", "4"), P("children", "0", "structure"), "\"post 2\"");
+        That(wrong() == "" && p.UsedBy(p.Find("structure", "3")).Single().Key == "4", "now something does");
+        p.Set(p.Find("structure", "2"), P("name"), "\"post 2\"");
+        That(p.Problems().Count == 2 && p.Problems().All(x => x.Text == of("structure").OnceSays), "two of one name: " + wrong());
+        // Nothing for a file that a script writes.
+        p = game(was, "{\"file\":\"w\",\"by\":\"tools/world.mjs\"}");
+        Same(string.Join(",", p.Types.Where(p.CanMake).Select(t => t.Id)), "tile", "only tiles then");
     }
     // Records with no name of their own: any of them can go, and which was changed is told by what is in them.
     static void Sounds(string description, JsonText from)
