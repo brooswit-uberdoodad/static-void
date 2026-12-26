@@ -111,10 +111,12 @@ async function edited(it, dir) {
 }
 
 let passed = 0
-async function step(name, run) {
+/** needs: whether what an earlier one leaves for it is there. */
+async function step(name, run, needs = () => true) {
+  if (!needs()) return console.log(`SKIP ${name}: it goes on with what one before it didn't get to`)
   const from = Date.now(), took = () => `(${((Date.now() - from) / 1000).toFixed(1)} s)`
   try { await run(); passed++; console.log(`PASS ${name} ${took()}`) } catch (error) {
-    // The others say something too. None of them needs what this one left running.
+    // The others say something too.
     console.log(`FAIL ${name} ${took()}\n`, error)
     process.exitCode = 1
     for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
@@ -147,9 +149,9 @@ async function step(name, run) {
     assert.equal(await app.windows('pick', game), 'Choose a game’s folder')
     assert.deepEqual((await picking).body, {path: game})
     const {project} = (await it.ask('POST', '/open', {path: game, copy: true})).body
+    assert(project.root.startsWith(path.join(profile, '.static-void', 'copies')), project.root)
+    await edited(it, project.root)
     copy = project.root
-    assert(copy.startsWith(path.join(profile, '.static-void', 'copies')), copy)
-    await edited(it, copy)
     // Chromium asks nothing for a page that nobody used.
     await it.click(20, 20)
     await it.run('window.staticVoidEditorUnsaved = true')
@@ -168,7 +170,7 @@ async function step(name, run) {
     assert.deepEqual([first.path, first.copy, next.path], [copy, true, game])
     assert((await it.ask('POST', '/open', {path: first.path})).body.files['data/tiles.json'].includes('"rgb": 16711935'))
     await app.close()
-  })
+  }, () => copy)
 
   await step('a quoted path with spaces, and a second start that is one more window', async () => {
     const app = await start(exe, `"${game}" --edit`), it = await app.page()

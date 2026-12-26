@@ -4,8 +4,10 @@
 #
 # The editor inside is built with Unity, which needs a license that this repository
 # doesn't have. So on a pull request a page that does nothing is in its place: everything
-# around it is real. A run by hand takes a real build as a ZIP of what
-# tools/build-editor.sh made (its unity/out, with Build/ at the top).
+# around it is real, and nothing of Packages/ is in it, so a change there alone
+# doesn't start this. A run by hand takes a real build as a ZIP of what
+# tools/build-editor.sh made (its unity/out, with Build/ at the top), and the
+# commit that it was made of: what is built into it has to be the same here.
 name: Windows app
 on:
   pull_request:
@@ -14,6 +16,7 @@ on:
     inputs:
       editor-build: {type: string, default: "", description: "Address of a ZIP of the editor's Unity build"}
       editor-build-sha256: {type: string, default: "", description: "Its SHA-256"}
+      editor-build-commit: {type: string, default: "", description: "The whole hash of the commit that it was built of"}
 permissions: {contents: read}
 concurrency: {group: "windows-app-${{ github.ref }}", cancel-in-progress: true}
 
@@ -26,17 +29,19 @@ jobs:
       # As the files are in the repository, also for the hashes.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
-        with: {ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false}
+        with: {ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false, fetch-depth: "${{ !inputs.editor-build && 1 || 0 }}"}
       - uses: actions/setup-node@v6
         with: {node-version: 22}
       - name: The editor's build, or what is in its place
         env:
           ZIP: ${{ inputs.editor-build }}
           SHA: ${{ inputs.editor-build-sha256 }}
+          COMMIT: ${{ inputs.editor-build-commit }}
         run: |
           mkdir editor
           if [[ -n $ZIP ]]; then
-            [[ $ZIP == https://* && $SHA =~ ^[0-9a-f]{64}$ ]] || { echo "It takes an https address and a SHA-256" >&2; exit 64; }
+            [[ $ZIP == https://* && $SHA =~ ^[0-9a-f]{64}$ && $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "It takes an https address, a SHA-256 and a commit" >&2; exit 64; }
+            git diff --exit-code --stat "$COMMIT" HEAD -- Assets Packages ProjectSettings tools/build-editor.sh || { echo "That build is of another editor than this one" >&2; exit 65; }
             curl -fsSL --retry 3 -o editor.zip "$ZIP"
             sha256sum -c <<<"$SHA  editor.zip"
             7z x -y -oeditor editor.zip >/dev/null
