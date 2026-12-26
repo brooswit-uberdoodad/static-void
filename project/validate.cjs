@@ -48,7 +48,7 @@ function wrongIn(f, value) {
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
- * known: {record: (kind, key, by, as, place) => whether there is such a record, or one that
+ * known: {any: kind => whether the game has records of it at all; record: (kind, key, by, as, place) => whether there is such a record, or one that
  * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}.
  * home: the record that this one is in, or itself: what is drawn has the size and
  * the signs that home says (drawn), and some fields are only for some homes
@@ -79,7 +79,7 @@ function described(type, record, known, home = record, place) {
       if ([...sign].length !== 1) say([...path, sign], 'Each of these goes by one sign, such as a letter.')
       look(f.of, e, [...path, sign])
     }
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [], f.as, f.here && place)) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, f.here && place))) say(path, value === '' ? "This can't be empty." : `There is no ${[f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}.`)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
@@ -152,6 +152,13 @@ const validators = {
   structure: described,
   ridable: described,
   'placed-ridable': described,
+  // checkTowns in towns.ts refuses a town that can't live, and every save asks it.
+  // That a unit is called by nobody, a study comes before the one it is after or
+  // changes nothing, and what a town can come by, are the server's to say. It takes
+  // any name for what a called unit holds, and the description only an item of
+  // the game's, where it has any.
+  'called-unit': described,
+  study: described,
   // The server refuses tilesets that it can't build with (building.ts
   // checkTileset, wfc.ts, and tower.ts for the towers that structures make of
   // them), and every save asks it. It would take a sign in a drawing that

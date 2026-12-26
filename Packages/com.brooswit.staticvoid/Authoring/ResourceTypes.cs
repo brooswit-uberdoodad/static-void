@@ -48,6 +48,10 @@ namespace StaticVoid.Authoring
         public bool AsText;
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
+        /// Other kinds of record, beside To, that a reference may be to.
+        public string[] Or = { };
+        /// A reference that may be any name where the game has no such records at all.
+        public bool Free;
         /// Fields of the records a reference is to, any of whose values it may say as well.
         public string[] By = { };
         /// What an entry of a list is.
@@ -66,11 +70,11 @@ namespace StaticVoid.Authoring
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
                 View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
-                Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), By = Texts(n["by"]),
+                Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), Or = Texts(n["or"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
-            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
+            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
             if (n["first"] != null) f.First = n["first"].Kind == JsonKind.String ? JsonText.Quote(n["first"].Text) : n["first"].Text;
