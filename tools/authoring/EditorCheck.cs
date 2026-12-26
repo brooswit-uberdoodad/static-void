@@ -109,6 +109,7 @@ static class EditorCheck
             Worlds(link, game);
             Buildings(link, game);
             Studies(link, game);
+            Units(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -776,6 +777,66 @@ static class EditorCheck
         File.WriteAllText(link.Root + "/" + file, was);
     }
     /// What a town's people learn, and those that they call: whom it can be for, and what only the server finds.
+    /// Who lives in a town: what somebody comes with, piece by piece.
+    static void Units(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var unit = e.Data.Records(e.Data.TypeOf("town-unit")).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["gear"]?.Members[0].Value["head"] != null && r.Node["role"].Text == "soldier");
+        if (unit == null) return;
+        string file = unit.File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        e.Go(unit); Wait(p);
+        That(p.Sees("What it does") && p.Sees("Trained at") && p.Sees("Defends and raids*") && p.Sees("Comes with (*"), "somebody of a town: " + p.All());
+        Picture(p, game, "14-unit");
+
+        // A set of gear goes by the places it is in, and what is free is there to add.
+        p.Press("#1"); Wait(p);
+        p.Reach("+ Off hand", p.Find("#1"));
+        Picture(p, game, "14-gear");
+        string slot = e.Data.Records(e.Data.TypeOf("equipment-slot")).First(s => unit.Node["gear"].Members[0].Value[s.Key] != null && s.Key == "head").Title;
+        That(p.Sees("Main hand") && p.Sees(slot) && p.Sees("+ Ring (*Left)") && p.Sees("+ Ring (*Right)"), "the places: " + p.All());
+        Picture(p, game, "14-gear");
+        string hat = Of(e, "gear", "0", "head"), club = e.Data.Records(e.Data.TypeOf("item")).First(i => i.Key == "sword").Key;
+        p.Press(p.Beside(slot)[0]);
+        p.Type("sword"); p.Hit(EditorKey.Enter);
+        Same(Of(e, "gear", "0", "head"), club, "a sword on a head");
+        That(e.Data.Problems(e.Record).Count == 0, "which only the rules can tell");
+        save();
+        That(p.Sees("*has gear that doesn't fit: sword in head") && Now(link, file) == was, "so nothing is saved: " + p.All());
+        Picture(p, game, "14-misfit");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        Wait(p);
+        Same(Of(e, "gear", "0", "head"), hat, "its own hat again");
+
+        // Taken off, and put on again from the chip for it.
+        e.Data.Remove(e.Record, new[] { "gear", "0", "head" }); Wait(p);
+        That(p.Sees("+ " + slot), "a place that is free: " + p.All());
+        p.Press("+ " + slot);
+        That(Of(e, "gear", "0", "head") != null, "something in it again");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        Wait(p);
+
+        // One less of the gear, saved.
+        e.Data.Remove(e.Record, new[] { "gear", "0", "head" }); Wait(p);
+        save();
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string[] a = was.Split('\n'), b = Now(link, file).Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) == 1, "one line of the file");
+        File.WriteAllText(link.Root + "/" + file, was);
+
+        // What somebody can't start without, by the names of the same places. No game here says so yet.
+        e.Go(e.Data.Again(unit)); Wait(p);
+        e.Data.Set(e.Record, new[] { "kit" }, "[{\"kit0.mainHand\": \"" + club + "\", \"head\": \"" + hat + "\"}]"); Wait(p);
+        e.Data.Set(e.Record, new[] { "least" }, "[\"kit0.mainHand\"]"); Wait(p);
+        p.Reach("Main hand  ▼", p.Find("What it does"));
+        That(!p.Sees("*Kit0*"), "hands by their names: " + p.All());
+        Picture(p, game, "14-least");
+    }
     static void Studies(Link link, string game)
     {
         var e = new EditorScreen(link);

@@ -16,7 +16,7 @@ Which records are generated is up to each game to say (`authored` and
 reading its scripts showed.
 
 **Tiles, playtest goals, sounds, what players see of items, and of the world its settings,
-structures, spawn lists, mounts, the tiles of its buildings, and what a town studies and calls can be saved**, those made by hand and in a game that says so. All the other kinds are read only, by the save itself, until each has a
+structures, spawn lists, mounts, the tiles of its buildings, and what a town studies, calls and has living in it can be saved**, those made by hand and in a game that says so. All the other kinds are read only, by the save itself, until each has a
 validator ([EDITOR.md](EDITOR.md)). The engine's check is no such thing for the rest
 of the world: it refuses much, and nobody has gone through what it doesn't.
 
@@ -40,8 +40,8 @@ have.
 | Town structure | 22 | source | plain | no | wanted: a generated building |
 | Building block | 50 | source | plain | no | |
 | Town building, deposit | 15, 4 | source | plain | no | |
-| Town, unit | 4, 48 | source | plain | no | |
-| Called unit, study | 8, 28 | source | described | yes | none needed |
+| Town | 4 | source | plain | no | |
+| Town unit, called unit, study | 48, 8, 28 | source | described | yes | none needed |
 | Town rules | 1 | source | plain | no | |
 | **Usable items** | | | | | |
 | Usable item | 338 in 5 files | what two generators read, and itself written by the recipes in `tools/usables` | plain | no | |

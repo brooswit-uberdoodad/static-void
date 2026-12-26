@@ -11,7 +11,7 @@ const {createHash} = require('node:crypto')
 const http = require('node:http')
 const {spawn, spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
-const {openProject, soundsOf, kindOf, ProjectError} = require('./open.cjs')
+const {registry, openProject, soundsOf, kindOf, ProjectError} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
 const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
@@ -22,7 +22,6 @@ const {host, KEY} = require('./host.cjs')
 const {playable} = require('./play.cjs')
 const {snapshot} = require('./snapshot.cjs')
 const {pretend, digest} = require('../tools/authoring/pretend.cjs')
-const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
 // Nothing here goes into the folder of whoever runs it.
@@ -131,6 +130,8 @@ test('a game adds kinds of its own', () => {
   assert.equal(rows.find(r => r.type === 'banner').records, 1)
   refused(dir({types: [{...own.types[0], id: 'tile'}]}), 'bad-types', /there already: tile/)
   refused(dir({types: own.types}), 'bad-types', /which document/)
+  // Or one that says a part of it is like others, by a name that nothing has.
+  refused(dir({...own, types: [{...own.types[0], fields: [{key: 'cost', kind: 'record', fields: 'prize'}]}]}), 'bad-types', /no part called prize/)
 })
 
 test('who makes a record is known only where the game says so', () => {
@@ -353,7 +354,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'called-unit', 'study', 'tileset', 'tileset-tile']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'tileset', 'tileset-tile']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)

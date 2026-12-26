@@ -1,7 +1,8 @@
 'use strict'
 // Whether the engine takes a game as it stands: its data and rules are put
 // through what the world server itself does with them as it starts, by the same
-// code, with no server or build. The error is the server's own.
+// code, with no server or build. The error is the server's own, but for one thing
+// that the server says nothing of (fitting).
 //
 // THIS RUNS THE GAME'S RULES. They are a program, and as they load they can do
 // whatever whoever runs the check can: read and write files, use the network.
@@ -67,6 +68,28 @@ function check(project, {trust, instead = {}} = {}) {
   } finally { fs.rmSync(out, {recursive: true, force: true}) }
 }
 
+/** Gear that a town's units get where it doesn't go, such as boots on a head.
+ * The server refuses that of camps (index.ts), and gives a unit of a town what
+ * it says without a word: it stands there half dressed, or holds nothing. Only
+ * for a game whose rules have items: without them, nobody gets any gear. */
+function fitting(out) {
+  const js = name => require(path.join(out, 'check', name + '.js'))
+  const {gameRules: rules} = js('game'), {towns, usables, conjurable, callings} = js('survey')
+  if (!rules.items || !towns) return
+  const {checkUsables, withUsables} = js('usables'), {validLayout} = js('items')
+  const armour = rules.equipmentSlots ?? [], backpack = rules.backpackSize ?? 24
+  const defs = withUsables(rules.items, checkUsables(usables ?? [], armour, !!conjurable, callings.map(c => c.kind)))
+  for (const town of towns.towns) for (const unit of town.units) for (const set of [...unit.gear ?? [], ...unit.kit ?? []]) {
+    const fits = worn => validLayout(defs, worn.map(([slot, def], i) => ({id: BigInt(i), def, slot})), armour, backpack)
+    const worn = Object.entries(set)
+    if (fits(worn)) continue
+    // What can't go in its place, or else the two that no pair of hands holds together.
+    const alone = worn.filter(one => !fits([one])), wrong = alone.length ? alone : worn.filter(([slot]) => slot.includes('Hand'))
+    const where = slot => ({'kit0.mainHand': 'the main hand', 'kit0.offHand': 'the off hand'})[slot] ?? slot
+    throw Error(`Town unit ${town.name}/${unit.creature} has gear that doesn't fit: ${wrong.map(([slot, def]) => `${def} in ${where(slot)}`).join(', ')}`)
+  }
+}
+
 module.exports = {check, prepare, rulesOf}
 
 if (require.main === module) {
@@ -74,6 +97,7 @@ if (require.main === module) {
     const out = process.argv[3], answer = result => console.log('\n' + JSON.stringify(result))
     try {
       require(path.join(server, 'test-module.cjs'))(out)
+      fitting(out)
       answer({ok: true})
     } catch (error) { answer({ok: false, problem: error.message}) }
   } else if (process.argv.length < 3 || process.argv.length > 4 || (process.argv[3] ?? '--trust-rules') !== '--trust-rules') {

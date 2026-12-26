@@ -56,6 +56,9 @@ namespace StaticVoid.Authoring
         public string[] By = { };
         /// What an entry of a list is.
         public FieldType Of;
+        /// What something goes by here instead of a sign: one of the Options, a
+        /// name as Pattern has it, or a record of the kind To, if there are any.
+        public FieldType Keys;
         public FieldType[] Fields = { };
         /// Another field of the same record and the values it must have for this one to mean anything.
         public string WhenKey;
@@ -71,7 +74,7 @@ namespace StaticVoid.Authoring
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
                 View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), Or = Texts(n["or"]), By = Texts(n["by"]),
-                Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
+                Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
             f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
