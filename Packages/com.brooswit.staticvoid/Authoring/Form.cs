@@ -216,7 +216,8 @@ namespace StaticVoid.Authoring
                     // For one that is only being made, out of the first of those that it is to be in, as that is the one it gets.
                     var first = to == null || of == null && f.Here ? null : of != null ? project.Choices(of, f, to).FirstOrDefault(r => !project.Misfit(f, sign, r.Key))
                         : project.Records(to).FirstOrDefault(r => ProjectData.Fits(f, r) && (f.In == "" || project.HomeOf(r) is ResourceRecord holder && project.Records(holder.Type)[0].Is(holder)));
-                    return first == null ? null : KeyOf(first, null, f);
+                    // Nor is there anything here to say its name where the game has none of those.
+                    return first == null ? project.Unsaid(f) ? "\"\"" : null : KeyOf(first, null, f);
                 default: return null;
             }
         }

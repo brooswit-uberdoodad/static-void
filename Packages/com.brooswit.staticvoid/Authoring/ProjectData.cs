@@ -409,6 +409,14 @@ namespace StaticVoid.Authoring
             }
             var title = type.Fields.FirstOrDefault(f => f.Key == type.Title && f != own && f.Kind == "text" && f.Filled);
             if (title != null) its[title.Key] = JsonText.Quote(type.Once.Contains(title.Key) ? Unlike(called + " ", Titles(type), called) : called);
+            // What only one can be for is for one that no other has yet, if there is any.
+            var sole = type.Once.Length != 1 ? null : type.Fields.FirstOrDefault(f => f.Key == type.Once[0] && f.Kind == "ref" && f.Required && f.In == "" && !f.Here);
+            if (sole != null)
+            {
+                var had = Records(type).Select(r => r.Node[sole.Key]?.Text).ToList();
+                string free = Kinds(sole).SelectMany(Records).Where(r => Fits(sole, r)).SelectMany(r => Calls(sole, r)).FirstOrDefault(k => !had.Contains(k));
+                if (free != null) its[sole.Key] = JsonText.Quote(free);
+            }
             string raw = Form.Fresh(this, type.Fields, its);
             if (type.Shape == "map")
             {
@@ -638,9 +646,11 @@ namespace StaticVoid.Authoring
         static string Plain(JsonNode n) => n == null ? null : n.Kind == JsonKind.Array ? "[" + string.Join(",", n.Members.Select(m => Plain(m.Value)).OrderBy(x => x, StringComparer.Ordinal)) + "]"
             : n.TryNumber(out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : n.Kind + " " + n.Text;
         static bool Empty(JsonNode n) => n == null || n.Kind == JsonKind.Null || n.Text == "" || n.Text == "false" || n.TryNumber(out double d) && d == 0;
-        internal static bool Fits(FieldType f, ResourceRecord to) => f.Where.All(w => w.Value.Contains(Said(to, w.Key) ?? ""));
+        /// Whether a record has what a field wants of it. A star is for whatever it has there, if it has that at all.
+        internal static bool Fits(FieldType f, ResourceRecord to) => f.Where.All(w => w.Value.Contains(Said(to, w.Key) ?? "") || w.Value.Contains("*") && Has(to, w.Key));
+        static bool Has(ResourceRecord r, string field) => r.Node.Kind == JsonKind.Object && r.Node[field] != null && r.Node[field].Kind != JsonKind.Null;
         /// Whether any name will do, as nothing here says which there are.
-        bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
+        internal bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
         // number: whether that is how it is written, where that has to be right as well, as 4 is a tile and "4" is none.
         bool There(ResourceRecord from, FieldType f, string key, bool? number = null) => f.Other.Contains(key) && (number == null || number == f.OtherNumber) || TypeOf(f.To) == null || key != "" && (Unsaid(f) || Nowhere(from, f)) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r).Contains(key) && (number == null || f.As != "" || number == Numbered(r)) || f.By.Any(by => Said(r, by) == key)) && Within(from, f, r));
         static bool Numbered(ResourceRecord r) => r.Type.Shape == "list" && r.Node.Kind == JsonKind.Object && r.Node[r.Type.Key]?.Kind == JsonKind.Number;
@@ -856,7 +866,7 @@ namespace StaticVoid.Authoring
             }
             else if (f.Kind == "ref" && !There(r, f, value.Text, value.Kind == JsonKind.Number)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + (f.What != "" ? f.What : string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ')) + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + (f.In == "" ? "" : " in " + r.Node[f.In]?.Text) + ".");
             else if (f.Another && value.Text == r.Key) say(at, "This can't be the " + r.Type.Label.ToLowerInvariant() + " itself.");
-            else if (f.Where.Count > 0 && !f.Other.Contains(value.Text) && TypeOf(f.To) is ResourceType to && !Records(to).Any(o => o.Key == value.Text && Within(r, f, o) && Fits(f, o))) say(at, f.Fits);
+            else if (f.Where.Count > 0 && !f.Other.Contains(value.Text) && TypeOf(f.To) is ResourceType to && !Records(to).Any(o => Calls(f, o).Contains(value.Text) && Within(r, f, o) && Fits(f, o))) say(at, f.Fits);
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }
             else if (f.Kind == "list" || f.Kind == "records")
