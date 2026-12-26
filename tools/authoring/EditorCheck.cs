@@ -108,6 +108,7 @@ static class EditorCheck
             Items(link, game);
             Worlds(link, game);
             Elsewhere(link, game);
+            Together(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -799,6 +800,29 @@ static class EditorCheck
         e.Data.Set(e.Record, new[] { "key" }, "\"I\"");
         save();
         That(p.Sees("Saved *") && Now(link, world.File) != was[1], "both together: " + p.All());
+        for (int i = 0; i < files.Length; i++) File.WriteAllText(link.Root + "/" + files[i], was[i]);
+    }
+    /// A new tile and a structure that shows it, in one save: neither file has
+    /// what the other needs until both are written.
+    static void Together(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var shows = e.Data.Records(e.Data.TypeOf("structure")).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["object"] != null && e.Data.Locked(e.Data.Find("tile", r.Node["object"].Text)) == null);
+        if (shows == null) return;
+        var tile = e.Data.Find("tile", shows.Node["object"].Text);
+        string[] files = { tile.File, shows.File }, was = files.Select(f => Now(link, f)).ToArray();
+        Find(e, p, tile);
+        p.Press("Duplicate");
+        string key = e.Record.Key;
+        That(e.Record.Type.Id == "tile" && key != tile.Key, "a tile of its own: " + p.All());
+        e.Data.Set(shows, new[] { "object" }, key);
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *") && !e.Data.Changed, "both are saved together: " + p.All());
+        That(files.Select((f, i) => Now(link, f) != was[i]).All(x => x), "both files have it");
+        e = new EditorScreen(link); Window(e, link);
+        That(e.Data.Find("tile", key) != null && e.Data.Find("structure", shows.Key).Node["object"].Text == key && e.Data.Problems().Count == 0, "and are there when it is opened again");
         for (int i = 0; i < files.Length; i++) File.WriteAllText(link.Root + "/" + files[i], was[i]);
     }
     static string Of(ResourceRecord r, params string[] path) => r.Node.At(path)?.Text ?? "0";

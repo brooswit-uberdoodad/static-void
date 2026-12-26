@@ -735,6 +735,30 @@ test('a change to one file is held against the others as the same save leaves th
   assert.deepEqual(old.save({[sounds]: sound, items: item}), [])
 })
 
+test('a tile and the structure that shows it are saved together, and not without the tile', () => {
+  const p = openProject(copy()), trust = rulesOf(p).hash, tiles = 'data/tiles.json', world = 'data/world.json', untouched = print(p.root)
+  const save = changes => saveProject(p, Object.entries(changes).map(([file, change]) => {
+    const was = readDocument(p, file), d = JSON.parse(was)
+    change(d)
+    return {file, was, text: JSON.stringify(d, null, 1) + '\n'}
+  }), {trust})
+  const tile = id => t => { t.definitions.push({...t.definitions.find(d => d.id === 1), id}) }, shows = id => w => { w.structures.find(s => s.id === 2).object = id }
+  const missing = [[world, 'structure', '2', 'object', 'There is no tile 99.']], said = r => r.problems?.map(x => [x.file, x.type, x.key, x.path.join('/'), x.text])
+  // By itself, or beside another tile than the one it needs: neither file changes.
+  for (const changes of [{[world]: shows(99)}, {[tiles]: tile(98), [world]: shows(99)}, {[world]: shows(99), [tiles]: tile(98)}]) {
+    assert.deepEqual(said(save(changes)), missing)
+    assert.equal(print(p.root), untouched)
+  }
+  // With it, in whichever order the files are.
+  assert.equal(save({[world]: shows(99), [tiles]: tile(99)}).ok, true)
+  assert.equal(save({[tiles]: tile(100), [world]: shows(100)}).ok, true)
+  assert.equal(JSON.parse(readDocument(p, world)).structures.find(s => s.id === 2).object, 100)
+  // One that was there for the last save is held against what this one leaves.
+  const now = print(p.root), gone = save({[tiles]: t => { t.definitions = t.definitions.filter(d => d.id !== 100) }})
+  assert.equal(gone.ok, false)
+  assert.equal(print(p.root), now)
+})
+
 test('there are as many places for equipment as its screen has room for', () => {
   const source = fs.readFileSync(path.join(__dirname, '../Packages/com.brooswit.staticvoid/Runtime/StaticVoidInventory.cs'), 'utf8')
   const all = what => { const m = what.exec(source); assert(m, what); return m.slice(1).map(Number) }
