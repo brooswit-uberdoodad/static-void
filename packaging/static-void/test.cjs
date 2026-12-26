@@ -154,7 +154,9 @@ test('started with a directory: that game, or why not', async () => {
   await gone(e)
   e = await started([dir + ' that moved', '--edit'])
   assert.deepEqual((await ask(e.windows[0], 'GET', '/game')).body, {none: true})
-  assert.match((await ask(e.windows[0], 'GET', '/recents')).body.started, /no folder at .*that moved/)
+  const {started: why, at} = (await ask(e.windows[0], 'GET', '/recents')).body
+  assert.match(why, /no folder at .*that moved/)
+  assert.equal(at, undefined, 'or it would say so twice')
   await gone(e)
   assert.deepEqual(e.said, [])
   // Without what to do with it the start screen asks that, and with loading it says that it can't yet.

@@ -16,12 +16,12 @@ process.on('disconnect', () => process.exit())
 ;(async () => {
   const {games} = require('./project/games.cjs'), {host} = require('./project/host.cjs')
   const all = games(), {directory, mode, problem} = JSON.parse(process.argv[2])
-  // What can't be done is said by the start screen, which has the directory in place to go on with.
+  // What can't be done is said by the start screen. It has a directory in place only if that is one to go on with.
   let started = problem, at = directory
   if (directory && mode && !problem) try {
     if (mode === 'load') throw Error('Static Void can\u2019t load games yet. It can edit them.')
-    all.open(directory, {copy: mode === 'edit-copy'})
     at = undefined
+    all.open(directory, {copy: mode === 'edit-copy'})
   } catch (error) { started = error.message }
   const {link} = await host(all, {app: editor, pick, started, at})
   process.send({link})
