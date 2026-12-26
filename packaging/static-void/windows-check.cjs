@@ -66,7 +66,7 @@ const running = new Set()
 async function start(exe, line = '', {cwd = profile} = {}) {
   const port = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => resolve(port)) }) })
   const child = spawn(exe, [`--remote-debugging-port=${port}`, '--remote-allow-origins=*', `"--user-data-dir=${path.join(profile, 'AppData', 'Roaming', 'Static Void')}"`, line],
-    {cwd, env, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'pipe']})
+    {cwd, env, argv0: `"${exe}"`, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'pipe']})
   let said = ''
   for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { said += d })
   const ended = new Promise(resolve => { child.on('exit', code => { running.delete(child); resolve(code) }); child.on('error', error => { said += error; resolve(-1) }) })
