@@ -72,7 +72,7 @@ namespace StaticVoid.Authoring
             if (d["unusable"] != null) foreach (var m in d["unusable"].Members) unusable[m.Key] = m.Value.Members.ToDictionary(x => x.Key, x => x.Value.Text);
             var types = d["types"];
             foreach (var m in types["documents"].Members)
-                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Whole = FieldType.Yes(m.Value, "whole") };
+                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Note = FieldType.Text(m.Value, "note"), Whole = FieldType.Yes(m.Value, "whole") };
             Types = types["types"].Members.ConvertAll(m => ResourceType.Read(m.Value));
             foreach (var m in d["documents"].Members)
             {
@@ -143,6 +143,7 @@ namespace StaticVoid.Authoring
             for (int i = 0; i < node.Members.Count; i++)
                 yield return (node.Kind == JsonKind.Object ? node.Members[i].Key : i.ToString(CultureInfo.InvariantCulture), node.Members[i].Value);
         }
+        public DocumentType DocumentOf(ResourceRecord r) => File(r).Document;
         /// The record as it is now, after changes, or null once it is gone.
         public ResourceRecord Again(ResourceRecord r) => r == null ? null : Records(r.Type).FirstOrDefault(o => o.Is(r));
         public ResourceRecord Find(string type, string key, string file = null)
@@ -179,20 +180,22 @@ namespace StaticVoid.Authoring
         /// path: why the record can't be taken away or another made of it.
         /// By what the game says of its data, as project/ownership.cjs has it:
         /// what it says nothing of can only be looked at.
-        public string Locked(ResourceRecord r, string[] path = null)
+        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path);
+        /// Without a key: why there can't be another record of the kind.
+        string Locked(OpenFile file, ResourceType type, string key, string[] path)
         {
-            var document = File(r).Document;
+            var document = file.Document;
             if (document.ReadOnly != "") return document.ReadOnly;
             foreach (var g in generated)
-                if (g.File == r.File && (g.Type == "" || g.Type == r.Type.Id) && (g.Keys == null || g.Keys.Contains(r.Key)) &&
+                if (g.File == file.Name && (g.Type == "" || g.Type == type.Id) && (g.Keys == null || key != null && g.Keys.Contains(key)) &&
                     (g.Fields == null || path == null || path.Length == 0 || g.Fields.Contains(path[0])))
                     return "Made by " + g.By + (g.From == "" ? "" : " from " + g.From) + ", which would write over a change here.";
-            if (!authored.Contains(r.File))
+            if (!authored.Contains(file.Name))
                 return Name + " doesn't say whether this is made by hand or by a script, so it can only be looked at. Its " + manifest + " can say so (\"authored\", \"generated\").";
-            if (!r.Type.Saves) return "Nothing here can tell yet whether a change to this is right, so it can only be looked at.";
-            if (document.Format != "" && File(r).Json.Root["format"]?.Text != document.Format)
+            if (!type.Saves) return "Nothing here can tell yet whether a change to this is right, so it can only be looked at.";
+            if (document.Format != "" && file.Json.Root["format"]?.Text != document.Format)
                 return "This file isn't in format " + document.Format + ", the only one that can be checked here, so it can only be looked at.";
-            if (path != null && path.Length > 0 && r.Type.Fields != null && FieldAt(r.Type, path) == null)
+            if (path != null && path.Length > 0 && type.Fields != null && FieldAt(type, path) == null)
                 return "Nothing can check this field, so it has to stay as it was.";
             return null;
         }
@@ -240,6 +243,60 @@ namespace StaticVoid.Authoring
             return change;
         }
 
+        /// Where a new record of a kind goes: the first file that has a place for
+        /// one and may be changed, or null. list: null where the file has nothing
+        /// of the kind yet, not even a list.
+        OpenFile Place(ResourceType type, out JsonNode list)
+        {
+            list = null;
+            // By name there is nothing yet to call it by, and "*" is the place of another record.
+            if (type.Shape != "list" || type.Fields == null || type.At.Length == 0 || type.At.Contains("*")) return null;
+            foreach (var f in files)
+            {
+                if (f.Document.Id != type.Document || Locked(f, type, null, null) != null) continue;
+                var holder = f.Json.Root.At(type.At.Take(type.At.Length - 1));
+                if (holder == null || holder.Kind != JsonKind.Object) continue;
+                list = holder[type.At[type.At.Length - 1]];
+                if (list == null || list.Kind == JsonKind.Array && !(list.Members.Count >= type.Max)) return f;
+            }
+            return null;
+        }
+        /// Whether there can be a new record of a kind, also where there is none to copy.
+        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null);
+        /// The choice that no record of a kind has, or null. Of a key that isn't one of a few: "".
+        string Unused(ResourceType type) => type.Fields.FirstOrDefault(f => f.Key == type.Key && f.Kind == "choice")?.Options.FirstOrDefault(o => !Taken(type).Contains(o)) ?? (type.Fields.Any(f => f.Key == type.Key && f.Kind == "choice") ? null : "");
+        /// A new record with what it needs, at the end of the others. What it is
+        /// to be is for whoever made it to say, and its problems say what is left of that.
+        public ResourceRecord New(ResourceType type)
+        {
+            var file = Place(type, out var list);
+            string key = file == null || type.Many || type.Key == "" ? "" : Unused(type);
+            if (file == null || key == null) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
+            var its = new Dictionary<string, string>();
+            string called = "New " + type.Label.ToLowerInvariant();
+            var own = type.Many ? null : type.Fields.FirstOrDefault(f => f.Key == type.Key);
+            if (own != null)
+            {
+                var taken = Taken(type);
+                if (key == "" && own.Kind == "int")
+                {
+                    long n = (long)(own.Min ?? 1);
+                    foreach (var r in Records(type)) if (long.TryParse(r.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out long o)) n = Math.Max(n, o + 1);
+                    key = n.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (key == "") key = Unlike(called.ToLowerInvariant().Replace(' ', '-'), taken);
+                its[own.Key] = own.Kind == "int" ? key : JsonText.Quote(key);
+            }
+            var title = type.Fields.FirstOrDefault(f => f.Key == type.Title && f != own && f.Kind == "text" && f.Filled);
+            if (title != null) its[title.Key] = JsonText.Quote(called);
+            string raw = Form.Fresh(this, type.Fields, its);
+            var holder = file.Json.Root.At(type.At.Take(type.At.Length - 1));
+            int at = list == null ? 0 : list.Members.Count;
+            var record = new ResourceRecord { Type = type, File = file.Name, Path = type.At.Append(at.ToString(CultureInfo.InvariantCulture)).ToArray(), Key = type.Many || own == null ? "" : key };
+            Do(record, called, list == null ? file.Json.Add(holder, type.At[type.At.Length - 1], "[" + raw + "]") : file.Json.Insert(list, at, raw), null);
+            return done[done.Count - 1].Record = Records(type).First(r => r.File == file.Name && r.Path.SequenceEqual(record.Path));
+        }
+
         /// Another record like this one, under a key nobody has. Gives the new one.
         public ResourceRecord Duplicate(ResourceRecord r)
         {
@@ -277,8 +334,8 @@ namespace StaticVoid.Authoring
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
             if (holder.Members.Count <= r.Type.Min) throw new InvalidOperationException("There must be at least " + Said(r.Type.Min) + " of these.");
             // One that nothing goes by is only needed for what it is.
-            if (r.Type.Many && Untouched.Within(new FieldType { Kind = "record", Fields = r.Type.Fields }, r.Node) is string stays) throw new InvalidOperationException(stays);
-            if (!r.Type.Many && WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
+            if ((r.Type.Many || r.Type.Spare) && Untouched.Within(new FieldType { Kind = "record", Fields = r.Type.Fields }, r.Node) is string stays) throw new InvalidOperationException(stays);
+            if (!r.Type.Many && !r.Type.Spare && WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
             var used = UsedBy(r);
             if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[r.Path.Length - 1])), null);
@@ -292,7 +349,7 @@ namespace StaticVoid.Authoring
         }
         string FreeKey(ResourceRecord r)
         {
-            var taken = new HashSet<string>(Records(r.Type).Select(o => o.Key));
+            var taken = Taken(r.Type);
             bool number = r.Type.Shape != "map" && r.Type.Key != "" && r.Node[r.Type.Key]?.Kind == JsonKind.Number;
             if (number && long.TryParse(r.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
             {
@@ -300,12 +357,17 @@ namespace StaticVoid.Authoring
                 return n.ToString(CultureInfo.InvariantCulture);
             }
             // One of a few names: the first that nobody has.
-            var own = r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key && f.Kind == "choice");
-            if (own != null) return own.Options.FirstOrDefault(o => !taken.Contains(o)) ?? throw new InvalidOperationException("There is one of each already.");
-            string stem = r.Key + "-copy", key = stem;
+            if (r.Type.Fields != null && Unused(r.Type) != "") return Unused(r.Type) ?? throw new InvalidOperationException("There is one of each already.");
+            return Unlike(r.Key + "-copy", taken);
+        }
+        static string Unlike(string stem, HashSet<string> taken)
+        {
+            string key = stem;
             for (int i = 2; taken.Contains(key); i++) key = stem + i;
             return key;
         }
+        // The keys that a record has, or that a script gives to those it makes.
+        HashSet<string> Taken(ResourceType type) => new HashSet<string>(Records(type).Select(o => o.Key).Concat(generated.Where(g => g.Type == type.Id && g.Keys != null).SelectMany(g => g.Keys)));
         void Free(ResourceRecord r, string[] path) { var why = Locked(r, path); if (why != null) throw new InvalidOperationException(why); }
         static string Words(string[] path) => string.Join(" ", path.Select(p => p.All(char.IsDigit) ? "#" + (int.Parse(p, CultureInfo.InvariantCulture) + 1) : Form.Spoken(p).ToLowerInvariant()));
         static string Few(IEnumerable<string> names)

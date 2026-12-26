@@ -79,9 +79,9 @@ namespace StaticVoid.Authoring
                 else if (closed) Close();
             };
         }
-        void PickKind() => PickFrom("What to show", Data.Types.Where(t => Data.Records(t).Count > 0).OrderByDescending(t => t.Saves).ToList(), t => t.Label,
-            t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => Data.Types.Where(t => Data.Records(t).Count > 0 && t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
-            t => t == kind, t => { kind = t; words = ""; list.At = 0; });
+        void PickKind() => PickFrom("What to show", ToShow().OrderByDescending(t => t.Saves).ToList(), t => t.Label,
+            t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => ToShow().Where(t => t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
+            t => t == kind, Show);
 
         /// Another file of the game for a field that names one: by its own name, beside the folder it is in.
         void PickAsset(FormRow row)

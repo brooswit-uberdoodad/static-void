@@ -88,13 +88,14 @@ function doubled(text) {
 /** The records of a kind as they are to compare: of a document's own keys, those that are the kind's. */
 const seen = (type, data) => keyedRecordsOf(type, data).map(({key, record}) =>
   [key, type.shape === 'record' ? type.keys.map(k => record[k] ?? null) : record])
-/** What is left of a document without the records that can be checked. */
+/** What is left of a document without the records that can be checked, and
+ * without the lists of them: the game reads one that isn't there as an empty one. */
 function rest(types, data) {
   const left = structuredClone(data)
   for (const t of types) if (saves(t.id)) for (const holder of valuesAt(left, t.shape === 'record' ? t.at : t.at.slice(0, -1))) {
     const last = t.at.at(-1)
     if (t.shape === 'record') { if (isObject(holder)) for (const k of t.keys) delete holder[k] }
-    else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) holder[last] = null
+    else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) delete holder[last]
   }
   return JSON.stringify(left)
 }
@@ -181,7 +182,8 @@ function checked(project, {file, was, text}) {
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
     })
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
-    for (const o of old) if (!found.has(o)) say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+    for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
+    else say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
   }
   return all
 }

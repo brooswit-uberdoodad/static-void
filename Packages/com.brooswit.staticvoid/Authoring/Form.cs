@@ -166,7 +166,7 @@ namespace StaticVoid.Authoring
                 case "text": return "\"\"";
                 case "bool": return "true";
                 case "list": return "[]";
-                case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required && x.WhenKey == null).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
+                case "record": return Fresh(project, f.Fields, new Dictionary<string, string>());
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
@@ -174,6 +174,14 @@ namespace StaticVoid.Authoring
                     return first == null ? null : KeyOf(first, null);
                 default: return null;
             }
+        }
+        /// A record with the fields that it needs. its: what is known of them already, as JSON.
+        internal static string Fresh(ProjectData project, FieldType[] fields, Dictionary<string, string> its)
+        {
+            foreach (var f in fields)
+                if (f.Required && f.WhenKey == null && !its.ContainsKey(f.Key))
+                    its[f.Key] = f.StartBy != null && its.TryGetValue(f.StartBy, out var by) && f.Starts.TryGetValue(new JsonText(by).Root.Text, out var start) ? JsonText.Quote(start) : Fresh(project, f) ?? "null";
+            return "{" + string.Join(", ", fields.Where(f => its.ContainsKey(f.Key)).Select(f => JsonText.Quote(f.Key) + ": " + its[f.Key])) + "}";
         }
     }
 }

@@ -99,15 +99,19 @@ else may stand there as well, `other` lists it, and `none` is what to call it if
 that is nothing at all. `by` is for a reference that may also be to what a
 record has in one of those fields. `many` is for a list whose
 `key` is only what its records are listed by, so that several may have the
-same: they are told apart by where they stand and can be taken out. `once` is
+same: they are told apart by where they stand and can be taken out. `spare` is
+for a kind that the game has something of its own in place of and nothing else
+goes by, so that any of its records can be taken out, the last one too. `once` is
 what no two of them may have the same of (`fields`), and what to say of it
 (`says`). Where such a field is a list, that goes for each entry of it. `min` and `max` are how many there can be in one place. A kind of file may have a
 `format`, the only one that its records can be saved in. It is `whole` if the
 game takes nothing of it for one record that is wrong: then a save checks every
-record in it, also those that nobody changed.
+record in it, also those that nobody changed. Its `note` is what to know of all
+that is in it, on every form.
 
 Of a field, `required` is that it has to be there and `filled` that its text
-can't be empty. `when` is for which records it is: there it is needed if it is
+can't be empty. `start` is what a
+new record has there at first, by what it has in another field of its own. `when` is for which records it is: there it is needed if it is
 `required`, and anywhere else it may not be. `min`, `max` and `above` are for
 numbers, `over` is another field that a number has to be more than, and `long` is
 for text of a few lines. `said` is what the editor calls an option or a value

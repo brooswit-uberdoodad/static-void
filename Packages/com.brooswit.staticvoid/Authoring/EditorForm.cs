@@ -65,14 +65,24 @@ namespace StaticVoid.Authoring
         void FormPane(Box pane)
         {
             fields.Clear();
-            if (Record == null) { C.Line(pane, "Nothing here yet", Look.Title, Look.Off, Align.Middle); return; }
+            if (Record == null) 
+            {
+                bool none = kind == null || Data.Records(kind).Count == 0;
+                C.Line(new Box(pane.X, pane.Y + pane.H / 2 - 44, pane.W, 28), none ? "Nothing here yet" : "Pick one from the list", Look.Title, Look.Off, Align.Middle);
+                if (kind != null && Data.CanMake(kind))
+                {
+                    float wide = Math.Min(pane.W - 32, C.S.Wide(New(kind), Look.Text) + 40);
+                    if (C.Button("first", new Box(pane.X + (pane.W - wide) / 2, pane.Y + pane.H / 2, wide, 34), New(kind), true, true)) Make(kind);
+                }
+                return;
+            }
             var r = Record;
             string locked = Data.Locked(r);
             var head = pane.In(16, 10).Top(40, out _);
             // Taken from the right, so the name gets what is left.
             var bar = new Box(head.X, head.Y + 4, head.W, 30);
             // One that nothing else goes by can always go. The rest only while they are new.
-            bool own = r.Type.Many && r.Type.Saves || changes.Any(c => c.What == "new" && r.Is(c.Record));
+            bool own = (r.Type.Many || r.Type.Spare) && r.Type.Saves || changes.Any(c => c.What == "new" && r.Is(c.Record));
             if (r.Type.Shape != "record")
             {
                 if (own && C.Button("delete", ref bar, "Delete", true, locked == null)) { C.Drop(); Try(() => Data.Delete(r)); }
@@ -88,6 +98,8 @@ namespace StaticVoid.Authoring
             float y = C.BeginScroll("form", body, form), x = body.X + 16, w = body.W - 36, top = y;
             y += 10;
             if (locked != null) y += Banner(x, y, w, locked, false);
+            var document = Data.DocumentOf(r);
+            if (locked == null && document.Note != "") y += Banner(x, y, w, document.Note, false);
             foreach (var t in Data.Types)
                 if (t.KeyTo == r.Type.Id && t.Note != "" && Data.Find(t.Id, r.Key) != null) y += Banner(x, y, w, t.Note, false);
             at = -1;

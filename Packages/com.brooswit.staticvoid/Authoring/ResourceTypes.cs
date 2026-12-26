@@ -31,6 +31,9 @@ namespace StaticVoid.Authoring
         /// Another field of the same record and the values it must have for this one to mean anything.
         public string WhenKey;
         public string[] WhenValues = { };
+        /// What a new record has here at first, by what it has in another field of its own.
+        public string StartBy;
+        public Dictionary<string, string> Starts = new Dictionary<string, string>();
 
         internal static FieldType Read(JsonNode n)
         {
@@ -44,6 +47,8 @@ namespace StaticVoid.Authoring
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
+            var start = n["start"];
+            if (start != null && start.Members.Count == 1) { f.StartBy = start.Members[0].Key; foreach (var m in start.Members[0].Value.Members) f.Starts[m.Key] = m.Value.Text; }
             return f;
         }
         internal static FieldType[] All(JsonNode list) => list == null ? null : list.Members.ConvertAll(m => Read(m.Value)).ToArray();
@@ -74,6 +79,9 @@ namespace StaticVoid.Authoring
         /// Several may have the same key: it only says what to list them by, and
         /// nothing else in the game goes by it, so that any can be taken out.
         public bool Many;
+        /// The game has something of its own in place of one that isn't there,
+        /// and nothing else goes by it: any can be taken out, the last as well.
+        public bool Spare;
         /// Of those, which fields no two should have alike, and why not.
         public string[] Once;
         public string OnceSays;
@@ -87,7 +95,7 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
             Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
@@ -98,7 +106,8 @@ namespace StaticVoid.Authoring
     /// A kind of file, and why it can't be changed here if it can't. Format:
     /// the only one that can be checked, where such files say which they are in.
     /// Whole: the game takes all that is in such a file, or nothing.
-    public sealed class DocumentType { public string Id, Label, ReadOnly, Format; public bool Whole; }
+    /// Note: what to know of all that is in such a file.
+    public sealed class DocumentType { public string Id, Label, ReadOnly, Format, Note; public bool Whole; }
 
     /// Records, or fields of them, that a tool writes over.
     public sealed class Generated

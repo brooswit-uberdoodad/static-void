@@ -219,9 +219,17 @@ everything but its records of these kinds, or nothing is saved (`no-validator`).
 Such a record can be added, but not taken out or get another number or name, as
 saved worlds and a game's code may go by it. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
-kind. Two for the same event and thing are refused where the game would only
+kind. Default keys and looks of areas can all go, as the engine has its own for
+them. Two sounds for the same event and thing are refused where the game would only
 ever hear one of them. The editor is told which kinds can
 be saved and locks the others, but that is only to say so sooner.
+
+The first of a kind is made as the next one is: "New ..." is under the list of
+every kind that there can be another of, also where a game has none or not even
+a list for them. It gets what it can't be without, and its form says what is
+left to fill in. There is no such button where a script writes all of a kind,
+and a new record never gets a name that a script gives to one of its own. The
+save reads a list that isn't there as one with nothing in it.
 
 To make another kind savable, describe all of its fields, add its validator
 and a file of [`cases`](cases/tile.json) with what each field may not be. The

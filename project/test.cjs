@@ -535,7 +535,8 @@ test('what players see of items is saved only if the game would show it as it is
     }
     assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [], kind)
     // The rules and saved worlds go by its name.
-    if (!one && !type.many) assert.match(now(all.slice(1)).problem, /can't be taken out/)
+    if (type.spare) assert.equal(now([]).problem, undefined)
+    else if (!one && !type.many) assert.match(now(all.slice(1)).problem, /can't be taken out/)
   }
 })
 
@@ -558,6 +559,50 @@ test('one that was wrong before is only wrong for itself, and two in one place a
   g = shown(spots, {items: [{id: 'wood'}]}, [a, b])
   assert.equal(g.now([b]).problem, undefined)
   assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).nodes, [b])
+})
+
+test('a list of items can start empty or not at all, and gets there again', () => {
+  const file = 'data/items.json', gold = {id: 'gold', name: 'Gold', color: '#e0b23c', length: 0.3, width: 0.2}, by = {file, by: 'tools/items.mjs'}
+  // As Prototype Night has it: some of the items by hand and some by a script, all conditions by a script, no keys and nothing about areas.
+  const data = {items: [gold, {id: 'potion', name: 'Potion'}], nodes: [{objects: [1], item: 'gold'}], equipmentSlots: [{slot: 'head', column: 0, row: 0}], conditions: [{id: 'burning'}], backpackSize: 24, quickSlots: [], keys: []}
+  const text = d => JSON.stringify(d, null, 2) + '\n'
+  const p = openProject(copy(d => {
+    fs.writeFileSync(path.join(d, file), text(data))
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(file); m.generated = [{...by, type: 'item', keys: ['potion', 'scroll']}, {...by, type: 'condition'}, {...by, type: 'inventory-settings', fields: ['quickSlots']}] })
+  })), was = text(data), trust = rulesOf(p).hash
+  const now = (change, from = readDocument(p, file)) => { const d = JSON.parse(from); change(d); return saveProject(p, [{file, was: from, text: text(d)}], {trust}) }
+  const good = change => { const r = now(change); assert.equal(r.problem, undefined); return readDocument(p, file) }
+  const stuck = (change, says) => { const before = print(p.root); let r; try { r = now(change) } catch (e) { assert.equal(e.name, 'ProjectError'); r = {ok: false, problem: e.message} } assert.equal(r.ok, false); assert.match(r.problem, says); assert.equal(print(p.root), before) }
+  // The first and the last, and a list that wasn't there.
+  good(d => { d.keys.push({action: 'inventory', key: 'I'}) })
+  assert.equal(good(d => { d.keys.pop() }), was)
+  good(d => { d.fields = [{kind: 'spot', color: ''}] })
+  good(d => { d.fields = []; d.traders = [] })
+  assert.equal(good(d => { delete d.fields; delete d.traders }), was)
+  // Which is all that may be new in it.
+  stuck(d => { d.fields = {} }, /something besides its records/)
+  stuck(d => { delete d.keys; d.mine = [] }, /something besides its records/)
+  // What nobody described still stays, also in one that can go.
+  good(d => { d.keys.push({action: 'inventory', key: 'I'}) })
+  const mine = text({...data, keys: [{action: 'inventory', key: 'I', mine: 1}]})
+  fs.writeFileSync(path.join(p.root, file), mine)
+  stuck(d => { d.keys = [] }, /mine: .*nothing can check|Nothing can check/i)
+  fs.writeFileSync(path.join(p.root, file), was)
+  // References: to items by hand and by a script alike, and to no others.
+  good(d => { d.nodes.push({objects: [2], item: 'potion'}); d.money = 'potion' })
+  good(d => { d.nodes[1].item = 'gold'; d.money = 'gold' })
+  stuck(d => { d.nodes[1].item = 'scroll' }, /item: There is no item scroll/)
+  stuck(d => { d.money = 'head' }, /money: There is no item head/)
+  // What scripts write is only looked at: those that are there, and those that would be.
+  stuck(d => { d.items[1].name = 'Mine' }, /tools\/items\.mjs/)
+  stuck(d => { d.items.push({id: 'scroll', name: 'Mine'}) }, /tools\/items\.mjs/)
+  stuck(d => { d.conditions.push({id: 'wet'}) }, /tools\/items\.mjs/)
+  stuck(d => { d.conditions = [] }, /tools\/items\.mjs/)
+  stuck(d => { d.quickSlots = ['quick:0'] }, /tools\/items\.mjs/)
+  // And by hand one name and one colour are two lines.
+  const before = readDocument(p, file).split('\n'), after = good(d => { Object.assign(d.items[0], {name: 'Coins', color: '#ffcc33'}) }).split('\n')
+  assert.deepEqual(after.filter((l, i) => l !== before[i]).map(l => l.trim()), ['"name": "Coins",', '"color": "#ffcc33",'])
+  assert.equal(after.length, before.length)
 })
 
 test('sounds have no names: they are added, moved and taken out, and lose nothing that nobody described', () => {
