@@ -2,26 +2,32 @@
 # there as somebody who has nothing else installed, and keeps the ZIP with its
 # hashes. It releases and deploys nothing.
 #
-# The editor inside is built with Unity, which needs a license that this repository
-# doesn't have. So on a pull request a page that does nothing is in its place: everything
-# around it is real, and nothing of Packages/ is in it, so a change there alone
-# doesn't start this. A run by hand takes a real build as a ZIP of what
-# tools/build-editor.sh made (its unity/out, with Build/ at the top), and the
-# commit that it was made of: what is built into it has to be the same here.
+# The editor and the player inside are built with Unity, which needs a license that this
+# repository doesn't have. So on a pull request pages of our own are in their place
+# (packaging/static-void/stand-ins.cjs), of which the player's joins the world: everything around
+# them is real, and nothing of Packages/ is in it, so a change there alone
+# doesn't start this. A run by hand takes real builds, each as a ZIP of what
+# tools/build-editor.sh or tools/build-player.sh made (its unity/out, with Build/ at the
+# top), and the commit that they were made of: what is built into them has to be the same here.
 name: Windows app
 on:
   pull_request:
-    paths: [".github/workflows/windows-app.yml", "packaging/**", "project/**", "network/world/**"]
+    paths: [".github/workflows/windows-app.yml", "packaging/**", "project/**", "network/**", "tools/build-network-overlay.mjs", "tools/assemble-browser.mjs", ".github/workflows/any-game.yml"]
   workflow_dispatch:
     inputs:
       editor-build: {type: string, default: "", description: "Address of a ZIP of the editor's Unity build"}
       editor-build-sha256: {type: string, default: "", description: "Its SHA-256"}
-      editor-build-commit: {type: string, default: "", description: "The whole hash of the commit that it was built of"}
+      player-build: {type: string, default: "", description: "Address of a ZIP of the player's Unity build"}
+      player-build-sha256: {type: string, default: "", description: "Its SHA-256"}
+      unity-commit: {type: string, default: "", description: "The whole hash of the commit that they were built of"}
 permissions: {contents: read}
 concurrency: {group: "windows-app-${{ github.ref }}", cancel-in-progress: true}
 
 jobs:
+  world:
+    uses: ./.github/workflows/any-game.yml
   windows:
+    needs: world
     runs-on: windows-2025
     timeout-minutes: 30
     defaults: {run: {shell: bash}}
@@ -29,36 +35,40 @@ jobs:
       # As the files are in the repository, also for the hashes.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
-        with: {ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false, fetch-depth: "${{ !inputs.editor-build && 1 || 0 }}"}
+        with: {ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false, fetch-depth: "${{ inputs.unity-commit && '0' || '1' }}"}
       - uses: actions/setup-node@v6
         with: {node-version: 22}
-      - name: The editor's build, or what is in its place
+      - uses: actions/download-artifact@v7
+        with: {name: any-game, path: world}
+      - name: Unity's builds, or what is in their place
         env:
-          ZIP: ${{ inputs.editor-build }}
-          SHA: ${{ inputs.editor-build-sha256 }}
-          COMMIT: ${{ inputs.editor-build-commit }}
+          EDITOR: ${{ inputs.editor-build }}
+          EDITOR_SHA: ${{ inputs.editor-build-sha256 }}
+          PLAYER: ${{ inputs.player-build }}
+          PLAYER_SHA: ${{ inputs.player-build-sha256 }}
+          COMMIT: ${{ inputs.unity-commit }}
         run: |
-          mkdir editor
-          if [[ -n $ZIP ]]; then
-            [[ $ZIP == https://* && $SHA =~ ^[0-9a-f]{64}$ && $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "It takes an https address, a SHA-256 and a commit" >&2; exit 64; }
-            git diff --exit-code --stat "$COMMIT" HEAD -- Assets Packages ProjectSettings tools/build-editor.sh || { echo "That build is of another editor than this one" >&2; exit 65; }
-            curl -fsSL --retry 3 -o editor.zip "$ZIP"
-            sha256sum -c <<<"$SHA  editor.zip"
-            7z x -y -oeditor editor.zip >/dev/null
-            echo "NAME=static-void-windows-x64" >> "$GITHUB_ENV"
-          else
-            mkdir editor/Build
-            echo "var createUnityInstance = async () => ({})" > editor/Build/out.loader.js
-            for f in out.framework.js out.data out.wasm; do echo "Not the editor." > "editor/Build/$f"; done
-            echo "NAME=static-void-windows-x64-without-its-editor" >> "$GITHUB_ENV"
-          fi
+          node packaging/static-void/stand-ins.cjs unity
+          take() { # KIND ADDRESS SHA256
+            [[ $2 == https://* && $3 =~ ^[0-9a-f]{64}$ && $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "It takes an https address, a SHA-256 and a commit" >&2; exit 64; }
+            git diff --exit-code --stat "$COMMIT" HEAD -- Assets Packages ProjectSettings "tools/build-$1.sh" || { echo "That build is of another $1 than this one" >&2; exit 65; }
+            curl -fsSL --retry 3 -o "$1.zip" "$2"
+            sha256sum -c <<<"$3  $1.zip"
+            rm -r "unity/$1"
+            7z x -y "-ounity/$1" "$1.zip" >/dev/null
+          }
+          without=
+          if [[ -n $EDITOR ]]; then take editor "$EDITOR" "$EDITOR_SHA"; else without=-without-its-editor; fi
+          if [[ -n $PLAYER ]]; then take player "$PLAYER" "$PLAYER_SHA"; else without+=-without-its-player; fi
+          echo "NAME=static-void-windows-x64$without" >> "$GITHUB_ENV"
       - name: Package
         run: |
           mkdir out
-          packaging/static-void/build.sh win32 x64 editor "out/$NAME.zip"
+          node tools/assemble-browser.mjs unity/player world/overlay web
+          packaging/static-void/build.sh win32 x64 unity/editor web world/any "out/$NAME.zip"
           (cd out && 7z x -y -o../unpacked "$NAME.zip" >/dev/null)
           { echo "commit $(git rev-parse HEAD)"; (cd out && sha256sum "$NAME.zip"); (cd unpacked && find . -type f -print0 | sort -z | xargs -0 sha256sum); } > out/sha256.txt
-          head -2 out/sha256.txt; grep -E 'Static Void\.exe|/resources/app/' out/sha256.txt
+          head -2 out/sha256.txt; grep -E '\.exe$|/resources/app/' out/sha256.txt
       - name: Use it, with no Node, SDK or checkout in reach
         run: node packaging/static-void/windows-check.cjs "out/$NAME.zip" pictures
       - uses: actions/upload-artifact@v6

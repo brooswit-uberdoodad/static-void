@@ -3,8 +3,9 @@
 // folder with spaces, and run from there with nothing of this checkout, no
 // NODE_PATH and a home of its own. Needs typescript, as the server's tests do:
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node packaging/static-void/test.cjs
-// It runs the rules of the engine's own small game. The window itself, the
-// folder dialog and the package around it take Electron.
+// It runs the rules of the engine's own small game. In place of the player and of
+// SpacetimeDB are programs of a few lines, which say what they were given. The window
+// itself, its dialogs and the package around it take Electron.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -26,9 +27,34 @@ const typescript = path.dirname(require.resolve('typescript/package.json')), ver
 const build = path.join(scratch, 'unity/out')
 fs.mkdirSync(path.join(build, 'Build'), {recursive: true})
 for (const f of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(build, 'Build', f), 'the ' + f)
+/** The player, as tools/assemble-browser.mjs leaves it. */
+const web = path.join(scratch, 'web')
+for (const [f, text] of [['index.html', '<script>window.StaticVoidNetworkReady = 1</script>'], ['Build/out.wasm', 'the player'], ['TemplateData/StaticVoidNetwork/network/client/index.js', 'the client']]) {
+  fs.mkdirSync(path.dirname(path.join(web, 'game', f)), {recursive: true})
+  fs.writeFileSync(path.join(web, 'game', f), text)
+}
+/** The world server for any game: it takes the one in front of it, or doesn't. */
+const server = path.join(scratch, 'server')
+fs.mkdirSync(path.join(server, 'dist'), {recursive: true})
+fs.writeFileSync(path.join(server, 'dist/bundle.js'), `if (typeof STATIC_VOID_GAME.rules.entityStep !== 'function') throw Error("The rules' entityStep has to be a function")
+publish({hash: STATIC_VOID_GAME.hash, health: STATIC_VOID_GAME.rules.initialPlayerHealth})`)
 const installed = path.join(scratch, 'Program Files', 'Static Void')
 fs.mkdirSync(path.dirname(installed))
-layOut(installed, {build, typescript, version})
+layOut(installed, {build, web, server, typescript, version})
+// SpacetimeDB as far as the app uses it: one server for a folder of data, and a program that runs a module and publishes it.
+fs.mkdirSync(path.join(installed, 'spacetime'))
+const arg = `const arg = name => process.argv[process.argv.indexOf('--' + name) + 1]\n`
+for (const [name, text] of [['spacetimedb-standalone', `${arg}const fs = require('fs'), [host, port] = arg('listen-addr').split(':'), kept = arg('data-dir') + '/game', lock = arg('data-dir') + '/lock'
+try { fs.writeFileSync(lock, '', {flag: 'wx'}) } catch { process.exit(1) }
+process.on('SIGTERM', () => { fs.rmSync(lock); process.exit() })
+require('http').createServer((request, response) => {
+  if (request.url === '/v1/ping') return response.end()
+  if (request.method === 'POST') return request.pipe(fs.createWriteStream(kept)).on('finish', () => response.end())
+  response.end(fs.readFileSync(kept))
+}).listen(port, host)`], ['spacetimedb-cli', `${arg}let game
+try { require('vm').runInNewContext(require('fs').readFileSync(arg('js-path'), 'utf8'), {publish: g => { game = g }}) } catch (error) { console.error('Error: Uncaught ' + error); process.exit(1) }
+fetch(arg('server') + '/game', {method: 'POST', body: JSON.stringify(game)})`]]) fs.writeFileSync(path.join(installed, 'spacetime', name), '#!/usr/bin/env node\n' + text, {mode: 0o755})
+const simulated = {skip: process.platform === 'win32' && 'the programs in place of SpacetimeDB are scripts'}
 
 // From here on nothing finds typescript but what the app came with.
 delete process.env.NODE_PATH
@@ -48,35 +74,43 @@ const print = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
   .map(f => path.relative(dir, f) + ' ' + createHash('sha256').update(fs.readFileSync(f)).digest('hex')).join('\n')
 
 /** Electron as far as the app uses it, with a user who gives these answers. */
-function electron({first = true, picks = [], closes = [], beside = installed} = {}) {
-  const e = {windows: [], said: [], asked: [], quits: 0, menu: null}
+function electron({first = true, picks = [], closes = [], trusts = [], beside = installed} = {}) {
+  const e = {windows: [], said: [], asked: [], trusted: [], quits: 0, menu: null}
   apps.push(e)
   const app = Object.assign(new EventEmitter(), {isPackaged: true, getPath: name => { assert.equal(name, 'exe'); return path.join(beside, 'Static Void') }, whenReady: async () => {}, quit: () => { e.quits++ }, requestSingleInstanceLock: data => { e.lock = data; return first }})
   class BrowserWindow extends EventEmitter {
     constructor(options) {
       super()
       const contents = this.webContents = Object.assign(new EventEmitter(), {reloads: 0, reload() { this.reloads++ }, setWindowOpenHandler(f) { this.opens = f },
-        session: {setPermissionRequestHandler(f) { contents.permits = f }, webRequest: {onBeforeRequest(filter, f) { contents.passes = url => { let ok; f({url}, r => { ok = !r.cancel }); return ok } }}}})
+        session: {setPermissionRequestHandler(f) { contents.permits = f }, protocol: {handle(scheme, f) { assert.equal(scheme, 'staticvoid'); contents.answers = f }}, webRequest: {onBeforeRequest(filter, f) { contents.passes = url => { let ok; f({url}, r => { ok = !r.cancel }); return ok } }}}})
       this.options = options
       e.windows.push(this)
     }
-    async loadURL(link) { this.link = link; this.emit('loaded', link) }
+    /** link: where the editor is. at: what it shows. unsaved: whether the page there has changes. */
+    async loadURL(address) {
+      if (this.unsaved && !this.#leaves()) return new Promise(() => {})
+      this.unsaved = false
+      this.at = address
+      if (address.startsWith('http:')) this.link = address
+      this.emit('loaded', address)
+    }
+    #leaves() { let goes = false; this.webContents.emit('will-prevent-unload', {preventDefault() { goes = true }}); return goes }
     focus() { this.focused = true }
-    /** unsaved: as the page says it. Whether it closed. */
-    close(unsaved) {
-      let stays = Boolean(unsaved)
-      if (unsaved) this.webContents.emit('will-prevent-unload', {preventDefault() { stays = false }})
-      if (!stays) this.destroy()
-      return !stays
+    /** Whether it closed. */
+    close() {
+      if (this.unsaved && !this.#leaves()) return false
+      this.destroy()
+      return true
     }
     destroy() { e.windows.splice(e.windows.indexOf(this), 1); this.emit('closed'); if (!e.windows.length) app.emit('window-all-closed') }
   }
   const dialog = {
     showErrorBox: (_title, text) => { e.said.push(text); e.told?.() },
     showMessageBoxSync: (_win, options) => { e.asked.push(options); return closes.shift() ?? 0 },
+    showMessageBox: async (_win, options) => { e.trusted.push(options); return {response: trusts.shift() ?? 0} },
     showOpenDialog: async (_win, options) => { e.picking = options; const at = picks.shift(); return {canceled: !at, filePaths: at ? [at] : []} },
   }
-  return Object.assign(e, {electron: {app, BrowserWindow, Menu: {buildFromTemplate: t => t, setApplicationMenu: m => { e.menu = m }}, dialog}, app})
+  return Object.assign(e, {electron: {app, BrowserWindow, Menu: {buildFromTemplate: t => t, setApplicationMenu: m => { e.menu = m }}, dialog, protocol: {registerSchemesAsPrivileged: s => { e.schemes = s }}}, app})
 }
 /** Starts the app with what follows its name on a command line. */
 async function started(args, e = electron(), windows = 1) {
@@ -86,7 +120,9 @@ async function started(args, e = electron(), windows = 1) {
   if (windows) await linked(e.windows[0])
   return e
 }
-const linked = win => win.link ? win.link : once(win, 'loaded')
+/** Until the window shows such a page. */
+const shows = async (win, what) => { while (!what.test(win.at ?? '')) await once(win, 'loaded'); return win.at }
+const editor = /^http:/, player = /^staticvoid:.*index\.html/, linked = win => shows(win, editor)
 const gone = async e => { for (const win of [...e.windows]) win.destroy() }
 
 /** What the window's page asks. */
@@ -118,7 +154,7 @@ test('started alone: a folder from the computer\'s own window, a copy of it chan
   const dir = game(), before = print(dir)
   let e = await started([], electron({picks: [undefined, dir]})), win = e.windows[0]
   assert.deepEqual((await ask(win, 'GET', '/game')).body, {none: true})
-  assert.deepEqual((await ask(win, 'GET', '/recents')).body, {recents: [], picks: true, loads: false})
+  assert.deepEqual((await ask(win, 'GET', '/recents')).body, {recents: [], picks: true, loads: true})
   assert.deepEqual((await ask(win, 'POST', '/pick', {})).body, {path: ''})
   assert.deepEqual((await ask(win, 'POST', '/pick', {})).body, {path: dir})
   assert.deepEqual(e.picking.properties, ['openDirectory'])
@@ -159,17 +195,157 @@ test('started with a directory: that game, or why not', async () => {
   assert.equal(at, undefined, 'or it would say so twice')
   await gone(e)
   assert.deepEqual(e.said, [])
-  // Without what to do with it the start screen asks that, and with loading it says that it can't yet.
-  for (const [args, says] of [[[dir], undefined], [['--load', dir], /can’t load games yet/]]) {
-    e = await started(args)
-    assert.deepEqual((await ask(e.windows[0], 'GET', '/game')).body, {none: true})
-    const {at, started: why} = (await ask(e.windows[0], 'GET', '/recents')).body
+  // Without what to do with it the start screen asks that.
+  e = await started([dir])
+  assert.deepEqual((await ask(e.windows[0], 'GET', '/game')).body, {none: true})
+  const now = (await ask(e.windows[0], 'GET', '/recents')).body
+  assert.deepEqual([now.at, now.started], [dir, undefined])
+  assert.equal((await ask(e.windows[0], 'POST', '/open', {path: dir})).status, 200)
+  assert.deepEqual(Object.keys((await ask(e.windows[0], 'GET', '/recents')).body).sort(), ['loads', 'picks', 'recents'], 'it is over once a game is open')
+  await gone(e)
+})
+
+const own = (win, file) => win.webContents.answers(new Request('staticvoid://app/' + file))
+const key = (win, key, more) => win.webContents.emit('before-input-event', {preventDefault() {}}, {type: 'keyDown', key, ...more})
+/** Looks at a window that plays: its page is the player with this game's own data, and its server has this game. */
+async function plays(win, dir, health = 3) {
+  const at = new URL(await shows(win, player)), server = at.searchParams.get('server'), tiles = fs.readFileSync(path.join(dir, 'data/tiles.json'))
+  assert.match(at.search, /^\?online=host&server=127\.0\.0\.1:\d+&database=game$/)
+  assert.match(await (await own(win, 'index.html')).text(), /StaticVoidNetworkReady/)
+  assert.equal(await (await own(win, 'project/tiles.json')).text(), tiles.toString())
+  assert.equal((await (await own(win, 'project/game.json')).json()).tiles, 'tiles.json')
+  assert.deepEqual(await (await fetch(`http://${server}/game`)).json(), {hash: createHash('sha256').update(tiles).digest('hex'), health})
+  // Its own server, and nothing else: not even the editor's files.
+  assert.deepEqual([`ws://${server}/v1`, win.link, 'http://127.0.0.1:1/', 'https://example.com/'].map(url => win.webContents.passes(url)), [true, false, false, false])
+  let permitted
+  win.webContents.permits(null, 'pointerLock', ok => { permitted = ok })
+  assert(permitted)
+  return server
+}
+const over = async server => { for (let i = 0; ; i++) { try { await fetch(`http://${server}/v1/ping`) } catch { return } assert(i < 100, 'it still runs'); await new Promise(r => setTimeout(r, 50)) } }
+const rules = (dir, change) => { const f = path.join(dir, 'rules.ts'); fs.writeFileSync(f, change(fs.readFileSync(f, 'utf8'))) }
+
+test('Load in the start screen: it asks before the rules run, plays the game as it is, and goes back', simulated, async () => {
+  const dir = game(), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
+  const no = await ask(win, 'POST', '/load', {path: dir})
+  assert.equal(no.status, 409)
+  assert.match(no.body.problem, /Pocket Yard isn’t played, because that runs its rules \(rules\.ts\)/)
+  const [{message, detail, buttons, defaultId, cancelId}] = e.trusted
+  assert.deepEqual([message, buttons, defaultId, cancelId], ['Do you trust the rules of Pocket Yard?', ['Don’t play', 'Trust and play'], 0, 0])
+  assert(detail.includes(path.join(dir, 'rules.ts')))
+  assert(!fs.existsSync(worlds) && editor.test(win.at))
+  assert.equal((await own(win, 'index.html')).status, 404)
+
+  assert.deepEqual((await ask(win, 'POST', '/load', {path: dir})).body, {})
+  let server = await plays(win, dir)
+  key(win, 'F5')
+  key(win, 'F5', {shift: true})
+  await shows(win, /wait\.html/)
+  await linked(win)
+  await over(server)
+  assert.equal((await own(win, 'project/tiles.json')).status, 404)
+  assert.deepEqual((await ask(win, 'GET', '/game')).body, {none: true})
+  const {recents, at, started: why} = (await ask(win, 'GET', '/recents')).body
+  assert.deepEqual([recents[0].path, at, why], [dir, dir, undefined], 'its folder is in place')
+
+  // The same rules aren't asked about again in this window. Others are.
+  assert.deepEqual((await ask(win, 'POST', '/load', {path: recents[0].path})).body, {})
+  await plays(win, dir)
+  assert.deepEqual([e.trusted.length, print(dir)], [2, before])
+  key(win, 'F5', {shift: true})
+  await linked(win)
+  rules(dir, text => text.replace(/initialPlayerHealth\s*=\s*\d+/, 'initialPlayerHealth = 7'))
+  assert.deepEqual((await ask(win, 'POST', '/load', {path: dir})).body, {})
+  server = await plays(win, dir, 7)
+  assert.equal(e.trusted.length, 3)
+  assert.deepEqual(e.said, [])
+  win.close()
+  await over(server)
+})
+
+test('started with --load, by a file beside the program or once more: each asks first', simulated, async () => {
+  const dir = game(), beside = handedOut({directory: 'yard', mode: 'load'}), inside = path.join(beside, 'yard')
+  fs.cpSync(yard, inside, {recursive: true})
+  for (const [args, from, root] of [[[dir, '--load'], installed, dir], [[], beside, inside]]) {
+    let e = electron({beside: from, trusts: [1]})
+    await started(args, e, 0)
+    assert.equal(e.windows[0].at, 'staticvoid://app/wait.html', 'and no start screen before it')
+    await plays(e.windows[0], root)
+    assert.equal(e.trusted.length, 1)
+    // One more, of which the rules weren't agreed to.
+    e.app.emit('second-instance', {}, [], '/', {directory: dir, mode: 'load'})
+    const other = e.windows[1]
+    await linked(other)
+    const {started: why, at} = (await ask(other, 'GET', '/recents')).body
+    assert.match(why, /isn’t played, because that runs its rules/)
     assert.equal(at, dir)
-    if (says) assert.match(why, says); else assert.equal(why, undefined)
-    assert.equal((await ask(e.windows[0], 'POST', '/open', {path: dir})).status, 200)
-    assert.deepEqual(Object.keys((await ask(e.windows[0], 'GET', '/recents')).body).sort(), ['loads', 'picks', 'recents'], 'it is over once a game is open')
+    assert.deepEqual([e.trusted.length, e.said], [2, []])
+    await gone(e)
+    // What isn't there is said there too, and nothing is asked.
+    e = await started([dir + ' that moved', '--load'])
+    assert.match((await ask(e.windows[0], 'GET', '/recents')).body.started, /no folder at .*that moved/)
+    assert.equal(e.trusted.length, 0)
     await gone(e)
   }
+})
+
+test('rules that can\'t be played say so, and nothing is played or changed', simulated, async () => {
+  for (const [change, says, asked] of [
+    [text => text + '\nconst = 5\n', /rules can't be read: .*\(line \d+\)/, 0],
+    [text => "import {x} from './other'\n" + text + '\nexport const y = x\n', /rules import \.\/other, and rules have to be one file/, 0],
+    [text => text + '\nthrow Error("not today")\n', /doesn't take Pocket Yard: .*not today/s, 1],
+    [text => text.replace(/export function entityStep/, 'function entityStep'), /entityStep/, 1]]) {
+    const dir = game(d => rules(d, change)), before = print(dir), e = await started([dir, '--load'], electron({trusts: [1]})), win = e.windows[0]
+    const {started: why, at} = (await ask(win, 'GET', '/recents')).body
+    assert.match(why, says)
+    assert.deepEqual([e.trusted.length, at, print(dir), editor.test(win.at)], [asked, dir, before, true])
+    await gone(e)
+  }
+})
+
+test('from the editor and back: unsaved changes are asked about, and what is saved is what is played', simulated, async () => {
+  const dir = game(), e = await started([dir, '--edit'], electron({closes: [0, 1], trusts: [1, 0]})), win = e.windows[0], play = e.menu.find(m => m.label === 'Game').submenu
+  await edited(win, dir)
+  win.unsaved = true
+  key(win, 'F5')
+  await new Promise(r => setTimeout(r, 200))
+  assert.deepEqual([e.asked.length, editor.test(win.at), e.trusted.length], [1, true, 0])
+  assert.deepEqual(e.asked[0].buttons, ['Keep editing', 'Leave without saving'])
+  key(win, 'F5')
+  const server = await plays(win, dir)
+  play[1].click(null, win)
+  await linked(win)
+  await over(server)
+  assert.equal((await ask(win, 'GET', '/game')).body.project.root, dir)
+
+  // An open game that can't be played is gone on with. A user's own no needs no message.
+  rules(dir, text => text + '\n// other\n')
+  key(win, 'F5')
+  await shows(win, /wait/)
+  await linked(win)
+  assert.deepEqual([e.trusted.length, e.said, (await ask(win, 'GET', '/game')).body.project.root], [2, [], dir])
+  rules(dir, text => text + '\nconst = 5\n')
+  play[0].click(null, win)
+  await shows(win, /wait/)
+  await linked(win)
+  while (!e.said.length) await new Promise(r => setTimeout(r, 20))
+  assert.match(e.said[0], /rules can't be read/)
+  play[2].click(null, win)
+  await shows(win, /wait/)
+  await linked(win)
+  assert.deepEqual((await ask(win, 'GET', '/game')).body, {none: true})
+  await gone(e)
+})
+
+test('a world plays in one window at a time', simulated, async () => {
+  const dir = game(), e = electron({trusts: [1, 1]})
+  await started([dir, '--load'], e, 0)
+  await plays(e.windows[0], dir)
+  e.app.emit('second-instance', {}, [], '/', {directory: dir, mode: 'load'})
+  await linked(e.windows[1])
+  assert.match((await ask(e.windows[1], 'GET', '/recents')).body.started, /in another window/)
+  await plays(e.windows[0], dir)
+  await gone(e)
 })
 
 test('a file with Windows line ends keeps them', async () => {
@@ -303,9 +479,10 @@ test('a window reaches its own game\'s files and nothing else, and keeps no secr
 
 test('closing with changes that aren\'t saved asks first', async () => {
   const e = await started([], electron({closes: [0, 1]})), win = e.windows[0]
-  assert.equal(win.close(true), false)
+  win.unsaved = true
+  assert.equal(win.close(), false)
   assert.equal((await ask(win, 'GET', '/game')).status, 200)
-  assert.equal(win.close(true), true)
+  assert.equal(win.close(), true)
   assert.deepEqual(e.asked[0].buttons, ['Keep editing', 'Close without saving'])
   assert.deepEqual([e.asked.length, e.said, e.quits], [2, [], 1])
   // Its process ends by itself.
@@ -333,10 +510,20 @@ test('what stops by itself is said', async () => {
 test('what is packaged: all of it named, with the server\'s own typescript, and nothing twice', () => {
   const about = JSON.parse(fs.readFileSync(path.join(installed, 'package.json')))
   assert.deepEqual([about.main, about.productName, about.dependencies], ['main.cjs', 'Static Void', {typescript: version}])
-  assert.throws(() => layOut(installed, {build, typescript, version}), {code: 'EEXIST'})
-  assert.throws(() => layOut(path.join(scratch, 'other'), {build, typescript, version: '0.0.1'}), /needs typescript 0\.0\.1/)
-  assert.throws(() => layOut(path.join(scratch, 'other'), {build: scratch, typescript, version}), /Missing .*out\.wasm/)
-  assert(!fs.existsSync(path.join(scratch, 'other')))
+  const all = {build, web, server, typescript, version}, other = path.join(scratch, 'other')
+  assert.throws(() => layOut(installed, all), {code: 'EEXIST'})
+  assert.throws(() => layOut(other, {...all, version: '0.0.1'}), /needs typescript 0\.0\.1/)
+  assert.throws(() => layOut(other, {...all, build: scratch}), /Missing .*out\.wasm/)
+  // A player or a server that is one game's own would play that, whatever is opened.
+  assert.throws(() => layOut(other, {...all, web: scratch}), /isn't what tools\/assemble-browser\.mjs made/)
+  const taken = path.join(scratch, 'web of a game'), its = path.join(scratch, 'server of a game')
+  fs.cpSync(web, taken, {recursive: true})
+  fs.mkdirSync(path.join(taken, 'game/project'))
+  assert.throws(() => layOut(other, {...all, web: taken}), /has a game in it/)
+  fs.mkdirSync(path.join(its, 'dist'), {recursive: true})
+  fs.writeFileSync(path.join(its, 'dist/bundle.js'), 'a game')
+  assert.throws(() => layOut(other, {...all, server: its}), /isn't the world server for any game/)
+  assert(!fs.existsSync(other))
   assert(!fs.existsSync(path.join(installed, 'project/test.cjs')))
 })
 
@@ -358,20 +545,17 @@ test('the scripts: Static Void and a game are packaged by the same one', {skip: 
   fs.mkdirSync(path.join(module, 'lib'), {recursive: true})
   for (const f of ['lib/typescript.js', 'LICENSE.txt', 'ThirdPartyNoticeText.txt']) fs.writeFileSync(path.join(module, f), '')
   fs.writeFileSync(path.join(module, 'package.json'), JSON.stringify({name: 'typescript', version: wanted}))
-  const made = run('packaging/static-void/build.sh', ['linux', 'x64', build, 'static-void-linux-x64.tar.gz'], {TYPESCRIPT: module})
+  const made = run('packaging/static-void/build.sh', ['linux', 'x64', build, web, server, 'static-void-linux-x64.tar.gz'], {TYPESCRIPT: module})
   assert.equal(made.status, 0, made.stderr)
   const inside = list(path.join(scratch, 'static-void-linux-x64.tar.gz'))
-  for (const f of ['main.cjs', 'node_modules/typescript/lib/typescript.js', 'network/world/stage.cjs', 'editor/Build/out.wasm']) assert(inside.includes('Static Void-made/app/' + f), f)
+  for (const f of ['main.cjs', 'node_modules/typescript/lib/typescript.js', 'network/world/any-game.cjs', 'editor/Build/out.wasm', 'player/index.html', 'module.js', 'spacetime/spacetimedb-standalone']) assert(inside.includes('Static Void-made/app/' + f), f)
   const asked = fs.readFileSync(log, 'utf8').trim().split('\n')
   assert.deepEqual([asked[1], ...asked.slice(3, 7), asked.at(-1)], ['@electron/packager@20', 'Static Void', '--platform=linux', '--arch=x64', '--electron-version=45.8.2', '--no-prune'])
   // Another package under typescript's name isn't taken.
-  const other = run('packaging/static-void/build.sh', ['linux', 'x64', build, 'other.tar.gz'])
+  const other = run('packaging/static-void/build.sh', ['linux', 'x64', build, web, server, 'other.tar.gz'])
   assert.notEqual(other.status, 0)
   assert.match(other.stderr, /isn't the package/)
 
-  const web = path.join(scratch, 'web')
-  fs.mkdirSync(path.join(web, 'game'), {recursive: true})
-  fs.writeFileSync(path.join(web, 'game/index.html'), '')
   fs.writeFileSync(path.join(scratch, 'bundle.js'), '')
   const played = run('packaging/desktop/build.sh', ['linux', 'x64', web, path.join(scratch, 'bundle.js'), 'yard-linux-x64.tar.gz'])
   assert.equal(played.status, 0, played.stderr)

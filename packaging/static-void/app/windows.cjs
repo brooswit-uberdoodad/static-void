@@ -1,10 +1,15 @@
 'use strict'
-// Static Void as a desktop app: a window for each game, and beside
-// each a process that reads and saves files (files.cjs). It is given electron,
-// so that it can be tried without it.
+// Static Void as a desktop app: a window for each game, which shows the editor or
+// plays the game, and beside each a process that reads and saves files and runs
+// the game's world (files.cjs). It is given electron, so that it can be tried
+// without it.
 const path = require('node:path')
 const {fork} = require('node:child_process')
 const {begin, besides} = require('./begin.cjs')
+const {gamePage} = require('./address.cjs')
+const {SCHEME, page, reaches} = require('./pages.cjs')
+
+const WAIT = 'staticvoid://app/wait.html'
 
 /** The app's own environment, less what would have Node load other code than what the app came with. */
 function plain(env) {
@@ -12,11 +17,13 @@ function plain(env) {
   return {...own, ELECTRON_RUN_AS_NODE: '1'}
 }
 
-function start({app, BrowserWindow, Menu, dialog}) {
+function start({app, BrowserWindow, Menu, dialog, protocol}) {
+  protocol.registerSchemesAsPrivileged([SCHEME])
   const first = begin(process.argv.slice(app.isPackaged ? 1 : 2), {beside: besides(app.getPath('exe'))})
   // One app, with as many windows as wanted: a second start is one more window.
   if (!app.requestSingleInstanceLock(first)) return app.quit()
   let windows = 0
+  const goes = new Map() // by window: what the menu does there
 
   /** how: as begin.cjs has it. Without, the start screen asks. */
   function open(how = {}) {
@@ -24,21 +31,33 @@ function start({app, BrowserWindow, Menu, dialog}) {
       // A session of its own that is never written down: the key to its game is in its address.
       webPreferences: {partition: 'window-' + ++windows, sandbox: true, contextIsolation: true, nodeIntegration: false}})
     const contents = win.webContents
-    let own, closed = false // own: the address of its files' process, the only one that its page may reach
+    let link, closed = false
+    let playing // {port, database, folder} while it plays a game, of which the page may reach the server
+    let busy = false, stays // stays: told when the user keeps a page that was about to go
     contents.setWindowOpenHandler(() => ({action: 'deny'}))
     contents.on('will-navigate', event => event.preventDefault())
-    contents.session.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
+    // Whoever plays looks around with the mouse, from a click on until Esc.
+    contents.session.setPermissionRequestHandler((_contents, permission, answer) => answer(playing !== undefined && permission === 'pointerLock'))
     contents.session.webRequest.onBeforeRequest({urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']}, ({url}, answer) => {
       let ok = false
-      try { ok = own !== undefined && new URL(url).origin === own } catch {}
+      try { ok = playing ? reaches(url, `127.0.0.1:${playing.port}`) : link !== undefined && new URL(url).origin === new URL(link).origin } catch {}
       answer({cancel: !ok})
     })
+    contents.session.protocol.handle('staticvoid', request => page(request,
+      file => file === 'wait.html' ? __dirname : !playing ? undefined : file.startsWith('project/') ? playing.folder : path.join(__dirname, 'player'),
+      playing && `127.0.0.1:${playing.port}`))
     // The page says that it has changes that aren't saved (project/app/page.js).
     contents.on('will-prevent-unload', event => {
-      const close = dialog.showMessageBoxSync(win, {type: 'warning', message: 'Some changes aren’t saved.', detail: 'They are lost if you close the window.',
-        buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, noLink: true})
-      if (close === 1) event.preventDefault() // so nothing stops it from closing
+      const go = dialog.showMessageBoxSync(win, {type: 'warning', message: 'Some changes aren’t saved.', detail: stays ? 'They are lost if you leave the editor.' : 'They are lost if you close the window.',
+        buttons: ['Keep editing', stays ? 'Leave without saving' : 'Close without saving'], defaultId: 0, cancelId: 0, noLink: true})
+      if (go === 1) event.preventDefault() // so nothing stops it from going
+      else stays?.()
     })
+    /** Whether the window went to a page: the user can keep the one that it has. */
+    const to = address => new Promise((resolve, reject) => {
+      stays = () => resolve(false)
+      win.loadURL(address).then(() => resolve(true), reject)
+    }).finally(() => { stays = undefined })
     contents.on('render-process-gone', (_event, {reason}) => {
       if (closed || reason === 'clean-exit') return
       dialog.showMessageBoxSync(win, {type: 'error', message: 'Static Void stopped.', detail: 'What was saved is safe. Changes that weren’t saved are lost.', buttons: ['Start it again'], noLink: true})
@@ -52,21 +71,50 @@ function start({app, BrowserWindow, Menu, dialog}) {
     files.stderr?.setEncoding('utf8').on('data', text => { process.stderr.write(text); said = (said + text).slice(-2000) })
     files.on('message', async message => {
       if (closed) return
-      if (message.link) { own = new URL(message.link).origin; win.loadURL(message.link).catch(error => never(error.message)) }
+      if (message.link) link = message.link
+      if (message.show) await show(message).catch(error => never(error.message))
       if (message.failed) never(message.failed)
       if (message.pick) {
         const {canceled, filePaths} = await dialog.showOpenDialog(win, {title: 'Choose a game’s folder', properties: ['openDirectory']}).catch(() => ({canceled: true}))
         if (files.connected) files.send({picked: canceled ? '' : filePaths[0]})
       }
+      if (message.trust) {
+        const {name, file, path} = message.trust
+        const {response} = await dialog.showMessageBox(win, {type: 'warning', title: 'Static Void', message: `Do you trust the rules of ${name}?`,
+          detail: `Playing it runs ${file}, a program that can do anything you can on this computer. Only play games from people you trust.\n\n${path}`,
+          buttons: ['Don’t play', 'Trust and play'], defaultId: 0, cancelId: 0, noLink: true}).catch(() => ({}))
+        if (files.connected) files.send({trusted: response === 1})
+      }
     })
-    files.on('error', error => { if (!own) never(error.message) })
+    async function show({show, problem, ...game}) {
+      playing = show === 'player' ? game : undefined
+      const went = await to(playing ? gamePage('host', '127.0.0.1', playing.port, playing.database) : link)
+      busy = false
+      if (!went) { playing = undefined; files.send({go: 'stay'}) }
+      if (problem) sorry(problem)
+    }
+    // Away from the page first, so that it asks about unsaved changes before anything else happens.
+    goes.set(win, async go => {
+      if (busy || closed || !link || !files.connected || go === 'play' && playing) return
+      busy = true
+      if (await to(WAIT).catch(() => false)) files.send({go})
+      else busy = false
+    })
+    // The keys of the menu, before the page has them: a game takes every key.
+    contents.on('before-input-event', (event, {type, key, shift, control, alt, meta}) => {
+      if (key !== 'F5' || control || alt || meta) return
+      event.preventDefault()
+      if (type === 'keyDown') goes.get(win)?.(shift ? 'edit' : 'play')
+    })
+    if (how.directory && how.mode === 'load' && !how.problem) win.loadURL(WAIT).catch(() => {})
+    files.on('error', error => { if (!link) never(error.message) })
     files.on('exit', () => {
       if (closed) return
-      if (!own) never(said.trim() || 'The part of it that reads and saves files stopped.')
+      if (!link) never(said.trim() || 'The part of it that reads and saves files stopped.')
       else sorry('The part of Static Void that reads and saves files stopped, so nothing can be saved from this window any more. What was saved before is safe. Open a new window to go on.\n\n' + said.trim())
     })
     // Not stopped by force: it ends by itself, after a save that it is still at.
-    win.on('closed', () => { closed = true; if (files.connected) files.disconnect() })
+    win.on('closed', () => { closed = true; goes.delete(win); if (files.connected) files.disconnect() })
     return win
   }
 
@@ -77,6 +125,8 @@ function start({app, BrowserWindow, Menu, dialog}) {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...process.platform === 'darwin' ? [{role: 'appMenu'}] : [],
       {label: 'File', submenu: [{label: 'New window', accelerator: 'CmdOrCtrl+Shift+N', click: () => open()}, {role: 'close', label: 'Close window'}]},
+      {label: 'Game', submenu: [['Play', 'play', 'F5'], ['Edit', 'edit', 'Shift+F5'], ['Another game…', 'leave']].map(([label, go, accelerator]) =>
+        ({label, accelerator, registerAccelerator: false, click: (_item, win) => goes.get(win)?.(go)}))},
       {label: 'View', submenu: [{role: 'togglefullscreen'}, {role: 'toggleDevTools'}]},
     ]))
     open(first)

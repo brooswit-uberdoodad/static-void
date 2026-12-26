@@ -6,9 +6,9 @@ the engine's own rules decide what is valid. It knows no game.
 
 **Now there is** a start screen that asks which game to open, and for that game
 its data, saving, the whole window with its lists, forms and pickers, a picture
-to drag boxes in, and beside it the tile as the engine draws it. What it saved
-can be played, by a command of its own (below). What is missing is
-what **Load** in the start screen needs to play a game there.
+to drag boxes in, and beside it the tile as the engine draws it. In the desktop
+app **Load** plays a game in the same window. Elsewhere what it saved
+can be played by a command of its own (below).
 
 ## Starting it
 
@@ -18,8 +18,9 @@ With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
 
 **As a desktop app**, which is how people get it, for Windows:
 
-    packaging/static-void/build.sh win32 x64 /abs/new/folder/unity/out static-void-windows-x64.zip
+    packaging/static-void/build.sh win32 x64 /abs/new/folder/unity/out PLAYER_WEB SERVER static-void-windows-x64.zip
 
+([packaging](../packaging/README.md) says how the other two are made, once for every game.)
 What is in that archive runs on a computer that has nothing else: no checkout of
 the engine, Node, npm or SDK. Started alone it shows the start screen.
 Started with a game's directory and what to do with it, it does that at once:
@@ -28,7 +29,7 @@ Started with a game's directory and what to do with it, it does that at once:
 
 | | |
 | --- | --- |
-| `--load` | Plays it. Not in the app yet, and the start screen says so. |
+| `--load` | Plays it. |
 | `--edit` | Edits the game itself. The files that a save changes are kept as they were. |
 | `--edit-copy` | Makes a new copy each time and edits that. |
 
@@ -43,6 +44,15 @@ game can be handed out in one folder with the program as it is:
 folder, wherever it is started from. What the command line says goes before what
 the file says, each of the two on its own. If either is missing or something is
 wrong with them, the start screen says what, and asks.
+
+**Game > Play** (F5) goes from the editor to playing the game as it was saved, and
+**Game > Edit** (Shift+F5) back. Changes that aren't saved are asked about first. **Game > Another
+game…** goes to the start screen from either. A game that was only loaded isn't open to
+edit, so from there Shift+F5 goes to the start screen too, with its folder in place.
+
+Playing a game runs its rules, a program that can do anything the user can. So the app
+asks before it does, also with `--load` or that file, once in each window for exactly
+those rules. Without a yes nothing of the game runs.
 
 Another start while it runs is another window, and **File > New window** too.
 More on it is in [packaging](../packaging/README.md).
@@ -71,7 +81,8 @@ in the start screen itself. Below are the games that were loaded or edited
 lately: a click puts the folder of one in place.
 
 - **Load** plays the game, where whoever started the host can (`load` of
-  `host.cjs`). Started as above it only edits, and says so.
+  `host.cjs`), as the desktop app does. The folder is only read, and what can't be played
+  says why. Started from a checkout as above it only edits, and says so.
 - **Edit** opens it in the editor. Unless **Change the game itself** is picked
   that is a copy, made then, and the game is only read. Otherwise what is saved
   goes into the game's own files, and the ones that change are kept as they were
@@ -88,7 +99,7 @@ backup. Taking a game off the list leaves its folder alone too.
 
 ## Playing what it saved
 
-Build the player once. It knows no game either:
+In the desktop app that is F5. As an app of the game's own, build the player once. It knows no game either:
 
     tools/build-player.sh /abs/new/player
 

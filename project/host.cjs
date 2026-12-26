@@ -25,6 +25,15 @@ const known = (games, body, {pick, load, started, at}) => ({recents: games.recen
 /** What it was started with is over. */
 const begun = about => { delete about.started; delete about.at }
 
+/** Plays the game in a directory. */
+async function play(games, path, about) {
+  const root = games.look(path)
+  // Whoever comes back from playing it goes on with that one. If it isn't open they still have to say how to edit it.
+  about.at = games.now() === undefined ? root : undefined
+  await about.load(root)
+  delete about.started
+}
+
 /** What the editor asks, by address: with GET, or with POST and a JSON object. */
 const asks = {
   GET: {
@@ -50,8 +59,7 @@ const asks = {
     // And can play a game, in the editor's place.
     '/load': async (games, {path}, about) => {
       if (!about.load) throw new ProjectError('no-player', "Games can't be loaded from here.")
-      await about.load(games.look(path))
-      begun(about)
+      await play(games, path, about)
       return {}
     },
   },
@@ -80,7 +88,9 @@ const PAGE = {
  * a browser as well. pick: asks the user for a folder, and gives its path or
  * nothing. load: plays the game in a directory. started: why the game that it was
  * started with isn't open. at: the directory that the start screen has in place.
- * {address, key, link (with app), close}. */
+ * {address, key, link (with app), load, leave, close}. load plays the game in a
+ * directory as the start screen does, or else the one that was opened last, and
+ * leave has the start screen ask again. */
 function host(games, {app, pick, load, started, at, port = 0, key = randomBytes(32).toString('hex')} = {}) {
   const about = {pick, load, started, at}, wanted = Buffer.from(key), pages = app === undefined ? {} : appFiles(app)
   const server = http.createServer(async (request, response) => {
@@ -114,6 +124,16 @@ function host(games, {app, pick, load, started, at, port = 0, key = randomBytes(
     server.once('error', reject)
     server.listen(port, '127.0.0.1', () => resolve({address: `http://127.0.0.1:${server.address().port}`, key,
       ...app !== undefined && {link: `http://127.0.0.1:${server.address().port}/#${key}`},
+      load: async (path = games.now()) => {
+        try {
+          if (path === undefined) throw new ProjectError('no-path', 'Pick a game first.')
+          await play(games, path, about)
+        } catch (error) {
+          if (games.now() === undefined) about.started = error.message
+          throw error
+        }
+      },
+      leave() { games.leave(); begun(about) },
       close: () => new Promise(done => { server.close(done); server.closeAllConnections() })}))
   })
 }
