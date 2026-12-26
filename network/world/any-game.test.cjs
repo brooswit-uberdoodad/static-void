@@ -99,6 +99,18 @@ test('what the engine refuses in a game it refuses here too', () => {
   assert.throws(() => run(gameText({...given, catalog: JSON.stringify(tiles)}).text + generic), /Invalid catalog/)
 })
 
+test('rules that lack what the engine calls are refused by name', () => {
+  const given = read(games[0].paths), rules = given.rules.toString(), {needed} = require('./stage.cjs')
+  const load = rules => run(gameText({...given, rules}).text + generic)
+  assert.throws(() => load(rules.replace('export function entityStep', 'function entityStep')), /The rules' entityStep has to be a function/)
+  assert.throws(() => load(rules.replace('initialPlayerHealth = 3', 'initialPlayerHealth = "3"')), /The rules' initialPlayerHealth has to be a number/)
+  assert.throws(() => load(rules + '\nthrow Error("not today");'), /not today/)
+  // As the types have it in a game's own build: all that index.ts reads, but for the hooks that it does without.
+  const index = fs.readFileSync(path.join(__dirname, 'index.ts'), 'utf8'), hooks = index.slice(index.indexOf('type OptionalHooks = {'), index.indexOf('const rules: typeof gameRules'))
+  const optional = [...hooks.matchAll(/^  (\w+)\?:/gm)].map(m => m[1]), used = new Set([...index.matchAll(/\brules\.(\w+)/g)].map(m => m[1]))
+  assert.deepEqual([...used].filter(name => name !== 'ts' && !optional.includes(name)).sort(), Object.keys(needed).sort())
+})
+
 test('what can\u2019t be put in front of it is said', () => {
   const given = read(games[0].paths), rules = given.rules.toString()
   assert.throws(() => gameText({...given, catalog: '{'}), /^Error: The tiles aren't JSON/)

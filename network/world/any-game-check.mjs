@@ -1,6 +1,7 @@
 // The one world server for every game, for real: puts two games in front of the
 // built bundle, publishes each into a SpacetimeDB of its own the way the desktop
-// app does, and joins each as a player's client would.
+// app does, and joins each as a player's client would. Then two whose rules
+// can't run, which have to be refused.
 //   node network/world/any-game-check.mjs BUILD OVERLAY
 // BUILD: what `STATIC_VOID_ANY_GAME=1 network/world/build.sh BUILD` made.
 // OVERLAY: what `node tools/build-network-overlay.mjs BUILD OVERLAY` made of it.
@@ -50,7 +51,12 @@ async function played(name, dir) {
             } catch (error) { reject(error) }
           }).build()
       }))
-      return {hash, frame}
+      const players = await soon('the player', new Promise((resolve, reject) => {
+        const seen = () => { const all = [...connection.db.playersInMyRoom.iter()]; if (all.length) resolve(all) }
+        connection.db.playersInMyRoom.onInsert(seen)
+        connection.subscriptionBuilder().onApplied(seen).onError(() => reject(Error('The players can\'t be seen'))).subscribe(['SELECT * FROM players_in_my_room'])
+      }))
+      return {hash, frame, health: players.map(p => p.health)}
     } finally { connection?.disconnect() }
   } catch (error) { throw Error(`${name}: ${error.message}\n${said.join('\n')}`, {cause: error}) } finally { await server.stop() }
 }
@@ -58,6 +64,15 @@ async function played(name, dir) {
 try {
   const yard = path.join(root, 'project/examples/pocket-yard'), other = path.join(scratch, 'other yard')
   fs.cpSync(yard, other, {recursive: true})
+  // Other rules than the first: what a player can take is theirs to say.
+  const rules = (dir, was, now) => {
+    const at = openProject(dir).paths.rules, text = fs.readFileSync(at, 'utf8')
+    assert(text.includes(was))
+    fs.writeFileSync(at, text.replace(was, now))
+  }
+  rules(other, 'initialPlayerHealth = 3', 'initialPlayerHealth = 7')
+  const broken = [['throws', 'export const turnMicros', 'throw Error("not today");\nexport const turnMicros', /not today/],
+    ['lacks', 'export function entityStep', 'function entityStep', /entityStep has to be a function/]]
   const change = (file, edit) => { const at = path.join(other, 'data', file), it = JSON.parse(fs.readFileSync(at)); edit(it); fs.writeFileSync(at, JSON.stringify(it, null, 2)) }
   change('world.json', world => { world.seeds = [23, 29]; world.terrain.amplitude = 5 })
   change('tiles.json', tiles => { tiles.definitions[0].rgb = 0x123456 })
@@ -70,6 +85,14 @@ try {
   assert.notEqual(a.hash, b.hash)
   const ground = ({frame}) => JSON.stringify(frame.chunks.map(({catalog, seed, roomId, ...rest}) => rest).sort((p, q) => p.cx - q.cx || p.cz - q.cz))
   assert.notEqual(ground(a), ground(b))
-  console.log('PASS one server build plays two games, each on its own ground and tiles')
+  assert.deepEqual([a.health, b.health], [[3], [7]])
+  console.log('PASS one server build plays two games, each on its own ground and tiles and by its own rules')
+  await Promise.all(broken.map(async ([name, was, now, why]) => {
+    const dir = path.join(scratch, name)
+    fs.cpSync(yard, dir, {recursive: true})
+    rules(dir, was, now)
+    await assert.rejects(played(name, dir), error => { console.log(error.message.split('\n').slice(0, 8).join('\n')); return why.test(error.message) && /Could not set up the local world/.test(error.message) })
+  }))
+  console.log('PASS rules that can\'t run are refused, and it says why')
 } finally { fs.rmSync(scratch, {recursive: true, force: true}) }
 process.exit()

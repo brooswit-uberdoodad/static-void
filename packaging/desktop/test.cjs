@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const {EventEmitter} = require('node:events')
+const {PassThrough} = require('node:stream')
 const {localServer, lanAddresses} = require('./app/server.cjs')
 const {parseServer, gamePage} = require('./app/address.cjs')
 
@@ -19,7 +20,11 @@ const {parseServer, gamePage} = require('./app/address.cjs')
       child.kill = () => setImmediate(() => { up = false; child.emit('exit', 0) })
       runs.push([path.basename(file), args])
       children.push(child)
-      if (file.includes('spacetimedb-cli')) setImmediate(() => child.emit('exit', publishCode))
+      if (file.includes('spacetimedb-cli')) {
+        child.stderr = new PassThrough()
+        if (publishCode) child.stderr.write('Uploading\n\x1b[31mError: \x1b[0mthe rules are wrong\n')
+        setImmediate(() => child.emit('close', publishCode))
+      }
       else if (early) setImmediate(() => child.emit('exit', 1))
       else if (!never) setTimeout(() => { up = true }, 5)
       return child
@@ -55,7 +60,7 @@ const {parseServer, gamePage} = require('./app/address.cjs')
   console.log('PASS solo publishes once, LAN hosting rebinds, stop')
 
   await assert.rejects(fixture({foreign: true}).server.start('127.0.0.1'), /already in use/)
-  await assert.rejects(fixture({publishCode: 1}).server.start('127.0.0.1'), /Could not set up the local world/)
+  await assert.rejects(fixture({publishCode: 1}).server.start('127.0.0.1'), /Could not set up the local world \(publish exited 1\):\nUploading\nError: the rules are wrong$/)
   await assert.rejects(fixture({early: true}).server.start('127.0.0.1'), /stopped while starting/)
   const slow = fixture({never: true})
   await assert.rejects(slow.server.start('127.0.0.1'), /did not start/)

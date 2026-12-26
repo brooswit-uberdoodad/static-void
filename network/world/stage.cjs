@@ -14,6 +14,9 @@ const {createHash} = require('node:crypto')
 const world = __dirname
 const sample = path.join(world, '../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey')
 const sources = ['index', 'survey', 'walk', 'bodies', 'skills', 'items', 'structures', 'terrain', 'land', 'horizon', 'silhouette', 'wfc', 'building', 'tower', 'pack', 'ridables', 'spawns', 'character', 'camps', 'nav', 'leaps', 'handholds', 'manners', 'mason', 'towns', 'repute', 'masonry', 'support', 'ledger', 'jobs', 'escorts', 'guards', 'outposts', 'seeking', 'grades', 'streets', 'country', 'townsfolk', 'arrow', 'impact', 'knockback', 'places', 'sweep', 'projectile', 'rules', 'game']
+// What index.ts can't do without in a game's rules. A game's own build has the types say so.
+const needed = {turnMicros: 'bigint', initialPlayerHealth: 'number', ...Object.fromEntries(
+  ['initialEntity', 'entityStep', 'counterDamage', 'validLoadout', 'selectEquipment', 'equipmentFor', 'primaryAction'].map(name => [name, 'function']))}
 const defaults = {
   rules: path.join(world, 'rules.ts'),
   world: path.join(sample, 'World.json'),
@@ -48,7 +51,9 @@ function stage(out, options = {}) {
       'export const hash=STATIC_VOID_GAME.hash;\nexport const catalog=STATIC_VOID_GAME.catalog;\n', {flag: 'wx'})
     fs.writeFileSync(path.join(src, 'worlddata.ts'), typed('world', input(o.world, 'world')) + 'export const world=STATIC_VOID_GAME.world;\n', {flag: 'wx'})
     fs.writeFileSync(path.join(src, 'game.ts'), "import type * as sample from './rules';\ndeclare const STATIC_VOID_GAME: {rules:typeof sample};\n" +
-      'export const gameRules=STATIC_VOID_GAME.rules;\n')
+      'export const gameRules=STATIC_VOID_GAME.rules;\n' +
+      `for (const [name, type] of Object.entries(${JSON.stringify(needed)})) if (typeof gameRules[name as keyof typeof sample] !== type)\n` +
+      "  throw Error(`The rules' ${name} has to be a ${type}`);\n")
     return {}
   }
   const hash = createHash('sha256').update(tiles).digest('hex')
@@ -59,7 +64,7 @@ function stage(out, options = {}) {
   return {hash}
 }
 
-module.exports = {stage, sources, defaults}
+module.exports = {stage, sources, defaults, needed}
 
 if (require.main === module) {
   const [out, ...rest] = process.argv.slice(2)
