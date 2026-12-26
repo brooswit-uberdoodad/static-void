@@ -51,7 +51,11 @@ namespace StaticVoid.Authoring
     /// writes no files; whoever has the game's directory does (project/open.cjs).
     public sealed class ProjectData
     {
-        sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved; }
+        sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved;
+            JsonText was;
+            /// As it was when it was last saved.
+            public JsonText Was => was != null && was.Text == Saved ? was : was = new JsonText(Saved);
+        }
         sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); /* Was: before it had another name. */ public ResourceRecord Record, Was; }
 
         public string Name { get; }
@@ -244,7 +248,11 @@ namespace StaticVoid.Authoring
         /// path: why the record can't be taken away or another made of it.
         /// By what the game says of its data, as project/ownership.cjs has it:
         /// what it says nothing of can only be looked at.
-        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path);
+        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path) ?? (path != null && Known(r, path) ? "This stays: nothing here can tell what goes by it." : null);
+        /// Whether a field is what the game knows a record by. Such a record can't get another one, as a save has it
+        /// (project/save.cjs), unless it has none yet, or shares it with another and so isn't known by it.
+        bool Known(ResourceRecord r, string[] path) => path.Length == 1 && r.Type.Shape == "list" && r.Type.Key != "" && path[0] == r.Type.Key && !r.Type.Many && !r.Type.Spare && r.Key != ""
+            && WasThere(r) && Records(r.Type).Count(o => o.Key == r.Key) == 1;
         /// Without a key: why there can't be another record of the kind.
         string Locked(OpenFile file, ResourceType type, string key, string[] path)
         {
@@ -467,7 +475,7 @@ namespace StaticVoid.Authoring
             if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             // With the first of a kind goes what was made for it to be in.
             int up = r.Path.Length - 1;
-            var saved = new JsonText(File(r).Saved).Root;
+            var saved = File(r).Was.Root;
             while (up > (r.Inside ? r.HomePath.Length : 0) && json.Root.At(r.Path.Take(up)).Members.Count == 1 && saved.At(r.Path.Take(up)) == null) up--;
             holder = json.Root.At(r.Path.Take(up));
             Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[up])), null);
@@ -476,7 +484,7 @@ namespace StaticVoid.Authoring
         /// code or a saved world goes by can't be seen from here.
         bool WasThere(ResourceRecord r)
         {
-            var was = new JsonText(File(r).Saved).Root.At(r.Path.Take(r.Path.Length - 1));
+            var was = File(r).Was.Root.At(r.Path.Take(r.Path.Length - 1));
             return was != null && was.Members.Any(m => (r.Type.Shape == "map" ? m.Key : r.Type.Key == "" ? null : m.Value[r.Type.Key]?.Text) == r.Key);
         }
         string FreeKey(ResourceRecord r)

@@ -175,10 +175,15 @@ static class ProjectDataCheck
         p.Set(p.Find("tile", "5"), P("height"), "3");
         That(p.Problems().Single().Text == "This is only for shape block.", "a field for another shape");
         p.Undo();
-        p.Set(p.Find("tile", "5"), P("id"), "2");
+        // What the game has a record by stays, as a save has it; that of a new one doesn't.
+        That(Refused(() => p.Set(p.Find("tile", "5"), P("id"), "2")).Contains("nothing here can tell what goes by it"), "a tile that the game has gets another number");
+        That(Form.Of(p, p.Find("tile", "5")).Single(r => r.Path[0] == "id").Locked != null && Form.Of(p, p.Find("tile", "5")).Single(r => r.Path[0] == "shape").Locked == null, "only its number is shown as fixed");
+        var newer = p.Duplicate(p.Find("tile", "5"));
+        That(Form.Of(p, newer).Single(r => r.Path[0] == "id").Locked == null, "the number of a new tile can be chosen");
+        p.Set(newer, P("id"), "2");
         That(p.Problems().Count(x => x.Text.StartsWith("Another tile")) == 2, "one number twice");
-        That(p.Problems().Any(x => x.Record.Type.Id == "plan"), "and one that is gone from under a plan");
-        p.Undo();
+        That(p.Records(p.TypeOf("tile")).Where(r => r.Key == "2").All(r => p.Locked(r, P("id")) == null), "either of two that share a number can get another");
+        while (p.Changed) p.Undo();
         p.Rules.Add(new ProjectData.Rule { Type = "tile", Look = (d, r, say) => { if (r.Key == "1") say(P("rgb"), "Too blue."); } });
         That(p.Problems().Single().Text == "Too blue.", "a rule of a game's own");
         p.Rules.Clear();
@@ -293,7 +298,8 @@ static class ProjectDataCheck
     {
         var good = cases["good"];
         string kind = cases["kind"].Text;
-        Func<ProjectData> game = () => Holding(description, kind, all, cases["document"] ?? all.Root["document"], good.Members.Select(m => m.Value), null, good.Members.Select(m => m.Key).ToArray(), cases["in"]?.Text);
+        Func<JsonText, JsonNode, ProjectData> holding = (text, its) => Holding(description, kind, text, its["document"] ?? text.Root["document"], its["good"].Members.Select(m => m.Value), null, good.Members.Select(m => m.Key).ToArray(), cases["in"]?.Text);
+        Func<ProjectData> game = () => holding(all, cases);
         // Of its own file: the others are only there to be named.
         Func<ProjectData, IEnumerable<Problem>> wrong = p => p.Problems().Where(x => x.Record.File == "t");
         var type = game().TypeOf(kind);
@@ -302,22 +308,35 @@ static class ProjectDataCheck
         Func<ProjectData, List<ResourceRecord>> those = p => p.Records(p.TypeOf(kind)).Where(r => home == null || r.HomePath.Last() == home).ToList();
         That(type.Saves && those(game()).Count == good.Members.Count, "a game with each " + kind);
         That(!wrong(game()).Any(), "a good " + kind + ": " + string.Join("; ", wrong(game()).Select(x => x.Text)));
-        foreach (var c in cases["bad"].Members.Select(m => m.Value))
+        // A game with one field of a record as a case has it. What the game has a record by can't be changed: that game was made with it.
+        Func<JsonNode, ProjectData> with = c =>
         {
             var p = game();
             // By where it is: several may have the same key.
-            var record = those(p)[good.IndexOf(c[kind].Text)];
+            int nth = good.IndexOf(c[kind].Text);
+            var record = those(p)[nth];
             string field = c["field"].Text;
+            if (field == type.Key && p.Locked(record, P(field)) != null)
+            {
+                var one = good.Members[nth].Value;
+                var text = new JsonText((c["value"] == null ? all.Remove(one, one.IndexOf(field)) : all.Replace(one[field], all.Raw(c["value"]))).On(all.Text));
+                int among = all.Root["kinds"] == null ? -1 : all.Root["kinds"].Members.FindIndex(m => m.Value == cases);
+                return holding(text, among < 0 ? text.Root : text.Root["kinds"].Members[among].Value);
+            }
             if (c["value"] == null) p.Remove(record, P(field)); else p.Set(record, P(field), all.Raw(c["value"]));
+            return p;
+        };
+        foreach (var c in cases["bad"].Members.Select(m => m.Value))
+        {
+            var p = with(c);
+            string field = c["field"].Text;
             var says = wrong(p).Where(x => c["kindOf"] == null || x.Record.Type.Id == c["kindOf"].Text).Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
             string what = c[kind].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
         }
         foreach (var c in cases["fine"]?.Members.Select(m => m.Value).ToList() ?? new List<JsonNode>())
         {
-            var p = game();
-            var record = those(p)[good.IndexOf(c[kind].Text)];
-            if (c["value"] == null) p.Remove(record, P(c["field"].Text)); else p.Set(record, P(c["field"].Text), all.Raw(c["value"]));
+            var p = with(c);
             That(!wrong(p).Any(), all.Raw(c) + " gives " + string.Join("; ", wrong(p).Select(x => string.Join("/", x.Path) + ": " + x.Text)));
         }
     }
