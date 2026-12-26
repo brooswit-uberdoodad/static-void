@@ -21,7 +21,7 @@ What uses `open.cjs` today is those three and their tests, and no more:
 | Recent games | `recents.cjs`, with nothing that shows them | the desktop app asks which game to open |
 | World server's build | `network/world/build.sh`, given the three files by name | from an opened game |
 | The game people play | its data is baked into its own Unity build | opens a directory |
-| Editor | its window works on an opened game in the checks, and there is no app of it yet ([EDITOR.md](EDITOR.md)) | an app that opens a directory |
+| Editor | opens the directory it is started with ([EDITOR.md](EDITOR.md)) | asking which directory to open |
 
 ## What makes a directory a game
 

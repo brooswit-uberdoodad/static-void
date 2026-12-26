@@ -1,0 +1,14 @@
+{
+  "name": "Brooswit.StaticVoid.EditorApp",
+  "rootNamespace": "StaticVoid.EditorApp",
+  "references": ["Brooswit.StaticVoid.Authoring", "Brooswit.StaticVoid.Runtime"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

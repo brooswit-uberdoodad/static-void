@@ -233,6 +233,8 @@ namespace StaticVoid.Authoring
                 }
                 trust = null;
                 if (a.RulesHash != null) { Trust(a); return; }
+                // Where the answer is lost, nobody knows whether it was saved.
+                if (a.Code == "lost") { Say(a.Problem, true); return; }
                 Say("Not saved. " + a.Problem, true);
                 if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(Data.Find(p.type, p.key), p.path); Say("Not saved. " + a.Problem, true); }
                 else if (a.Code == "changed") Ask("The files were changed by something else", a.Problem + " Opening the game again shows what they are now, and drops what you changed here.", "Open again", () => { Say(""); Open(); });

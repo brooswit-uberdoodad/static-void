@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Static Void Editor</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #17191c; color: #9aa1a9; font: 14px sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  p { position: fixed; left: 0; right: 0; top: 45%; margin: 0; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="editor" tabindex="-1"></canvas>
+<p id="said" role="status">Loading the editor…</p>
+<script src="Build/out.loader.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

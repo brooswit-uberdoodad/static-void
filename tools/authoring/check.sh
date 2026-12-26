@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The editor without Unity: its data and forms, and its whole window with the
-# real host, used by somebody who isn't there. On the small game and on any
-# other game's directory given, which is only read: the window works on a copy.
+# The editor without Unity: its data and forms, its whole window with the real
+# host, used by somebody who isn't there, and then its app: the same window as
+# Unity would show it, with the engine's own drawing of tiles, on a stand-in for
+# Unity (AppStubs.cs). On the small game and on any other game's directory
+# given, which is only read: they work on copies.
 # RUNS THE RULES of the games it is given, as project/check.cjs does. Needs
-# node with typescript, and Unity's own Mono (UNITY_DATA) or another in MCS and
+# node with typescript, python3, and Unity's own Mono (UNITY_DATA) or another in MCS and
 # MONO. PAGES: a folder for what the window looked like (see picture.py).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -12,9 +14,15 @@ mono=${MONO:-"${UNITY_DATA:-}/MonoBleedingEdge/bin/mono"}
 out=$(mktemp -d)
 trap 'rm -r "$out"' EXIT
 authoring=Packages/com.brooswit.staticvoid/Authoring
+. tools/world/runtime-files.sh
+mkdir "$out/runtime"
+python3 tools/authoring/older.py "$out/runtime" $(printf 'Packages/com.brooswit.staticvoid/Runtime/%s.cs ' "${runtimeFiles[@]}")
+# What Unity fills in, or the engine's own files leave unused, is no fault here.
+$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/app.exe" tools/authoring/{AppCheck,AppStubs,EditorPage}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.editor/App/*.cs "$out"/runtime/*.cs & app=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/data.exe" tools/authoring/ProjectDataCheck.cs $authoring/*.cs &
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/window.exe" tools/authoring/EditorCheck.cs tools/authoring/EditorPage.cs $authoring/*.cs
 wait $!
+wait $app
 
 data() {
   node -e 'process.stdout.write(JSON.stringify(require("./project/open.cjs").openProject(process.argv[1])))' "$1" > "$2/game.json" &&
@@ -29,6 +37,7 @@ for game in project/examples/pocket-yard "$@"; do
   mkdir "$out/$n"
   data "$game" "$out/$n" > "$out/$n.data" 2>&1 & jobs+=("$! $n.data")
   "$mono" --debug "$out/window.exe" "$game" "$out/copy $n" "$pages" > "$out/$n.window" 2>&1 & jobs+=("$! $n.window")
+  "$mono" --debug "$out/app.exe" "$game" "$out/app copy $n" "$pages" > "$out/$n.app" 2>&1 & jobs+=("$! $n.app")
 done
 for job in "${jobs[@]}"; do
   wait "${job% *}" || failed=1
