@@ -110,6 +110,7 @@ static class EditorCheck
             Sounds(link, game);
             Items(link, game);
             Worlds(link, game);
+            Camps(link, game);
             Buildings(link, game);
             Studies(link, game);
             Units(link, game);
@@ -1050,6 +1051,86 @@ static class EditorCheck
         p.Hit(EditorKey.Save); Wait(p);
         p.Press("Save anyway"); Wait(p);
         That(p.Sees("Saved *") && Now(link, file).Split('\n').Except(was.Split('\n')).Single().Contains(further), "it is saved: " + p.All());
+    }
+
+    /// A first camp, in a game that has none, and a first creature that an item can call.
+    static void Camps(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var camp = e.Data.TypeOf("camp");
+        var all = e.Data.Records(camp);
+        Action save = () => { p.Hit(EditorKey.Save); Wait(p); if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); } };
+        if (all.Count > 0 || !e.Data.CanMake(camp)) return;
+        string file = e.Data.Records(e.Data.TypeOf("world-settings"))[0].File, was = Now(link, file);
+        p.Press(camp.Label);
+        p.Press("New camp", 1); Wait(p);
+        var form = p.Find("Stands on");
+        // It stands where one can, and only who comes is left to say, and what they hold in a game without items.
+        bool unarmed = !e.Data.Records(e.Data.TypeOf("item")).Any();
+        Same(string.Join(" ", e.Data.Problems().Select(x => string.Join("/", x.Path))), "wave/0/creature" + (unarmed ? " wave/0/equipment" : ""), "what a new camp has yet to be told");
+        That(Of(e, "every") == "60" && Of(e, "cap") == "4", "how often and how many, to begin with");
+        Picture(p, game, "21-new-camp");
+        p.Reach("Who comes (1)", form); p.Press("#1", 1); Wait(p);
+        Picture(p, game, "21-wave");
+        Action<string> creature = name => { var at = p.Reach("Creature", form); p.Press(at.X + 200, at.Y + at.H / 2); p.Type(name); Wait(p); };
+        creature("Wolf");
+        That(p.Sees("This must be small letters*"), "not that: " + p.All());
+        creature("wolf"); p.Hit(EditorKey.Enter); Wait(p);
+        if (unarmed) { var at = p.Reach("Holds", form); p.Press(at.X + 200, at.Y + at.H / 2); p.Type("claws"); p.Hit(EditorKey.Enter); Wait(p); }
+        Same(Of(e, "wave", "0", "creature") + " " + e.Data.Problems().Count(), "wolf 0", "who comes");
+        save();
+        if (!p.Sees("Saved *"))
+        {
+            // Nobody can fight in a game whose rules have nothing for it: the server says so, and nothing is written.
+            That(p.Sees("*Camp new-camp: wolf needs the game's sweepHit, or equipment that shoots*"), "why not: " + p.All());
+            Same(Now(link, file), was, "the file is as it was");
+            Picture(p, game, "21-camp-refused");
+            return;
+        }
+        var root = new JsonText(Now(link, file)).Root;
+        Same(root["camps"].Members.Count + root["camps"].Members[0].Value["wave"].Members[0].Value["creature"].Text, "1wolf", "in the file");
+        // Nothing that was there is gone or moved.
+        string[] had = was.Split('\n'), has = Now(link, file).Split('\n');
+        That(had.Except(has).Count() <= 1, "the rest stays: " + string.Join("\n", had.Except(has)));
+
+        // Another stands elsewhere, and of the structures only those are offered that one can stand on.
+        p.Press("New camp"); Wait(p);
+        string first = root["camps"].Members[0].Value["structure"].Text, second = Of(e, "structure");
+        That(second != first, "not on the same");
+        p.Reach("Stands on", form); p.Press(p.Beside("Stands on")[0]); Wait(p);
+        That(p.Sees("clearing-b (*") && p.Sees("lodge (*") && !p.Sees("tree (*"), "where one can stand: " + p.All());
+        Picture(p, game, "21-structures");
+        p.Press(first + " (*"); Wait(p);
+        That(p.Sees("Another camp stands on the same structure."), "one camp to a structure: " + p.All());
+        p.Press("Undo"); Wait(p);
+        p.Reach("#1", form); if (!p.Sees("How many")) { p.Press("#1", p.Every("#1").Count - 1); Wait(p); }
+        creature("raider"); p.Hit(EditorKey.Enter); Wait(p);
+        p.Reach("+ Fights", form); p.Press("+ Fights"); Wait(p);
+        p.Reach("Fights (0)", form); p.Press("+ Add"); Wait(p);
+        Same(Of(e, "enemies", "0"), "new-camp", "whom it fights: the other, not itself");
+        Picture(p, game, "21-enemies");
+
+        // It has to come within what it stands on. That only the server says, and nothing is written.
+        was = Now(link, file);
+        e.Data.Set(e.Record, new[] { "muster", "0", "x" }, "12"); Wait(p);
+        save();
+        That(p.Sees("*new-camp2 has a muster cell outside its structure*") && Now(link, file) == was, "what the server says: " + p.All());
+        p.Press("Undo"); Wait(p);
+        save();
+        That(p.Sees("Saved *"), "two camps: " + p.All());
+
+        Same(new JsonText(Now(link, file)).Root["camps"].Members[1].Value["enemies"].Members[0].Value.Text, "new-camp", "and is so in the file");
+
+        // Whom an item can call.
+        p.Press("Called creature"); p.Press("New called creature", 1); Wait(p);
+        Same(e.Record.Key, "new-called-creature", "a first one");
+        creature("bear"); p.Hit(EditorKey.Enter); Wait(p);
+        p.Press("+ Stays where it was put"); Wait(p);
+        Picture(p, game, "21-called-creature");
+        save();
+        var called = new JsonText(Now(link, file)).Root["callings"].Members.Single().Value;
+        Same(p.Sees("Saved *") + " " + called["creature"].Text, "True bear", "in the file: " + p.All());
     }
 
     /// The pieces of towns: what a tileset says of them, one of them drawn, and a way up.
