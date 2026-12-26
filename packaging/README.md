@@ -68,6 +68,10 @@ Each window has a process of its own for a game's files and can reach nothing
 but that. What the editor remembers is in `.static-void` in the user's home, or
 where `STATIC_VOID_HOME` says, so a clean start is a new folder there.
 
+To hand out a game with it, put the game's directory beside the program, and
+`static-void.start.json` too ([how it starts](../project/EDITOR.md#starting-it)).
+The program isn't built again for that.
+
 `node packaging/static-void/test.cjs`, with typescript as the server's tests need it,
 lays the app out in a folder with spaces and changes copies of the engine's small
 game through it, without Electron. The windows, the menu, the folder window and

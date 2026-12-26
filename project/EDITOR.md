@@ -21,11 +21,28 @@ With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
     packaging/static-void/build.sh win32 x64 /abs/new/folder/unity/out static-void-windows-x64.zip
 
 What is in that archive runs on a computer that has nothing else: no checkout of
-the engine, Node, npm or SDK. Started alone it shows the start screen. A
-directory after its name is opened at once to edit, the game itself and not a
-copy:
+the engine, Node, npm or SDK. Started alone it shows the start screen.
+Started with a game's directory and what to do with it, it does that at once:
 
-    "Static Void.exe" "C:\My Games\pocket yard"
+    "Static Void.exe" "C:\My Games\pocket yard" --edit
+
+| | |
+| --- | --- |
+| `--load` | Plays it. Not in the app yet, and the start screen says so. |
+| `--edit` | Edits the game itself. The files that a save changes are kept as they were. |
+| `--edit-copy` | Makes a new copy each time and edits that. |
+
+With a directory alone the start screen has it in place and asks what to do.
+
+A file named `static-void.start.json` beside the program says the same, so a
+game can be handed out in one folder with the program as it is:
+
+    {"directory": "my game", "mode": "load"}
+
+`mode` is `load`, `edit` or `edit-copy`. The directory counts from the program's
+folder, wherever it is started from. What the command line says goes before what
+the file says, each of the two on its own. If either is missing or something is
+wrong with them, the start screen says what, and asks.
 
 Another start while it runs is another window, and **File > New window** too.
 More on it is in [packaging](../packaging/README.md).
