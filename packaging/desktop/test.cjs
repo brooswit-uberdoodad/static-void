@@ -4,7 +4,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const {EventEmitter} = require('node:events')
-const vm = require('node:vm')
 const {localServer, lanAddresses} = require('./app/server.cjs')
 const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.cjs')
 
@@ -82,7 +81,7 @@ const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.
   console.log('PASS LAN addresses, join address parsing, pages the WebGL bridge accepts')
 
   // Telemetry: nothing of it unless whoever starts the app asks, and then its one address.
-  const {forPage} = require('../../telemetry/settings.cjs')
+  const vm = require('node:vm'), {forPage} = require('./app/telemetry.cjs')
   const before = "default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' blob: data: ws://127.0.0.1:3000 http://127.0.0.1:3000"
   const to = 'http://127.0.0.1:4318/v1/metrics', game = '127.0.0.1:3000'
   for (const env of [{}, {STATIC_VOID_TELEMETRY: 'off'}, {STATIC_VOID_TELEMETRY: 'personal', STATIC_VOID_TELEMETRY_ENDPOINT: 'https://collector.example.com/v1/metrics'}]) {
@@ -108,8 +107,6 @@ const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.
   assert.equal(exposed(page, argv).staticVoidTelemetry, on.text)
   assert.deepEqual(Object.keys(exposed(page, argv, false)), [])
   assert.deepEqual(Object.keys(exposed('staticvoid://app/menu.html', argv)), ['staticVoidDesktop'])
-  const main = fs.readFileSync(path.join(__dirname, 'app/main.cjs'), 'utf8'), build = fs.readFileSync(path.join(__dirname, 'build.sh'), 'utf8')
-  for (const [, file] of main.matchAll(/require\('\.\/(.+?)'\)/g)) assert(build.includes(file), file + ' is in the app')
   console.log('PASS telemetry: off changes nothing the page may reach; on adds one exact address, and only the game page hears of it')
   fs.rmSync(tmp, {recursive: true, force: true})
 })().catch(error => { console.error(error); process.exit(1) })

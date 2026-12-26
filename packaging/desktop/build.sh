@@ -48,8 +48,7 @@ fetch() { # ARCH DIR: unpack SpacetimeDB for this platform into DIR
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 app=$work/app
 mkdir -p "$app"
-cp "$here"/app/{main.cjs,preload.cjs,server.cjs,address.cjs,menu.html,menu.js,menu.css} "$app/"
-cp "$here/../../telemetry/settings.cjs" "$app/telemetry.cjs"
+cp "$here"/app/{main.cjs,preload.cjs,server.cjs,address.cjs,telemetry.cjs,menu.html,menu.js,menu.css} "$app/"
 cp -R "$web/game" "$app/web"
 cp "$module" "$app/module.js"
 node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({name: "static-void-game", productName: process.argv[2],

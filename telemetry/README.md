@@ -51,7 +51,8 @@ reach your local network, and Safari doesn't let an https page do it at all.
 If any of it is missing or unclear, telemetry stays off and the log says why.
 A game's files and a page's address can't turn it on. A client is refused the
 provider's own address, so no key is ever needed in one. The rules are written
-twice, in `Telemetry.cs` and `settings.cjs`, and `cases.json` holds both to them.
+twice, in `Telemetry.cs` and the desktop app's `telemetry.cjs` (which `settings.cjs`
+hands on), and `cases.json` holds both to them.
 
 ## What is measured
 
@@ -103,9 +104,23 @@ await probes.stop()
 
 `mount` is opening a game's directory, `load` reading its records, `validate`
 the engine's check, `save` writing an edit, `preview` until it can be seen in
-the game. The editor itself doesn't call any of them yet;
-`node telemetry/editor.cjs --trust-rules DIRECTORY…` times the first three. Another
-`IProbeSink` in `Probes.Sink` takes the figures anywhere else.
+the game. `node telemetry/editor.cjs --trust-rules DIRECTORY…` times the first
+three. Another `IProbeSink` in `Probes.Sink` takes the figures anywhere else.
+
+For the process that gives the editor its games, `editing.cjs` does it all:
+
+```js
+const its = editing({version})                 // off: each of these gives back what it is given
+const trusts = its.asks(askTheUser)            // what the user takes to answer isn't loading
+const load = its.load(playsAGame), all = its.games(games())
+await host(all, {load, pick, started, at})
+await its.stop()                               // as its window closes, a second at most
+```
+
+There `mount` is Open with the game's files read, `load` reading an open game
+again, `save` a save with the engine's check in it, and `preview` until Load has
+the game up. `needs` lists the files that an app has to have in it for this. The
+Static Void app doesn't call it yet.
 
 ## Limits
 
@@ -159,6 +174,7 @@ account's owner:
 ```sh
 node telemetry/check.cjs                                  # the rules, cleaning, limits, off and outages, and the engine's side of each
 node telemetry/editor.cjs --trust-rules DIRECTORY…        # the editor's timings on real games (runs their rules)
+node telemetry/editing.test.cjs                           # a copy opened, edited, saved and loaded, off and on (needs typescript)
 node telemetry/workload.cjs --rules F --world F --catalog F   # a walk through a game's first town, off and on in turn
 ```
 
@@ -181,5 +197,7 @@ no Unity: these are the hooks and the engine's own C#, **not a player's frame ra
 
 On the same day the reviewer built it for WebGL with Unity 6000.3.30f1, and read
 a real SpacetimeDB 2.8.3 with `--scrape`: one join and eight heartbeats, counted
-exactly. Not run yet: a real client playing with telemetry on, a desktop build
-with this in it, and anything on LaunchDarkly's side.
+exactly. The WebGL build in Electron on Linux sent nothing when off, and three
+batches when local, in an older scene that joins no world. Not run yet: a real
+client that joins with telemetry on, the packaged desktop app, and anything on
+LaunchDarkly's side.

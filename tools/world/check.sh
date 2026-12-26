@@ -25,6 +25,9 @@ node network/world/names.test.cjs
 # A game as a directory: found, listed and checked, whichever game it is.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node packaging/static-void/test.cjs
+# A game's own desktop app starts with what is in its folder, whichever way it was put together.
+node packaging/desktop/test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node packaging/desktop/layout.test.cjs
 # The editor's data and forms: a tile of that game changed, saved in a copy, opened again and checked.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" tools/authoring/check.sh
 # Items and weapon kits, with the duplication test.
@@ -253,6 +256,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 # Performance telemetry: off, its rules, cleaning and limits, the engine's side of them, and the editor's timings on a real game.
 node telemetry/check.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node telemetry/editor.cjs --rounds 2 --trust-rules project/examples/pocket-yard
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node telemetry/editing.test.cjs
 # What a stroke of gathering is for: the client's pick is the server's, on the rule's own cases and on strokes in a real room.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/AimCheck.exe" \
   tools/world/AimCheck.cs "$rt/StaticVoidAim.cs" "$rt/StaticVoidWalk.cs"

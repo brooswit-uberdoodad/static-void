@@ -42,7 +42,9 @@ The game's page can reach its server and nothing else. Started with
 [telemetry](../telemetry/README.md) turned on, it can also reach that one address.
 
 `node packaging/desktop/test.cjs` checks the server runner, the join addresses
-and what the page may reach, without Electron or SpacetimeDB.
+and what the page may reach, without Electron or SpacetimeDB. `layout.test.cjs`
+starts the app from its own folder alone, as `build.sh` and
+[project/play.cjs](../project/play.cjs) put it together.
 
 ## Static Void itself
 

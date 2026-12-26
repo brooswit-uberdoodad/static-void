@@ -6,7 +6,7 @@ const path = require('node:path')
 const fs = require('node:fs/promises')
 const {localServer, lanAddresses} = require('./server.cjs')
 const {DEFAULT_PORT, parseServer, gamePage, mayReach, contentPolicy} = require('./address.cjs')
-// Off unless whoever starts the app asks for it (telemetry/README.md; build.sh copies it here).
+// Off unless whoever starts the app asks for it (telemetry/README.md).
 const telemetry = require('./telemetry.cjs').forPage()
 if (telemetry.refused && telemetry.refused !== 'off') console.warn(`Telemetry stays off: ${telemetry.refused}.`)
 
