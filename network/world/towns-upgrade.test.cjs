@@ -234,6 +234,38 @@ keeps('new buildings before the rest', ({towns}) => trades(towns), now => {
   done.push(`both new buildings fit in ${both} of ${cuts} towns stopped anywhere`)
 }
 
+// And where there isn't room for it all: what the order before still had to come is not crowded out
+// by what is new, as long as the game says so (keeps), and a town laid out before it did keeps its plan.
+{
+  const {out, towns} = build(({towns}) => {
+    towns.buildings.keep = {structure: 'hall', needs: ['barracks']}
+    towns.former = [['hall', 'farm', 'barracks', 'farm', 'ring', 'ring', 'keep']]
+    towns.order = ['hall', 'farm', ...Array(9).fill('farm'), 'barracks', 'ring', 'keep']
+  }), {planTown, checkTowns} = require(out + '/check/towns.js')
+  const names = p => p.works.map(w => w.name), text = p => JSON.stringify(p.works), by = {wood: {x: -40, z: 30}, gold: {x: 160, z: 40}}
+  const kept = {...towns, keeps: 1}, last = [...towns.order, 'farm', 'farm', 'keep'], next = {...towns, former: [...towns.former, towns.order], order: last}
+  let stops = 0, crowded = 0
+  for (let seed = 1; seed <= 12; seed++) {
+    const front = seed & 3, first = planTown({...towns, order: towns.former[0], former: undefined}, seed, front, by).works
+    for (let until = 1; until <= first.length; until++) {
+      const past = [{order: 0, until}], plain = planTown(towns, seed, front, by, past), plan = planTown(kept, seed, front, by, past)
+      assert.deepEqual(plan.works.slice(0, until), first.slice(0, until), 'what it had lies where it did')
+      assert.ok(names(plan).includes('keep'), `seed ${seed} after ${until}: it still has its keep`)
+      stops++; if (!names(plain).includes('keep')) crowded++
+      // The version after: whoever was laid out without this goes on without, whoever had it has the same ground.
+      const had = Math.min(until + 6, plan.works.length), then = [...past, {order: 1, until: had}]
+      assert.equal(text({works: planTown({...next, keeps: 2}, seed, front, by, then).works.slice(0, had)}), text({works: plain.works.slice(0, had)}), 'laid out before keeps')
+      const again = planTown({...next, keeps: 1}, seed, front, by, then)
+      assert.equal(text({works: again.works.slice(0, had)}), text({works: plan.works.slice(0, had)}), 'laid out with keeps')
+      assert.ok(names(again).includes('keep'));
+    }
+  }
+  assert.ok(crowded > stops / 10, `it does get crowded: ${crowded} of ${stops}`)
+  const shapes = require(out + '/check/survey.js').shapeOf
+  for (const n of [0, 2, 1.5]) assert.throws(() => checkTowns({...towns, keeps: n}, () => true, shapes, () => true), /keeps must be the number of an order/)
+  done.push(`${crowded} of ${stops} crowded towns keep room for what they still had to build`)
+}
+
 // A kind of people the game no longer has goes; the rest stay.
 {
   const now = publish(({towns}) => { for (const t of towns.towns) t.units = t.units.filter(u => !u.creature.endsWith('-archer')) })

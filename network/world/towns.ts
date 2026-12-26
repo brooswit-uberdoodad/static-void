@@ -183,6 +183,9 @@ export interface TownsDef {
   buildings: Record<string, TownBuilding>;
   order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
   former?: string[][];   // orders the game had before, oldest first; add the last one here when it changes, and never take one out
+  /** From this order on, counted through `former` with `order` last, a standing town sets ground aside for what its
+   * order before still had to come, before it lays out anything new. Orders before it are laid without, as they were. */
+  keeps?: number;
   /** Frozen placement/furnishing contracts for towns from the levelled-town era.
    * Keys are current structure names, values are retained aliases in structures.
    * These are layouts only, not separate voxel model assets. Never repurpose them. */
@@ -573,6 +576,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!Array.isArray(old) || old[0] !== def.hall) fail('a former order must begin with the hall');
     for (const n of old) if (n !== 'ring' && !buildings[n]) fail('a former order names a missing building ' + n);
   }
+  if (def.keeps !== undefined && !whole(def.keeps, 1, def.former?.length ?? 0)) fail('keeps must be the number of an order that has one before it');
   if (def.ring) {
     for (const s of [def.ring.gate, def.ring.corner, ...def.ring.runs]) if (!def.structures[s]) fail('ring names a missing structure ' + s);
     const corner = def.structures[def.ring.corner];
@@ -1033,18 +1037,20 @@ export function turned(x: number, z: number, w: number, d: number, turns: number
 /** by: where its wood and gold come from, in the town's own cells. past: the
  * former orders a town was laid out by before the game had this one. What it
  * had by then lies where it did, and what the order has that the town lacks
- * comes next, on ground that is still free. */
+ * comes next, on ground that is still free (and see TownsDef keeps). */
 export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<Resource, Cell>> = {}, past: Stage[] = []): TownPlan {
-  const stages = [...past.map(p => ({order: def.former![p.order], until: p.until})), {order: def.order, until: Infinity}];
+  const keeps = (order: number) => order >= (def.keeps ?? Infinity);
+  const stages = [...past.map(p => ({order: def.former![p.order], until: p.until, keeps: keeps(p.order)})),
+    {order: def.order, until: Infinity, keeps: keeps(def.former?.length ?? 0)}];
   for (let roll = 0; roll < 64; roll++) {
-    const on = mix(seed, roll, front, 0x7436), first = draw(def, on, front, roll > 48, by, [{order: stages[0].order, until: Infinity}]);
+    const on = mix(seed, roll, front, 0x7436), first = draw(def, on, front, roll > 48, by, [{order: stages[0].order, until: Infinity, keeps: false}]);
     if (first) return past.length ? draw(def, on, front, roll > 48, by, stages)! : first;
   }
   throw new RangeError('World pack towns: no room for every building in ' + def.size + ' by ' + def.size + ' tiles');
 }
 
 function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<Resource, Cell>>,
-    stages: {order: string[], until: number}[]): TownPlan | undefined {
+    stages: {order: string[], until: number, keeps: boolean}[]): TownPlan | undefined {
   const n = def.size, tile = Object.values(def.tilesets)[0].tileSize, r = dice(seed, 3);
   const at = (x: number, z: number) => z * n + x;
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
@@ -1188,11 +1194,13 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
     const gate = [...gates].sort((a, b) => off(a.out) - off(b.out))[0], edge = (v: number) => Math.max(0, Math.min(n - 1, Math.floor(v / tile)));
     return gate ? {x: gate.tx, z: gate.tz} : {x: edge(from.x), z: edge(from.z)};
   };
-  const settle = (name: string): boolean => {
+  type Lot = {tx: number, tz: number, turns: number, door: number, score: number};
+  const kept = new Map<string, Lot[]>(); // ground set aside
+  /** Puts a building up on the best lot there is, or on the one kept for it. keep: only sets that ground aside, and the way to its door. */
+  const settle = (name: string, keep = false): boolean => {
     const b = def.buildings[name], p = def.structures[b.structure], first = !road.size, near = wish(b);
-    type Lot = {tx: number, tz: number, turns: number, door: number, score: number};
-    const lots: Lot[] = [];
-    for (let turns = 0; turns < 4; turns++) {
+    const own = keep ? undefined : kept.get(name)?.shift(), lots: Lot[] = own ? [own] : [];
+    for (let turns = 0; turns < 4 && !own; turns++) {
       const {w, d} = plot(b.structure, turns);
       // The hall looks to the main gate.
       if (first && side(2, turns) !== front) continue;
@@ -1214,12 +1222,15 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
       const path = first ? [at(ex, ez)] : wayFrom(ex, ez, shut);
       if (!path) continue;
       // Both gates must still have their way to the road.
-      const kept = new Set(path);
-      if (gates.some(g => !kept.has(at(g.tx, g.tz)) && !open(g.tx, g.tz, at(ex, ez), shut))) continue;
-      layRoad(path, {tile: at(ex, ez), side: (s + 2) & 3});
+      const way = new Set(path);
+      if (gates.some(g => !way.has(at(g.tx, g.tz)) && !open(g.tx, g.tz, at(ex, ez), shut))) continue;
+      if (keep) {
+        kept.set(name, [...kept.get(name) ?? [], lot]);
+        for (const t of path) grid[t] ||= YARD;
+      } else layRoad(path, {tile: at(ex, ez), side: (s + 2) & 3});
       for (let x = lot.tx - 1; x <= lot.tx + w; x++) for (let z = lot.tz - 1; z <= lot.tz + d; z++) if (inside(x, z))
         grid[at(x, z)] = shut(x, z) ? SHUT : grid[at(x, z)] || YARD;
-      works.push({kind: 'building', name, structure: b.structure, seed: seedOf(), tx: lot.tx, tz: lot.tz, turns: lot.turns,
+      if (!keep) works.push({kind: 'building', name, structure: b.structure, seed: seedOf(), tx: lot.tx, tz: lot.tz, turns: lot.turns,
         door: lot.door, front: {x: ex * tile + tile / 2, z: ez * tile + tile / 2}});
       return true;
     }
@@ -1250,8 +1261,18 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
     works.push(w);
   };
   const done: string[] = [];
-  for (const [k, {order, until}] of stages.entries()) {
-    const had = [...done], todo = order.filter(name => { const i = had.indexOf(name); if (i >= 0) had.splice(i, 1); return i < 0; });
+  const lacking = (order: string[]) => { const had = [...done]; return order.filter(name => { const i = had.indexOf(name); if (i >= 0) had.splice(i, 1); return i < 0; }); };
+  for (const [k, {order, until, keeps}] of stages.entries()) {
+    const todo = lacking(order);
+    if (keeps && k) {
+      const left = [...todo], take = (name: string) => { const i = left.indexOf(name); if (i >= 0) left.splice(i, 1); return i >= 0; };
+      const has = [...kept].flatMap(([name, lots]) => lots.map(() => name)); // since an order before
+      for (const name of lacking(stages[k - 1].order)) {
+        const i = has.indexOf(name);
+        if (i >= 0) has.splice(i, 1);
+        else if (name !== 'ring' && take(name)) settle(name, true);
+      }
+    }
     for (const name of todo) {
       if (works.length >= until) break;
       if (name === 'ring') wall();
