@@ -2887,14 +2887,19 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
 - For another building's shelf it has to be carried. It lies where it was made (`bound:WORK`, with the
   building it is for in `slot`) until a worker with free hands comes in for it, and is in their hands
   (`load:KEY`) until they stand inside the other building. Until then nobody is fitted out with it and no
-  shop has it, but it counts as there for what is still to be made. The next fetched is one that somebody
-  could take up a job with right away. One worker takes up to three pieces for the same building.
+  shop has it, but it counts as there for what is still to be made. The next fetched is one that
+  somebody can't take up a job there without, and could right away with what else lies there or waits, or that
+  somebody there has to have. As many are waited for as a set takes, over what is there or in somebody's hands. What a
+  job may be taken without (`least`) is not waited for. Half of the
+  workers at most see to those. One takes up to three pieces for the same building, what is waited for there first,
+  however long the rest has lain. What nobody waits for goes
+  three at a time while there is anything to build, with an eighth of them at most, and the rest once there isn't.
 - What is over on one shelf goes the same way to a building with none of it, once somebody there is short
   of one or could take up the job it is for.
 - Called away, they bring it later. Where they fall it lies on the ground, as what they had on does, and custodians
   or anybody else may pick it up. With the building it is for gone, it is for the next with a use for it. With the one it
   lies in down, it waits there until that is mended, and nobody is sent into ruins for it.
-- A room saved before keeps all that is on its shelves, where it is. `towns-carried.test.cjs` does all of this.
+- A room saved before keeps all that is on its shelves, where it is. `towns-carried.test.cjs` does all of this, and `towns-waited.test.cjs` what is waited for.
 - A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
   fiber and dig; a job whose gear nobody has made waits.
 
