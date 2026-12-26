@@ -14,6 +14,17 @@ out the optional `encounterRequest` and `nextEntity`. Its cells
 are world cells `{x,z}`, and `Ground.walkable(x,z)` answers collision from the
 chunks loaded around the room's players.
 
+`STATIC_VOID_ANY_GAME=1 network/world/build.sh OUT` builds the server once for
+every game instead. `any-game.cjs` makes a text of a game's rules, world and
+tiles; in front of that build's `dist/bundle.js` it is the module that the game's
+own build would be, tables and client included. That takes typescript alone, so
+a game can be loaded on a computer that can't build a server. The rules have to
+be one file for it, and are not type checked there, so the module refuses to
+load, by name, rules that lack what the server calls. SpacetimeDB is what runs
+them. `any-game-check.mjs` plays two games on such a build, each in a server of
+its own and by its own rules, and has two with rules that can't run refused
+(`.github/workflows/any-game.yml` runs it on GitHub's machines).
+
 * Joining adds a `player` row at the origin with the game's starting health.
   The first player to host a room places a fresh creature from
   `initialEntity`. Moves refuse the creature's cell and are refused while
