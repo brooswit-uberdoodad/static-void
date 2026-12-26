@@ -52,7 +52,7 @@ function player(worlds, trusts, tools = {}) {
       if (now !== mine) throw Error('It was stopped.')
       mine.server = localServer({bin: path.join(__dirname, 'spacetime'), module, worlds, database: 'game', ...tools})
       try { await mine.server.start('127.0.0.1', port) } catch (error) {
-        throw Error(error.message === 'The local server stopped while starting' ? 'Its world can’t be opened. It may be playing in another window: a game plays in one window at a time.' : error.message)
+        throw Error(error.stopped ? `Its world can’t be opened. It may be playing in another window: a game plays in one window at a time.\n\n${error.message}` : error.message)
       }
       return {port, database: 'game', folder: work}
     } catch (error) {

@@ -87,10 +87,14 @@ async function start(exe, line = '', {cwd = profile} = {}) {
     },
     /** The page that plays a game, once the player is in its world. */
     async player() {
-      const it = await page(await until('a window that plays', async () => (await app.all()).find(t => t.url.startsWith('staticvoid://app/index.html')), 120).catch(async error => {
-        const now = (await app.pages())[0]
-        throw Error(`${error.message}: ${now && JSON.stringify((await (await page(now)).ask('GET', '/recents')).body)}\n${said}`)
-      }))
+      const target = await until('a window that plays', async () => {
+        const all = await app.all(), plays = all.find(t => t.url.startsWith('staticvoid://app/index.html')), asks = all.find(t => t.url.startsWith('http://127.0.0.1:'))
+        if (plays || !asks) return plays
+        const start = await page(asks), problem = await start.run('window.loadSaid') ?? (await start.ask('GET', '/recents')).body.started
+        return problem && {problem}
+      }, 120).catch(error => { throw Error(`${error.message}\n${said}`) })
+      if (target.problem) throw Error(`It isn't played: ${target.problem}\n${said}`)
+      const it = await page(target)
       await until('the world', () => it.run('window.played ? played.health && played.chunks || played.problem : document.getElementById("unity-loading-bar")?.style.display === "none"'), 180)
         .catch(async error => { throw Error(`${error.message}: ${await it.run('document.body.innerText')}\n${said}`) })
       return it
@@ -111,7 +115,7 @@ async function start(exe, line = '', {cwd = profile} = {}) {
 }
 
 /** What Load in the start screen does. The page is gone once it plays. */
-const load = (it, dir) => it.run(`void fetch('/load', {method: 'POST', headers: {'x-static-void-key': location.hash.slice(1)}, body: ${JSON.stringify(JSON.stringify({path: dir}))}})`)
+const load = (it, dir) => it.run(`void fetch('/load', {method: 'POST', headers: {'x-static-void-key': location.hash.slice(1)}, body: ${JSON.stringify(JSON.stringify({path: dir}))}}).then(r => r.json()).then(b => { window.loadSaid = b.problem })`)
 /** Looks at a page that plays: the game's own tiles, on ground that is made of them, by its own rules. */
 async function plays(it, dir, health = 3) {
   assert.equal(await it.run("fetch('project/tiles.json').then(r => r.text())"), fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'))
