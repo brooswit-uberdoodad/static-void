@@ -79,9 +79,21 @@ namespace StaticVoid.Authoring
                 else if (closed) Close();
             };
         }
-        void PickKind() => PickFrom("What to show", Data.Types.Where(t => Data.Records(t).Count > 0).OrderByDescending(t => t.Saves).ToList(), t => t.Label,
-            t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => Data.Types.Where(t => Data.Records(t).Count > 0 && t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
-            t => t == kind, t => { kind = t; words = ""; list.At = 0; });
+        /// One of a few that only one can have: the free ones first, then who has the
+        /// others. One that nothing here can change isn't to be picked; another
+        /// record's can be, for two to trade.
+        void PickFree(FormRow row)
+        {
+            var f = row.Field;
+            var others = Data.Others(Record);
+            Func<string, ProjectData.Holder> who = o => others.OrderByDescending(h => h.Held).FirstOrDefault(h => h.Value == o);
+            var all = f.Options.OrderBy(o => who(o) == null ? 0 : who(o).Held ? 2 : 1).ToList();
+            PickFrom(row.Label, all, f.Say, o => who(o)?.By ?? "", o => null, t => all.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(o => !ProjectData.Alike(f.Say(o), t.Trim())).ToList(),
+                o => ProjectData.Alike(o, row.Value.Text), o => Change(row.Path, JsonText.Quote(o)), o => who(o)?.Held == true ? Data.Alike(Record, others, who(o)) : null);
+        }
+        void PickKind() => PickFrom("What to show", ToShow().OrderByDescending(t => t.Saves).ToList(), t => t.Label,
+            t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => ToShow().Where(t => t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
+            t => t == kind, Show);
 
         /// Another file of the game for a field that names one: by its own name, beside the folder it is in.
         void PickAsset(FormRow row)
@@ -110,7 +122,7 @@ namespace StaticVoid.Authoring
 
         void PickColour(FormRow row, Box from)
         {
-            int rgb = row.Value != null && row.Value.TryNumber(out double was) ? (int)was : 0x808080;
+            int rgb = Colour(row.Value) ?? 0x808080;
             Hsv(rgb, out float hue, out float sat, out float val);
             var path = row.Path;
             var used = Data.Records(Record.Type).SelectMany(r => Colours(r.Node)).GroupBy(c => c).OrderByDescending(g => g.Count()).Take(20).Select(g => g.Key).ToList();
@@ -137,7 +149,7 @@ namespace StaticVoid.Authoring
                 float at = bar.Bottom + 10;
                 C.S.Fill(new Box(field.X, at, 40, 28), rgb);
                 if (C.Field("hex", new Box(field.X + 48, at, 110, 28), Hex(rgb), out var typed) && Form.Parse(row.Field, null, typed, out _) is string raw && typed.Trim().Length == 7)
-                { rgb = int.Parse(raw, CultureInfo.InvariantCulture); Hsv(rgb, out hue, out sat, out val); moved = true; }
+                { rgb = Colour(new JsonText(raw).Root) ?? rgb; Hsv(rgb, out hue, out sat, out val); moved = true; }
                 bool done = C.Button("colour done", new Box(field.X + 166, at, 74, 28), "Done", true, true);
                 at += 36;
                 foreach (var some in new[] { (title: "In this one", all: here), (title: "Used most", all: used) })
@@ -154,7 +166,7 @@ namespace StaticVoid.Authoring
                     }
                     at += 24 * ((some.all.Count + 9) / 10);
                 }
-                if (moved) Change(path, rgb.ToString(CultureInfo.InvariantCulture), "colour " + string.Join("/", path));
+                if (moved) Change(path, row.Field.AsText ? JsonText.Quote(Hex(rgb)) : rgb.ToString(CultureInfo.InvariantCulture), "colour " + string.Join("/", path));
                 if (done || closed || Pressed() == EditorKey.Enter) { Close(); Data.Settle(); }
             };
         }
@@ -163,7 +175,7 @@ namespace StaticVoid.Authoring
         {
             foreach (var m in n.Members)
                 if (m.Value.Holds) { foreach (int c in Colours(m.Value)) yield return c; }
-                else if (m.Key != null && m.Key.EndsWith("rgb", StringComparison.OrdinalIgnoreCase) && m.Value.TryNumber(out double v) && v >= 0 && v <= 0xffffff) yield return (int)v;
+                else if ((m.Value.Kind == JsonKind.String || m.Key != null && m.Key.EndsWith("rgb", StringComparison.OrdinalIgnoreCase)) && Colour(m.Value) is int rgb) yield return rgb;
         }
         internal static string Hex(int rgb) => "#" + rgb.ToString("x6", CultureInfo.InvariantCulture);
         static int Rgb(float h, float s, float v)

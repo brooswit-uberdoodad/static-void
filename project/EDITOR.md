@@ -139,7 +139,7 @@ game's own code raises can be read there, and never get done.
 
 ## Saving
 
-**Tiles, playtest goals and sounds can be saved.** Every other kind of data can be
+**Tiles, playtest goals, sounds, and what players see of items can be saved.** Every other kind of data can be
 looked at and no more, until there is a way to tell whether a change to it is
 right. See "What can be saved" below.
 
@@ -202,7 +202,7 @@ A kind of data can be saved once [`validate.cjs`](validate.cjs) has a
 validator for it. That has to know everything that the server and the client
 make of each field. The engine's own check isn't enough by itself: it is what
 the server does with the tiles, world and rules when it starts, so it doesn't
-see sounds, items or characters at all, and says nothing of a tile's colours.
+see sounds, characters or what players see of items at all, and says nothing of a tile's colours.
 
 | Kind | Can be saved | Why |
 | --- | --- | --- |
@@ -210,7 +210,8 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
 | Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a `.wav`, `.mp3` or `.ogg` in a folder called `Resources`, and the only one there of its name. Whether it is the right clip only ears can tell: the editor doesn't play it, but Load in the desktop app does |
-| Items, conditions, usable items, characters, props | no | nothing checks them |
+| What players see of items: their names, colours and tooltips, equipment slots, conditions, gathering spots, traders, looks of areas on the ground, default keys, and the settings of the inventory | yes, the same | only the client reads them, and it never says that one is wrong: a colour that it can't read is grey, a key that there isn't is the engine's own, and of two things in one place it takes one. So their descriptions have which keys, actions and slots there are, how a colour is written, what a number is cut to, and what only one of a kind can have. Whether the game's rules have such an item, slot or condition, and give the backpack as many places, isn't looked at |
+| Usable items, characters, props | no | nothing checks them |
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
 
 The save holds to this by itself. A changed file must be the same as it was in
@@ -218,9 +219,27 @@ everything but its records of these kinds, or nothing is saved (`no-validator`).
 Such a record can be added, but not taken out or get another number or name, as
 saved worlds and a game's code may go by it. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
-kind. Two for the same event and thing are refused where the game would only
-ever hear one of them. The editor is told which kinds can
+kind. Default keys and looks of areas can all go, as the engine has its own for
+them. That counts when one is checked: with Pick up on X and nothing said of Drop,
+which the engine has on X, a new player would do both at once, so X is refused
+until Drop has another. So is taking Drop's out again after that, and a quick
+slot more whose key is in use. Nor can one be a key that the engine itself
+listens to in that game: those to walk, jump, crouch and sprint in every game, G
+where there are playtest goals, and O, P, - and = where the view distance can be
+changed. Nothing in a project sets those, so another key is the only way out:
+the picker has the free ones first, says who has each of the others, and doesn't
+give out the engine's. One that a game had before stops nobody from saving
+something else. What a game's own code listens to, the editor can't know. An equipment slot has to be one of the five by
+five places that fit beside the backpack. Two sounds for the same event and
+thing are refused where the game would only ever hear one of them. The editor is told which kinds can
 be saved and locks the others, but that is only to say so sooner.
+
+The first of a kind is made as the next one is: "New ..." is under the list of
+every kind that there can be another of, also where a game has none or not even
+a list for them. It gets what it can't be without, and its form says what is
+left to fill in. There is no such button where a script writes all of a kind,
+and a new record never gets a name that a script gives to one of its own. The
+save reads a list that isn't there as one with nothing in it.
 
 To make another kind savable, describe all of its fields, add its validator
 and a file of [`cases`](cases/tile.json) with what each field may not be. The
@@ -277,3 +296,12 @@ by the engine's own panel there, and one that has to be met twice since an edit
 that was saved and opened again is met there in just that way. A sound that was
 edited is played there by the engine's own voices, with the game's own clip and as
 quiet as it was saved. That it can be heard, only Unity in a real window can say.
+
+`KeysCheck.cs` asks the engine's own lines (`keys.py` takes them out of
+`StaticVoidInventory.cs`) which keys somebody gets who never played before, in
+some ten thousand small games and in those it is given, and holds the editor to
+that: something is wrong with the default keys just where one key does two things
+or the engine has to move one. What a player chose is not in it. What else in the
+engine listens to a key, `keys.py` finds in its source and in Unity's axes. It
+stops if that is in a file it doesn't know, and the editor has to know the same
+keys, for the same games.

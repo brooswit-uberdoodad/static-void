@@ -12,11 +12,15 @@
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** So many choices are all said. More would only hide what is wrong. */
+const few = 20
+
 /** What is wrong with one value for a field, or undefined. In the same words
  * as WrongIn in the editor's ProjectData.cs, which cases/ hold both to. */
 function wrongIn(f, value) {
   switch (f.kind) {
     case 'int': case 'number': case 'colour':
+      if (f.written === 'text') return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) || value === '' && f.none ? undefined : 'This must be a colour such as #a0c040.'
       // The client keeps numbers in 32 bits.
       if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) return 'This must be a number.'
       if (f.kind !== 'number' && !Number.isInteger(value)) return 'This must be a whole number.'
@@ -25,7 +29,9 @@ function wrongIn(f, value) {
       if (f.above !== undefined && Math.fround(value) <= f.above) return `This must be more than ${f.above}.`
       if (f.max !== undefined && value > f.max) return `This must be ${f.max} or less.`
       return f.kind === 'int' && Math.abs(value) > 0x7fffffff ? 'This number is too big.' : undefined
-    case 'choice': return f.options.includes(value) ? undefined : `This must be ${f.options.join(', ')}.`
+    case 'choice':
+      if (f.options.includes(value)) return undefined
+      return f.options.length <= few ? `This must be ${f.options.join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
     case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : undefined
     case 'bool': return typeof value === 'boolean' ? undefined : 'This must be yes or no.'
     case 'list': return Array.isArray(value) ? undefined : 'This must be a list.'
@@ -93,7 +99,23 @@ const validators = {
   'movement-sound-settings': described,
   'combat-sound': described,
   'gear-sound': described,
-  'use-sound': described
+  'use-sound': described,
+  // What players see and use of the rules' items (StaticVoidInventory.cs,
+  // Conditions.cs, FieldShape.cs, QuickSlots.cs). The server never reads this
+  // file, so nothing says when it is wrong: a colour that can't be read is grey,
+  // a key that there isn't is the engine's own, a length is cut to what fits,
+  // and of two things in one place the player gets one. The descriptions have
+  // all of those limits. Whether the rules have such an item, slot or condition,
+  // and give the backpack as many places, isn't looked at: an entry too many
+  // does nothing.
+  item: described,
+  'equipment-slot': described,
+  condition: described,
+  'gathering-spot': described,
+  trader: described,
+  'field-look': described,
+  'key-binding': described,
+  'inventory-settings': described
 }
 const saves = id => Object.hasOwn(validators, id)
 

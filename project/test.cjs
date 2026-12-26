@@ -360,7 +360,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -374,7 +374,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }
   assert.deepEqual(p.types.types.filter(t => !tried.has(t.id)).map(t => t.id), [])
   // Not by a change of only spaces, nor through a file that has some that can be saved.
-  no('data/items.json', () => {}, /Items/i, d => JSON.stringify(d, null, 1))
+  no('data/characters.json', () => {}, /Characters/i, d => JSON.stringify(d, null, 1))
   no('data/tiles.json', t => { t.format = 3 }, /besides its records/)
   no('data/tiles.json', t => { t.more = 1 }, /besides its records/)
   no('data/tiles.json', t => { t.definitions = {} }, /besides its records/)
@@ -504,6 +504,188 @@ test('a sound is saved only if the game would play it as it is written', () => {
   assert.deepEqual([all.assets.sound, all.unusable.sound], [cases.sounds, cases.unusable])
   const p = openProject(copy(d => { for (const f of ['Assets/Resources/a/b.WAV', 'Packages/x/Resources/build/c.d.ogg', 'Assets/Sounds/e.wav', 'Resources/f.txt', 'Assets/Build/Resources/g.wav']) { fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true}); fs.writeFileSync(path.join(d, f), '') } }))
   assert.deepEqual(p.assets, {sound: ['a/b', 'build/c.d']})
+})
+
+/** A game with these records of a kind in its items file, and the other files of the cases. */
+const shown = (type, document, records, more) => {
+  const {beside} = require('./cases/items.json'), file = 'data/items.json', whole = r => type.shape === 'record' ? {...document, ...r[0]} : {...document, [type.at[0]]: r}
+  // The keys that such a file is known by.
+  const text = r => JSON.stringify({items: [], equipmentSlots: [], ...whole(r)}, null, 1) + '\n'
+  const p = openProject(copy(d => {
+    fs.writeFileSync(path.join(d, file), text(records))
+    fs.writeFileSync(path.join(d, 'data/characters.json'), JSON.stringify(beside.characters))
+    more?.(d)
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
+  }))
+  const was = readDocument(p, file), trust = rulesOf(p).hash
+  return {p, file, now: r => saveProject(p, [{file, was, text: text(r)}], {trust})}
+}
+
+test('what players see of items is saved only if the game would show it as it is written', () => {
+  for (const {kind, document, good, bad} of require('./cases/items.json').kinds) {
+    const type = registry.types.find(t => t.id === kind), one = type.shape === 'record', covered = new Set(), all = Object.values(good)
+    const {p, now} = shown(type, document, all), before = print(p.root)
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]]), says = `${c.at ?? c.field}: ${c.says}`, at = all.indexOf(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      const r = now(all.map((g, i) => i === at ? record : g))
+      assert.equal(r.ok, false, says)
+      assert(r.problems.some(x => x.type === kind && (!type.many || x.at === at) && x.path.join('/') + ': ' + x.text === says), JSON.stringify([kind, says, r]))
+      assert.equal(print(p.root), before)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [], kind)
+    // The rules and saved worlds go by its name.
+    if (type.spare) assert.equal(now([]).problem, undefined)
+    else if (!one && !type.many) assert.match(now(all.slice(1)).problem, /can't be taken out/)
+  }
+})
+
+test('one that was wrong before is only wrong for itself, and two in one place are told', () => {
+  const slot = (slot, column, row) => ({slot, column, row}), type = registry.types.find(t => t.id === 'equipment-slot')
+  const old = [slot('head', 0, 0), slot('neck', 0, 0), slot('ring', 1, 0)], game = () => shown(type, {items: []}, old)
+  const right = [old[0], old[1], slot('ring', 2, 0)]
+  let g = game()
+  assert.equal(g.now(right).problem, undefined)
+  assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).equipmentSlots, right)
+  // Which is what Load's player installs.
+  const folder = fs.mkdtempSync(path.join(scratch, 'taken '))
+  assert.deepEqual(snapshot(openProject(g.p.root), folder).left, [])
+  assert.equal(fs.readFileSync(path.join(folder, 'project', JSON.parse(fs.readFileSync(path.join(folder, 'project/game.json'))).items), 'utf8'), readDocument(g.p, g.file))
+  g = game()
+  assert.deepEqual(g.now([old[0], old[1], slot('ring', 0, 0)]).problems.map(x => [x.key, x.path, x.text]), [['ring', ['column'], type.once.says]])
+  assert.deepEqual(g.now([...old, {slot: 'cape'}]).problems.map(x => x.key), ['cape'])
+  // Spots and traders have no names of their own, and can go.
+  const spots = registry.types.find(t => t.id === 'gathering-spot'), a = {item: 'wood', objects: [1]}, b = {item: 'wood', objects: [2]}
+  g = shown(spots, {items: [{id: 'wood'}]}, [a, b])
+  assert.equal(g.now([b]).problem, undefined)
+  assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).nodes, [b])
+})
+
+test('no two actions of an inventory get one key, whoever gave it to them', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key, more) => ({action, key, ...more})
+  const own = name => `"${name}" has this key already. It is the engine's own for it, as long as it has none here.`, two = type.once.says
+  const four = ['quick:0', 'quick:1', 'quick:2', 'quick:3']
+  // From one list of keys to another, each with as many quick slots as it says.
+  const go = (old, next, slots = four, then = slots) => {
+    const {p, file} = shown(type, {items: [], quickSlots: slots}, old), was = readDocument(p, file), d = JSON.parse(was), before = print(p.root)
+    Object.assign(d, {keys: next, quickSlots: then})
+    const r = saveProject(p, [{file, was, text: JSON.stringify(d, null, 1) + '\n'}], {trust: rulesOf(p).hash})
+    assert.equal(r.ok, print(p.root) !== before)
+    return r.ok ? [] : r.problems.map(x => [x.key, x.path.join('/'), x.text])
+  }
+  // The first one, in a list that was empty.
+  assert.deepEqual(go([], [row('pickUp', 'X')]), [['pickUp', 'key', own('Drop')]])
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'G')]), [])
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'X')]), [['pickUp', 'key', two], ['drop', 'key', two]])
+  assert.deepEqual(go([], [row('pickUp', 'F')]), [])
+  // Two that trade theirs.
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'E')]), [])
+  // One that goes leaves the engine's own, which nobody else may have by then.
+  assert.deepEqual(go([row('pickUp', 'X'), row('drop', 'G')], [row('pickUp', 'X')]), [['pickUp', 'key', own('Drop')]])
+  assert.deepEqual(go([row('pickUp', 'X'), row('drop', 'G')], [row('drop', 'G')]), [])
+  // A quick slot counts once the game has it.
+  assert.deepEqual(go([], [row('grip', 'Alpha3')], four.slice(0, 2)), [])
+  assert.deepEqual(go([], [row('grip', 'Alpha3')]), [['grip', 'key', own('Quick slot 3')]])
+  assert.deepEqual(go([row('grip', 'Alpha3')], [row('grip', 'Alpha3')], four.slice(0, 2), four), [['grip', 'key', own('Quick slot 3')]])
+  assert.deepEqual(go([row('grip', 'F'), row('quick3', 'F')], [row('grip', 'F'), row('quick3', 'F')], four.slice(0, 2), four), [['grip', 'key', two], ['quick3', 'key', two]])
+  // What was wrong before is only wrong for itself.
+  const wrong = [row('pickUp', 'X'), row('grip', 'V')]
+  assert.deepEqual(go(wrong, [wrong[0], row('grip', 'B')]), [])
+  assert.deepEqual(go(wrong, [wrong[0], row('grip', 'X')]), [['pickUp', 'key', two], ['grip', 'key', two], ['grip', 'key', own('Drop')]])
+  assert.deepEqual(go(wrong, [row('pickUp', 'Q'), wrong[1]]), [['pickUp', 'key', own('Swap kit')]])
+  assert.deepEqual(go(wrong, [row('pickUp', 'E'), wrong[1]]), [])
+})
+
+test('no default key is one that the engine itself has a use for in that game', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key) => ({action, key})
+  const has = (by, ...free) => `"${by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`
+  const goals = d => fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 1, "milestone": "One", "version": 1, "goals": []}\n')
+  const far = max => d => edit(path.join(d, 'data/world.json'), w => { w.terrain.profile = {name: 'coast-to-summit', version: 1, view: {default: 0, max}} })
+  const go = (old, next, more) => {
+    const {p, file} = shown(type, {items: [], quickSlots: []}, old, more), was = readDocument(p, file), before = print(p.root), d = JSON.parse(was)
+    d.keys = next
+    const r = saveProject(p, [{file, was, text: JSON.stringify(d, null, 1) + '\n'}], {trust: rulesOf(p).hash})
+    assert.equal(r.ok, print(p.root) !== before)
+    return r.ok ? [] : r.problems.map(x => [x.key, x.path.join('/'), x.text])
+  }
+  // Walking, jumping, crouching and sprinting are in every game.
+  for (const [by, ...keys] of [['Walking forward', 'W', 'UpArrow'], ['Walking back', 'S', 'DownArrow'], ['Walking left', 'A', 'LeftArrow'], ['Walking right', 'D', 'RightArrow'],
+    ['Jumping', 'Space'], ['Crouching', 'LeftControl', 'C'], ['Sprinting', 'LeftShift', 'RightShift']])
+    for (const key of keys) assert.deepEqual(go([], [row('inventory', key)]), [['inventory', 'key', has(by, 'B', 'F', 'G', 'H', 'I')]])
+  // The engine reads its names in any letters, and so does this. One that is written so is wrong besides.
+  assert(go([], [row('inventory', 'w')]).some(p => p[2] === has('Walking forward', 'B', 'F', 'G', 'H', 'I')))
+  // Those of the goals and of the view only where the game has some.
+  assert.deepEqual(go([], [row('drop', 'G')]), [])
+  assert.deepEqual(go([], [row('drop', 'G')], goals), [['drop', 'key', has('Opening the playtest goals', 'B', 'F', 'H', 'J', 'K')]])
+  for (const more of [undefined, far(0)]) assert.deepEqual(go([], [row('drop', 'O'), row('grip', 'P')], more), [])
+  assert.deepEqual(go([], [row('drop', 'O')], far(256)), [['drop', 'key', has('Showing the view distance', 'B', 'F', 'G', 'H', 'J')]])
+  // What was there before stops nobody else, and can only change to a free one.
+  const old = [row('inventory', 'W'), row('drop', 'G')]
+  assert.deepEqual(go(old, [...old, row('grip', 'B')], goals), [])
+  assert.deepEqual(go(old, [old[0], row('drop', 'S')], goals), [['drop', 'key', has('Walking back', 'B', 'F', 'H', 'I', 'J')]])
+  assert.deepEqual(go(old, [row('inventory', 'I'), old[1]], goals), [])
+})
+
+test('there are as many places for equipment as its screen has room for', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../Packages/com.brooswit.staticvoid/Runtime/StaticVoidInventory.cs'), 'utf8')
+  const all = what => { const m = what.exec(source); assert(m, what); return m.slice(1).map(Number) }
+  const [cell, gap] = all(/const float Cell = (\d+), Gap = (\d+);/), [wide] = all(/BeginVertical\(GUILayout\.Width\((\d+)\)\);\s*Armour\(\);/)
+  const [high] = all(/var height = Mathf\.Min\((\d+), Screen\.height/), [less] = all(/area\.width - 24, area\.height - (\d+)\)\);/), [name] = all(/s\.row \* \(Cell \+ Gap \+ (\d+)\)/)
+  const {fields} = registry.types.find(t => t.id === 'equipment-slot'), most = key => fields.find(f => f.key === key).max + 1
+  // The backpack is right of it, and a line of text above.
+  assert.equal(most('column'), Math.floor(wide / (cell + gap)))
+  assert.equal(most('row'), Math.floor((high - less - 20) / (cell + gap + name)))
+  // One that is out there already is only wrong for itself.
+  const type = registry.types.find(t => t.id === 'equipment-slot'), far = {slot: 'cape', column: 100000, row: 100000}, head = {slot: 'head', column: 1, row: 0}
+  const {now} = shown(type, {items: []}, [far, head])
+  assert.equal(now([far, {...head, row: 4}]).problem, undefined)
+  const {now: next} = shown(type, {items: []}, [far, head])
+  assert.deepEqual(next([{...far, row: 0}, {...head, row: 100000, column: 100000}]).problems.map(p => [p.key, p.path[0], p.text]), [['cape', 'column'], ['head', 'column'], ['head', 'row']].map(x => [...x, 'This must be 4 or less.']))
+})
+
+test('a list of items can start empty or not at all, and gets there again', () => {
+  const file = 'data/items.json', gold = {id: 'gold', name: 'Gold', color: '#e0b23c', length: 0.3, width: 0.2}, by = {file, by: 'tools/items.mjs'}
+  // As Prototype Night has it: some of the items by hand and some by a script, all conditions by a script, no keys and nothing about areas.
+  const data = {items: [gold, {id: 'potion', name: 'Potion'}], nodes: [{objects: [1], item: 'gold'}], equipmentSlots: [{slot: 'head', column: 0, row: 0}], conditions: [{id: 'burning'}], backpackSize: 24, quickSlots: [], keys: []}
+  const text = d => JSON.stringify(d, null, 2) + '\n'
+  const p = openProject(copy(d => {
+    fs.writeFileSync(path.join(d, file), text(data))
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(file); m.generated = [{...by, type: 'item', keys: ['potion', 'scroll']}, {...by, type: 'condition'}, {...by, type: 'inventory-settings', fields: ['quickSlots']}] })
+  })), was = text(data), trust = rulesOf(p).hash
+  const now = (change, from = readDocument(p, file)) => { const d = JSON.parse(from); change(d); return saveProject(p, [{file, was: from, text: text(d)}], {trust}) }
+  const good = change => { const r = now(change); assert.equal(r.problem, undefined); return readDocument(p, file) }
+  const stuck = (change, says) => { const before = print(p.root); let r; try { r = now(change) } catch (e) { assert.equal(e.name, 'ProjectError'); r = {ok: false, problem: e.message} } assert.equal(r.ok, false); assert.match(r.problem, says); assert.equal(print(p.root), before) }
+  // The first and the last, and a list that wasn't there.
+  good(d => { d.keys.push({action: 'inventory', key: 'I'}) })
+  assert.equal(good(d => { d.keys.pop() }), was)
+  good(d => { d.fields = [{kind: 'spot', color: ''}] })
+  good(d => { d.fields = []; d.traders = [] })
+  assert.equal(good(d => { delete d.fields; delete d.traders }), was)
+  // Which is all that may be new in it.
+  stuck(d => { d.fields = {} }, /something besides its records/)
+  stuck(d => { delete d.keys; d.mine = [] }, /something besides its records/)
+  // What nobody described still stays, also in one that can go.
+  good(d => { d.keys.push({action: 'inventory', key: 'I'}) })
+  const mine = text({...data, keys: [{action: 'inventory', key: 'I', mine: 1}]})
+  fs.writeFileSync(path.join(p.root, file), mine)
+  stuck(d => { d.keys = [] }, /mine: .*nothing can check|Nothing can check/i)
+  fs.writeFileSync(path.join(p.root, file), was)
+  // References: to items by hand and by a script alike, and to no others.
+  good(d => { d.nodes.push({objects: [2], item: 'potion'}); d.money = 'potion' })
+  good(d => { d.nodes[1].item = 'gold'; d.money = 'gold' })
+  stuck(d => { d.nodes[1].item = 'scroll' }, /item: There is no item scroll/)
+  stuck(d => { d.money = 'head' }, /money: There is no item head/)
+  // What scripts write is only looked at: those that are there, and those that would be.
+  stuck(d => { d.items[1].name = 'Mine' }, /tools\/items\.mjs/)
+  stuck(d => { d.items.push({id: 'scroll', name: 'Mine'}) }, /tools\/items\.mjs/)
+  stuck(d => { d.conditions.push({id: 'wet'}) }, /tools\/items\.mjs/)
+  stuck(d => { d.conditions = [] }, /tools\/items\.mjs/)
+  stuck(d => { d.quickSlots = ['quick:0'] }, /tools\/items\.mjs/)
+  // And by hand one name and one colour are two lines.
+  const before = readDocument(p, file).split('\n'), after = good(d => { Object.assign(d.items[0], {name: 'Coins', color: '#ffcc33'}) }).split('\n')
+  assert.deepEqual(after.filter((l, i) => l !== before[i]).map(l => l.trim()), ['"name": "Coins",', '"color": "#ffcc33",'])
+  assert.equal(after.length, before.length)
 })
 
 test('sounds have no names: they are added, moved and taken out, and lose nothing that nobody described', () => {
@@ -1008,7 +1190,7 @@ for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) te
   assert.deepEqual(uncovered, [])
   assert.deepEqual(stale, [])
   assert.deepEqual(project.problems, [])
-  for (const r of rows) assert.deepEqual(r.unknown, [], r.label)
+  for (const r of rows) assert.deepEqual(r.byHand, [], r.label)
   if (trusted) {
     assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
     plays(other)

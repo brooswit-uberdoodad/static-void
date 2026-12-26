@@ -65,7 +65,7 @@ namespace StaticVoid.Authoring
             visited.Clear();
             made = -1;
             popup = null;
-            kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0);
+            kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(Data.CanMake);
             Record = back == null ? null : Data.Find(back.Type.Id, back.Key, back.File);
             if (Record == null && kind != null) Record = Data.Records(kind).FirstOrDefault(r => Data.Locked(r) == null) ?? Data.Records(kind).FirstOrDefault();
             reveal = true;
@@ -158,7 +158,8 @@ namespace StaticVoid.Authoring
         }
         /// What to call a record in a list or a button.
         public string NameOf(ResourceRecord r) =>
-            r.Title == "" && named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")" : r.Name;
+            r.Title != "" ? r.Name : named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")"
+            : r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key) is FieldType own && own.Said.Count > 0 && r.Key != "" ? own.Say(r.Key) : r.Name;
         bool IsChanged(ResourceRecord r) => changed.Contains(Where(r));
         static string Where(ResourceRecord r) => r.File + "|" + r.Type.Id + "|" + string.Join("/", r.Path);
 
@@ -289,6 +290,18 @@ namespace StaticVoid.Authoring
 
         // ---- kinds and records
 
+        // Those there are some of, or could be.
+        List<ResourceType> ToShow() => Data.Types.Where(t => Data.Records(t).Count > 0 || Data.CanMake(t)).ToList();
+        void Show(ResourceType t)
+        {
+            C.Leave();
+            kind = t; words = ""; list.At = 0;
+            // What is open stays, but beside a kind with nothing in it that would be taken for one of them.
+            if (Record != null && Data.Records(t).Count == 0) { visited.Add(Record); Record = null; }
+        }
+        static string New(ResourceType t) => "New " + t.Label.ToLowerInvariant();
+        void Make(ResourceType t) { C.Leave(); ResourceRecord to = null; if (Try(() => to = Data.New(t))) Go(to); }
+
         void Kinds(Box pane)
         {
             C.S.Fill(pane, Look.Panel);
@@ -297,7 +310,7 @@ namespace StaticVoid.Authoring
             y += 8;
             foreach (bool saves in new[] { true, false })
             {
-                var some = Data.Types.Where(t => t.Saves == saves && Data.Records(t).Count > 0).ToList();
+                var some = ToShow().Where(t => t.Saves == saves).ToList();
                 if (some.Count == 0) continue;
                 C.Line(new Box(pane.X + 12, y, pane.W - 24, 24), saves ? "Can be changed" : "To look at", Look.Small, Look.Dim, Align.Left, true);
                 y += 24;
@@ -306,7 +319,7 @@ namespace StaticVoid.Authoring
                     var row = new Box(pane.X, y, pane.W - 1, 26);
                     y += 26;
                     if (!C.Shows(row)) continue;
-                    if (C.Item("kind " + t.Id, row, t == kind)) { C.Leave(); kind = t; words = ""; list.At = 0; }
+                    if (C.Item("kind " + t.Id, row, t == kind)) Show(t);
                     var count = row.In(12, 0).Cut(44, out var name);
                     C.Line(name, t.Label, Look.Text, t == kind ? Look.Ink : Look.Shade(Look.Ink, .85f));
                     C.Line(count, Data.Records(t).Count.ToString(CultureInfo.InvariantCulture), Look.Small, Look.Dim, Align.Right);
@@ -326,6 +339,13 @@ namespace StaticVoid.Authoring
             if (narrow && C.Button("kinds", head.Top(30, out head), kind?.Label ?? "Kind")) PickKind();
             if (narrow) head = new Box(head.X, head.Y + 6, head.W, 32);
             if (C.Field("search", head, words, out var now, "Search " + (kind == null ? "" : Plural(kind.Label.ToLowerInvariant())))) { words = now; list.At = 0; Work(); }
+            if (kind != null && Data.CanMake(kind))
+            {
+                var foot = new Box(rest.X, rest.Bottom - 50, rest.W, 50);
+                rest = rest.Top(rest.H - 50, out _);
+                C.S.Fill(new Box(foot.X, foot.Y, foot.W - 1, 1), Look.Line);
+                if (C.Button("new", foot.In(10, 10), New(kind))) Make(kind);
+            }
             const float high = 38;
             int at = Record == null ? -1 : found.FindIndex(r => r.Is(Record));
             if (reveal && at >= 0) Controls.Show(list, at * high, (at + 1) * high, rest.H);
@@ -344,28 +364,29 @@ namespace StaticVoid.Authoring
                 else { C.Line(inner.Top(18, out var low), NameOf(r)); C.Line(low, under, Look.Small, Look.Dim); }
             }
             float end = y + found.Count * high;
-            if (found.Count == 0) end += 20 + C.Words(rest.X + 12, y + 10, rest.W - 24, "Nothing here has \"" + words.Trim() + "\" in it.", Look.Text, Look.Dim);
+            if (found.Count == 0) end += 20 + C.Words(rest.X + 12, y + 10, rest.W - 24, words.Trim() == "" ? "There are none yet." : "Nothing here has \"" + words.Trim() + "\" in it.", Look.Text, Look.Dim);
             C.EndScroll("list", rest, list, end);
         }
-        static string Plural(string label) => label.EndsWith("s") ? label : label.EndsWith("y") && !label.EndsWith("ay") ? label.Substring(0, label.Length - 1) + "ies" : label + "s";
+        static string Plural(string label) => label.EndsWith("s") ? label : label.EndsWith("y") && !label.EndsWith("ay") && !label.EndsWith("ey") ? label.Substring(0, label.Length - 1) + "ies" : label + "s";
         static bool Swatch(ResourceRecord r, out int rgb)
         {
             rgb = 0;
             if (r.Node.Kind != JsonKind.Object) return false;
-            var n = r.Node["rgb"];
+            var n = r.Node["rgb"] ?? r.Node["color"];
             // A thing of parts looks as its largest part does.
             if (n == null && r.Node["boxes"]?.Kind == JsonKind.Array)
                 n = r.Node["boxes"].Members.Where(m => m.Value.Kind == JsonKind.Object && m.Value["rgb"] != null).OrderByDescending(m => Size(m.Value)).Select(m => m.Value["rgb"]).FirstOrDefault();
-            if (n == null || !n.TryNumber(out double v) || v < 0 || v > 0xffffff) return false;
-            rgb = (int)v;
+            if (!(Colour(n) is int c)) return false;
+            rgb = c;
             return true;
         }
         static double Size(JsonNode b) { double all = 1; foreach (var k in new[] { "width", "depth", "height" }) all *= b[k] != null && b[k].TryNumber(out double v) ? v : 0; return all; }
         // The first choice of its kind that it isn't listed by says what it is, or else the file it is in when there are several.
+        static string Called(FieldType f, string choice) => choice != null && f.Said.TryGetValue(choice, out var name) ? name : choice;
         string Under(ResourceRecord r)
         {
             var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key);
-            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : r.Node[f.Key]?.Text ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
+            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
             return words.Trim() != "" && what == "" ? r.Type.Label : what;
         }
 

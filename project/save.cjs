@@ -88,15 +88,52 @@ function doubled(text) {
 /** The records of a kind as they are to compare: of a document's own keys, those that are the kind's. */
 const seen = (type, data) => keyedRecordsOf(type, data).map(({key, record}) =>
   [key, type.shape === 'record' ? type.keys.map(k => record[k] ?? null) : record])
-/** What is left of a document without the records that can be checked. */
+/** What is left of a document without the records that can be checked, and
+ * without the lists of them: the game reads one that isn't there as an empty one. */
 function rest(types, data) {
   const left = structuredClone(data)
   for (const t of types) if (saves(t.id)) for (const holder of valuesAt(left, t.shape === 'record' ? t.at : t.at.slice(0, -1))) {
     const last = t.at.at(-1)
     if (t.shape === 'record') { if (isObject(holder)) for (const k of t.keys) delete holder[k] }
-    else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) holder[last] = null
+    else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) delete holder[last]
   }
   return JSON.stringify(left)
+}
+
+/** Whether another record has what only one of its kind can have: all of those
+ * fields alike, or of a list any entry. As Problems in the editor's ProjectData.cs. */
+function twice(type, records, i) {
+  if (!type.once || type.once.unsaid) return []
+  // A field that isn't there is read as nothing: 0, or empty.
+  const all = v => Array.isArray(v) ? v : [v || ''], {fields, says} = type.once, {record} = records[i]
+  const other = records.some((r, j) => j !== i && fields.every(k => all(record?.[k]).some(v => all(r.record?.[k]).includes(v))))
+  return other ? [{path: [fields[0]], text: says}] : []
+}
+
+/** The same where the game has something of its own for each choice nobody made a
+ * record for (once.unsaid): what is alike in all that it goes by then, as the
+ * default keys of an inventory. Those of once.among only count as far as the
+ * file has as many in that list. held: those of once.held that go for this
+ * game, which are the engine's own and in no file.
+ * [{at, other, path, text, as}]: other is a record too, or none, and as is the
+ * same for the same two. As Problems in the editor's ProjectData.cs. */
+function alikeInAll({once, fields}, records, root, held) {
+  if (!once?.unsaid) return []
+  const by = fields.find(f => f.key === once.unsaid), it = fields.find(f => f.key === once.fields[0]), all = []
+  const has = Object.entries(once.among).flatMap(([list, choices]) => choices.slice(valuesAt(root, [list]).flat().filter(v => typeof v === 'string' && v).length))
+  for (const choice of by.options) if (!has.includes(choice)) {
+    let at, value = it.start[by.key][choice]
+    records.forEach(({record}, i) => {
+      const said = record?.[by.key] === choice && it.options.find(o => o.toLowerCase() === String(record[it.key]).toLowerCase())
+      if (said) [at, value] = [i, said]
+    })
+    all.push({choice, at, value})
+  }
+  const gone = new Set([...held.flatMap(h => h.keys), ...all.map(a => a.value)]), free = it.options.filter(o => !gone.has(o)).slice(0, 5).map(o => it.said?.[o] ?? o)
+  const its = held.flatMap(h => all.filter(a => a.at !== undefined && h.keys.includes(a.value)).map(a => ({at: a.at, path: [it.key], as: JSON.stringify([a.choice, '', h.by, a.value]),
+    text: `"${h.by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`})))
+  return its.concat(all.flatMap(a => all.filter(b => a.at !== undefined && b !== a && b.value === a.value).map(b => ({at: a.at, other: b.at, path: [it.key], as: JSON.stringify([a.choice, b.choice, a.value]),
+    text: b.at === undefined ? `"${by.said[b.choice]}" has this key already. It is the engine's own for it, as long as it has none here.` : once.says}))))
 }
 
 /** What is wrong with the records of a kind that has no name for each: several may
@@ -105,16 +142,14 @@ function rest(types, data) {
  * [{key, at, path, text}]: at is which of the file's records of the kind it is. */
 function several(type, old, records, known) {
   const all = [], say = (at, path, text) => { all.push({key: String(records[at]?.key ?? ''), ...at === undefined ? {} : {at}, path, text}) }
-  const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact)), {fields: once = [], says} = type.once ?? {}
-  // A field that isn't there is read as nothing: 0, or empty.
-  const alike = (a, b) => once.every(k => (a?.[k] || '') === (b?.[k] || ''))
+  const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact))
   // As it was where it was, or else anywhere.
   const stayed = text.map((t, i) => left[i] === t && delete left[i])
   records.forEach(({record}, i) => {
     const moved = stayed[i] ? -1 : left.indexOf(text[i])
     if (stayed[i] || moved >= 0 && delete left[moved]) return
     for (const p of validators[type.id](type, record, known)) say(i, p.path, p.text)
-    if (once.length && records.some((r, j) => j !== i && alike(r.record, record))) say(i, [once[0]], says)
+    for (const p of twice(type, records, i)) say(i, p.path, p.text)
   })
   if (records.length < type.min) say(undefined, [], `There must be at least ${type.min} of these.`)
   for (const {path: [at, ...path], text} of untouched({kind: 'list', of: {kind: 'record', fields: type.fields}}, old.map(o => o.exact), records.map(r => r.exact)))
@@ -162,18 +197,25 @@ function checked(project, {file, was, text}) {
     if (whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)) say('', [], 'There must be a list of these.')
     else if (records.length < type.min) say('', [], `There must be at least ${type.min} of these.`)
     if (records.length > type.max) say(records[type.max].key, [], `There can be at most ${type.max} of these.`)
+    const changed = new Set()
     records.forEach(({key, record, exact}, i) => {
       const stood = stoodAs(key, i)
       if (now.has(String(key))) say(key, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
       now.add(String(key))
       found.add(stood)
       const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
+      if (!same) changed.add(i)
       // Where one that is wrong costs the game all of them, those that nobody touched count as well.
-      if (!same || whole) for (const p of validators[type.id](type, record, known)) say(key, p.path, p.text)
+      if (!same || whole) for (const p of [...validators[type.id](type, record, known), ...twice(type, records, i)]) say(key, p.path, p.text)
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
     })
+    // Any of them may make one wrong that nobody touched, and so may one that goes and how many of a list there are.
+    const held = (type.once?.held ?? []).filter(({where}) => !where || project.documents.some(d => d.document === where.document && (!where.at || valuesAt(parse(readDocument(project, d.file)), where.at).some(Boolean))))
+    const before = new Set(alikeInAll(type, old, parse(was), held).map(p => p.as))
+    for (const p of alikeInAll(type, records, next, held)) if (!before.has(p.as) || changed.has(p.at) || changed.has(p.other)) say(records[p.at].key, p.path, p.text)
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
-    for (const o of old) if (!found.has(o)) say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+    for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
+    else say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
   }
   return all
 }

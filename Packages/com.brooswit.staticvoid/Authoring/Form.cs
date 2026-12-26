@@ -111,6 +111,14 @@ namespace StaticVoid.Authoring
         {
             string raw;
             problem = null;
+            if (f.Kind == "colour" && f.AsText)
+            {
+                raw = typed.Trim();
+                if (ProjectData.IsHex("#" + raw)) raw = "#" + raw;
+                raw = JsonText.Quote(raw);
+                problem = ProjectData.WrongIn(f, new JsonText(raw).Root);
+                return problem == null ? raw : null;
+            }
             bool number = f.Kind == "int" || f.Kind == "number" || f.Kind == "colour" || (f.Kind == "ref" && was != null && was.Kind == JsonKind.Number);
             if (f.Kind == "colour" && typed.Trim().StartsWith("#") && typed.Trim().Length == 7 &&
                 int.TryParse(typed.Trim().Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)) raw = rgb.ToString(CultureInfo.InvariantCulture);
@@ -152,13 +160,13 @@ namespace StaticVoid.Authoring
                 case "number":
                     double n = f.Min ?? (f.Above != null ? f.Above.Value + 1 : 0);
                     return (f.Kind == "int" ? Math.Ceiling(n) : n).ToString(CultureInfo.InvariantCulture);
-                case "colour": return "8421504";
+                case "colour": return f.AsText ? "\"#808080\"" : "8421504";
                 case "choice": return f.Options.Length > 0 ? JsonText.Quote(f.Options[0]) : null;
                 case "asset": return f.Filled && project.Assets(f.Asset) is IReadOnlyList<string> files ? files.Take(1).Select(JsonText.Quote).FirstOrDefault() : "\"\"";
                 case "text": return "\"\"";
                 case "bool": return "true";
                 case "list": return "[]";
-                case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required && x.WhenKey == null).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
+                case "record": return Fresh(project, f.Fields, new Dictionary<string, string>());
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
@@ -166,6 +174,14 @@ namespace StaticVoid.Authoring
                     return first == null ? null : KeyOf(first, null);
                 default: return null;
             }
+        }
+        /// A record with the fields that it needs. its: what is known of them already, as JSON.
+        internal static string Fresh(ProjectData project, FieldType[] fields, Dictionary<string, string> its)
+        {
+            foreach (var f in fields)
+                if (f.Required && f.WhenKey == null && !its.ContainsKey(f.Key))
+                    its[f.Key] = f.StartBy != null && its.TryGetValue(f.StartBy, out var by) && f.Starts.TryGetValue(new JsonText(by).Root.Text, out var start) ? JsonText.Quote(start) : Fresh(project, f) ?? "null";
+            return "{" + string.Join(", ", fields.Where(f => its.ContainsKey(f.Key)).Select(f => JsonText.Quote(f.Key) + ": " + its[f.Key])) + "}";
         }
     }
 }

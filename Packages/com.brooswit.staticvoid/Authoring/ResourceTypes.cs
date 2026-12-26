@@ -6,7 +6,8 @@ namespace StaticVoid.Authoring
     /// What one field of a record is, for its form (project/resource-types.json).
     /// Only its key and kind are certain; the rest helps people. Asset: what kind
     /// of file of the game's Resources it names. Over: another field of the same
-    /// record that it has to be more than. None: what to call an empty one.
+    /// record that it has to be more than. None: what to call an empty one, which a
+    /// colour can only be with it.
     public sealed class FieldType
     {
         public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "", Over = "", None = "";
@@ -15,6 +16,11 @@ namespace StaticVoid.Authoring
         /// Text that can't be empty.
         public bool Filled;
         public string[] Options = { };
+        /// What people call those choices that don't say it themselves.
+        public Dictionary<string, string> Said = new Dictionary<string, string>();
+        public string Say(string option) => Said.TryGetValue(option, out var name) ? name : Form.Spoken(option);
+        /// A colour that the data has as "#a0c040", and not as a number.
+        public bool AsText;
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
         /// Fields of the records a reference is to, any of whose values it may say as well.
@@ -25,18 +31,24 @@ namespace StaticVoid.Authoring
         /// Another field of the same record and the values it must have for this one to mean anything.
         public string WhenKey;
         public string[] WhenValues = { };
+        /// What a new record has here at first, by what it has in another field of its own.
+        public string StartBy;
+        public Dictionary<string, string> Starts = new Dictionary<string, string>();
 
         internal static FieldType Read(JsonNode n)
         {
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"),
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
+            if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
+            var start = n["start"];
+            if (start != null && start.Members.Count == 1) { f.StartBy = start.Members[0].Key; foreach (var m in start.Members[0].Value.Members) f.Starts[m.Key] = m.Value.Text; }
             return f;
         }
         internal static FieldType[] All(JsonNode list) => list == null ? null : list.Members.ConvertAll(m => Read(m.Value)).ToArray();
@@ -56,6 +68,9 @@ namespace StaticVoid.Authoring
         public string[] Other;
     }
 
+    /// Values of a field that the engine has a use of its own for.
+    public sealed class Held { public string By, Document; public string[] Keys, At; }
+
     /// One kind of record: in which kind of document, where, and what it has.
     public sealed class ResourceType
     {
@@ -67,9 +82,21 @@ namespace StaticVoid.Authoring
         /// Several may have the same key: it only says what to list them by, and
         /// nothing else in the game goes by it, so that any can be taken out.
         public bool Many;
+        /// The game has something of its own in place of one that isn't there,
+        /// and nothing else goes by it: any can be taken out, the last as well.
+        public bool Spare;
         /// Of those, which fields no two should have alike, and why not.
         public string[] Once;
         public string OnceSays;
+        /// The field whose every choice the game has something of its own for, where
+        /// no record says it: those count as well, but of OnceAmong's only as many
+        /// as the file has in the list it is for.
+        public string OnceUnsaid;
+        public Dictionary<string, string[]> OnceAmong = new Dictionary<string, string[]>();
+        /// What the engine itself has some of them for, in no file and so not to be
+        /// changed here: all the time, or in games with a kind of document that has
+        /// something at a place.
+        public Held[] OnceHeld = { };
         /// Whether whoever saves the game can tell if a change to one is right
         /// (project/validate.cjs). The rest can only be looked at.
         public bool Saves;
@@ -77,11 +104,24 @@ namespace StaticVoid.Authoring
         public FieldType[] Fields;
         public Reference[] References;
 
-        internal static ResourceType Read(JsonNode n) => new ResourceType
+        internal static ResourceType Read(JsonNode n)
+        {
+            var type = Each(n);
+            if (n["once"]?["among"] != null) foreach (var m in n["once"]["among"].Members) type.OnceAmong[m.Key] = FieldType.Texts(m.Value);
+            if (n["once"]?["held"] != null)
+                type.OnceHeld = n["once"]["held"].Members.ConvertAll(m => new Held
+                {
+                    Keys = FieldType.Texts(m.Value["keys"]), By = FieldType.Text(m.Value, "by"),
+                    Document = m.Value["where"] == null ? "" : FieldType.Text(m.Value["where"], "document"), At = FieldType.Texts(m.Value["where"]?["at"]),
+                }).ToArray();
+            return type;
+        }
+
+        static ResourceType Each(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
-            Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
+            Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"), OnceUnsaid = n["once"] == null ? "" : FieldType.Text(n["once"], "unsaid"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),
@@ -91,7 +131,8 @@ namespace StaticVoid.Authoring
     /// A kind of file, and why it can't be changed here if it can't. Format:
     /// the only one that can be checked, where such files say which they are in.
     /// Whole: the game takes all that is in such a file, or nothing.
-    public sealed class DocumentType { public string Id, Label, ReadOnly, Format; public bool Whole; }
+    /// Note: what to know of all that is in such a file.
+    public sealed class DocumentType { public string Id, Label, ReadOnly, Format, Note; public bool Whole; }
 
     /// Records, or fields of them, that a tool writes over.
     public sealed class Generated

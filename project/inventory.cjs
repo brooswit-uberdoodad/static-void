@@ -57,10 +57,12 @@ function inventory(directory) {
       for (const g of project.generated) if (g.file === file && g.type === type.id) stale.push(...(g.keys ?? []).filter(k => !keys.has(String(k))).map(key => ({file, type: type.id, key, by: g.by})))
       if (!records.length) continue
       const known = type.fields && new Set(type.fields.map(f => f.key))
-      const unknown = known ? [...new Set(records.flatMap(r => isObject(r) ? Object.keys(r) : []))]
+      const undescribed = of => known ? [...new Set(of.flatMap(r => isObject(r) ? Object.keys(r) : []))]
         .filter(k => !known.has(k) && !(type.shape === 'record' && !type.keys.includes(k))) : []
+      // A script may write more into its records than a form has: nobody edits those by hand.
+      const unknown = undescribed(records), byHand = undescribed(keyed.filter(r => whose(file, type.id, r.key).owner !== 'script').map(r => r.record))
       rows.push({type: type.id, label: type.label, file, records: records.length,
-        form: kind.readOnly ? 'read only' : type.fields ? 'described' : 'plain', view: type.view ?? '', saves: type.saves, unknown, owners: ownersOf(whose, file, type, keyed)})
+        form: kind.readOnly ? 'read only' : type.fields ? 'described' : 'plain', view: type.view ?? '', saves: type.saves, unknown, byHand, owners: ownersOf(whose, file, type, keyed)})
     }
     uncovered.push(...strays(types, data).map(at => ({file, at})))
   }

@@ -1,0 +1,176 @@
+{
+  "about": "As in goal.json, for each kind of record in a file of items, in a game that has these other files as well.",
+  "beside": {"tiles": {"format": 2, "definitions": [{"id": 1}, {"id": 2}, {"id": 3}]}, "characters": {"models": [], "rigs": [], "clips": [], "kinds": [{"kind": "smith"}, {"kind": "farmer"}, {"kind": "miller"}]}},
+  "kinds": [
+    {
+      "kind": "item",
+      "document": {"equipmentSlots": []},
+      "good": {
+        "potion": {"id": "potion", "name": "Potion", "kind": "potion", "text": "Heals you.", "color": "#C04040", "length": 0.3, "width": 0.1, "cue": "gulp", "charges": 2, "every": 30, "cast": 0.5, "passive": false},
+        "bare": {"id": "bare", "name": "Bare", "mine": 1}
+      },
+      "bad": [
+        {"item": "bare", "field": "id", "says": "This is needed."},
+        {"item": "bare", "field": "id", "value": "", "says": "This can't be empty."},
+        {"item": "bare", "field": "id", "value": "potion", "says": "Another item has this too."},
+        {"item": "potion", "field": "name", "says": "This is needed."},
+        {"item": "potion", "field": "name", "value": "", "says": "This can't be empty."},
+        {"item": "potion", "field": "kind", "value": 3, "says": "This must be text."},
+        {"item": "potion", "field": "text", "value": null, "says": "This must be text."},
+        {"item": "potion", "field": "color", "value": "red", "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "color", "value": "", "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "color", "value": "#c0404", "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "color", "value": "#c0404g", "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "color", "value": "c04040", "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "color", "value": 12599360, "says": "This must be a colour such as #a0c040."},
+        {"item": "potion", "field": "length", "value": 0, "says": "This must be 0.1 or more."},
+        {"item": "potion", "field": "length", "value": 4, "says": "This must be 3 or less."},
+        {"item": "potion", "field": "length", "value": "long", "says": "This must be a number."},
+        {"item": "potion", "field": "width", "value": 0.01, "says": "This must be 0.02 or more."},
+        {"item": "potion", "field": "width", "value": 1.5, "says": "This must be 1 or less."},
+        {"item": "potion", "field": "cue", "value": [], "says": "This must be text."},
+        {"item": "potion", "field": "charges", "value": 1.5, "says": "This must be a whole number."},
+        {"item": "potion", "field": "charges", "value": -1, "says": "This must be 0 or more."},
+        {"item": "potion", "field": "charges", "value": 3000000000, "says": "This number is too big."},
+        {"item": "potion", "field": "every", "value": -1, "says": "This must be 0 or more."},
+        {"item": "potion", "field": "cast", "value": -0.5, "says": "This must be 0 or more."},
+        {"item": "potion", "field": "cast", "value": "soon", "says": "This must be a number."},
+        {"item": "potion", "field": "passive", "value": "yes", "says": "This must be yes or no."}
+      ]
+    },
+    {
+      "kind": "equipment-slot",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "head": {"slot": "head", "label": "Head", "column": 1, "row": 0},
+        "ring": {"slot": "ring", "column": 0, "row": 1},
+        "corner": {"slot": "corner"}
+      },
+      "bad": [
+        {"equipment-slot": "head", "field": "slot", "says": "This is needed."},
+        {"equipment-slot": "head", "field": "slot", "value": "", "says": "This can't be empty."},
+        {"equipment-slot": "head", "field": "slot", "value": "ring", "says": "Another equipment slot has this too."},
+        {"equipment-slot": "head", "field": "label", "value": 1, "says": "This must be text."},
+        {"equipment-slot": "head", "field": "column", "value": -1, "says": "This must be 0 or more."},
+        {"equipment-slot": "head", "field": "column", "value": 5, "says": "This must be 4 or less."},
+        {"equipment-slot": "head", "field": "column", "value": 100000, "says": "This must be 4 or less."},
+        {"equipment-slot": "ring", "field": "row", "value": 5, "says": "This must be 4 or less."},
+        {"equipment-slot": "ring", "field": "row", "value": 100000, "says": "This must be 4 or less."},
+        {"equipment-slot": "head", "field": "column", "value": 0.5, "says": "This must be a whole number."},
+        {"equipment-slot": "head", "field": "column", "value": 0, "says": "Another equipment slot is in the same place. One is drawn over the other."},
+        {"equipment-slot": "ring", "field": "row", "value": -1, "says": "This must be 0 or more."},
+        {"equipment-slot": "ring", "field": "row", "value": 0, "at": "column", "says": "Another equipment slot is in the same place. One is drawn over the other."},
+        {"equipment-slot": "ring", "field": "row", "value": "second", "says": "This must be a number."}
+      ]
+    },
+    {
+      "kind": "condition",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "burning": {"id": "burning", "name": "Burning", "text": "Hurts now and then.", "bad": true},
+        "bare": {"id": "bare"}
+      },
+      "bad": [
+        {"condition": "bare", "field": "id", "says": "This is needed."},
+        {"condition": "bare", "field": "id", "value": "", "says": "This can't be empty."},
+        {"condition": "bare", "field": "id", "value": "burning", "says": "Another condition has this too."},
+        {"condition": "burning", "field": "name", "value": 1, "says": "This must be text."},
+        {"condition": "burning", "field": "text", "value": [], "says": "This must be text."},
+        {"condition": "burning", "field": "bad", "value": 1, "says": "This must be yes or no."}
+      ]
+    },
+    {
+      "kind": "gathering-spot",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "tree": {"item": "wood", "objects": [1, 2], "reach": 1.6},
+        "ore": {"item": "gold", "objects": [3]}
+      },
+      "bad": [
+        {"gathering-spot": "tree", "field": "item", "says": "This is needed."},
+        {"gathering-spot": "tree", "field": "item", "value": "stone", "says": "There is no item stone."},
+        {"gathering-spot": "tree", "field": "item", "value": "", "says": "This can't be empty."},
+        {"gathering-spot": "ore", "field": "objects", "says": "This is needed."},
+        {"gathering-spot": "ore", "field": "objects", "value": [], "says": "There must be at least 1."},
+        {"gathering-spot": "ore", "field": "objects", "value": 3, "says": "This must be a list."},
+        {"gathering-spot": "ore", "field": "objects", "value": [77], "at": "objects/0", "says": "There is no tile 77."},
+        {"gathering-spot": "ore", "field": "objects", "value": [3, 2], "says": "Another spot has one of these tiles too. Only the first of them counts."},
+        {"gathering-spot": "tree", "field": "reach", "value": 0, "says": "This must be more than 0."},
+        {"gathering-spot": "tree", "field": "reach", "value": "near", "says": "This must be a number."}
+      ]
+    },
+    {
+      "kind": "trader",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "smith": {"label": "Smith", "creatures": ["smith"]},
+        "any": {"creatures": ["farmer", "miller"]}
+      },
+      "bad": [
+        {"trader": "smith", "field": "label", "value": 1, "says": "This must be text."},
+        {"trader": "smith", "field": "creatures", "says": "This is needed."},
+        {"trader": "smith", "field": "creatures", "value": [], "says": "There must be at least 1."},
+        {"trader": "smith", "field": "creatures", "value": ["dragon"], "at": "creatures/0", "says": "There is no character kind dragon."},
+        {"trader": "smith", "field": "creatures", "value": ["smith", "miller"], "says": "Another trader looks like one of these too. Only the first of them counts."}
+      ]
+    },
+    {
+      "kind": "field-look",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "spot": {"kind": "spot", "color": "#40ff80", "edge": 0.12, "line": 0.9, "fill": 0.12},
+        "fog": {"kind": "fog", "color": ""}
+      },
+      "bad": [
+        {"field-look": "spot", "field": "kind", "says": "This is needed."},
+        {"field-look": "spot", "field": "kind", "value": "puddle", "says": "This must be spot, line, aura, zone, tether, fog, lamp, glow."},
+        {"field-look": "spot", "field": "kind", "value": "fog", "says": "Another area look has this too."},
+        {"field-look": "spot", "field": "color", "value": "green", "says": "This must be a colour such as #a0c040."},
+        {"field-look": "spot", "field": "color", "value": null, "says": "This must be a colour such as #a0c040."},
+        {"field-look": "spot", "field": "edge", "value": 0, "says": "This must be 0.01 or more."},
+        {"field-look": "spot", "field": "line", "value": 1.1, "says": "This must be 1 or less."},
+        {"field-look": "spot", "field": "line", "value": -1, "says": "This must be 0 or more."},
+        {"field-look": "spot", "field": "fill", "value": 2, "says": "This must be 1 or less."}
+      ]
+    },
+    {
+      "kind": "key-binding",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}], "quickSlots": ["quick:0", "quick:1"]},
+      "good": {
+        "bag": {"action": "inventory", "key": "Tab"},
+        "first": {"action": "quick1", "key": "Alpha1"}
+      },
+      "bad": [
+        {"key-binding": "bag", "field": "action", "says": "This is needed."},
+        {"key-binding": "bag", "field": "action", "value": "jump", "says": "This must be inventory, pickUp, swapKit, grip, drop, quick1, quick2, quick3, quick4."},
+        {"key-binding": "bag", "field": "action", "value": "quick1", "says": "Another default key has this too."},
+        {"key-binding": "bag", "field": "key", "says": "This is needed."},
+        {"key-binding": "bag", "field": "key", "value": "Mouse0", "says": "There is no key called \"Mouse0\"."},
+        {"key-binding": "bag", "field": "key", "value": 9, "says": "This must be text."},
+        {"key-binding": "bag", "field": "key", "value": "Alpha1", "says": "Another action has the same key."},
+        {"key-binding": "bag", "field": "key", "value": "X", "says": "\"Drop\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "first", "field": "key", "value": "E", "says": "\"Pick up\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "bag", "field": "key", "value": "Alpha2", "says": "\"Quick slot 2\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "first", "field": "action", "value": "grip", "at": "key", "says": "\"Quick slot 1\" has this key already. It is the engine's own for it, as long as it has none here."}
+      ]
+    },
+    {
+      "kind": "inventory-settings",
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "good": {
+        "all": {"backpackSize": 24, "backpackColumns": 6, "quickSlots": ["quick:0", "quick:1"], "money": "gold"}
+      },
+      "bad": [
+        {"inventory-settings": "all", "field": "backpackSize", "value": 0, "says": "This must be 1 or more."},
+        {"inventory-settings": "all", "field": "backpackSize", "value": 65, "says": "This must be 64 or less."},
+        {"inventory-settings": "all", "field": "backpackSize", "value": 2.5, "says": "This must be a whole number."},
+        {"inventory-settings": "all", "field": "backpackColumns", "value": 0, "says": "This must be 1 or more."},
+        {"inventory-settings": "all", "field": "backpackColumns", "value": 17, "says": "This must be 16 or less."},
+        {"inventory-settings": "all", "field": "quickSlots", "value": ["quick:4"], "at": "quickSlots/0", "says": "This must be quick:0, quick:1, quick:2, quick:3."},
+        {"inventory-settings": "all", "field": "quickSlots", "value": ["quick:0", "quick:0", "quick:0", "quick:0", "quick:0"], "says": "There can be at most 4."},
+        {"inventory-settings": "all", "field": "quickSlots", "value": "quick:0", "says": "This must be a list."},
+        {"inventory-settings": "all", "field": "money", "value": "shell", "says": "There is no item shell."}
+      ]
+    }
+  ]
+}

@@ -105,6 +105,7 @@ static class EditorCheck
             Again(link, game, tile, another);
             Goals(link, game);
             Sounds(link, game);
+            Items(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -527,6 +528,170 @@ static class EditorCheck
         Same(Now(link, file), was, "as it was at first");
         Directory.Delete(link.Root + "/Odd", true);
     }
+
+    /// What players see of items: a colour that is written as text, and names for what the data calls by number.
+    static void Items(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var kind = e.Data.TypeOf("item");
+        bool small = e.Data.Records(kind).Count == 0;
+        if (small)
+        {
+            string own = link.Root + "/static-void.json";
+            File.WriteAllText(link.Root + "/data/items.json", @"{
+ ""format"": 1,
+ ""items"": [
+  {""id"": ""berry"", ""name"": ""Berry"", ""kind"": ""food"", ""text"": ""Sweet."", ""color"": ""#a03060"", ""length"": 0.2, ""width"": 0.2, ""mine"": [1]},
+  {""id"": ""staff"", ""name"": ""Old staff"", ""color"": ""#806040""}
+ ],
+ ""equipmentSlots"": [
+  {""slot"": ""head"", ""label"": ""Head"", ""column"": 0, ""row"": 0},
+  {""slot"": ""feet"", ""label"": ""Feet"", ""column"": 0, ""row"": 1}
+ ],
+ ""keys"": [
+  {""action"": ""inventory"", ""key"": ""I""},
+  {""action"": ""quick1"", ""key"": ""Alpha1""}
+ ],
+ ""backpackSize"": 24, ""backpackColumns"": 6, ""quickSlots"": [""quick:0""]
+}
+");
+            File.WriteAllText(own, File.ReadAllText(own).Replace("\"data/sounds.json\"]", "\"data/sounds.json\", \"data/items.json\"]"));
+            e = new EditorScreen(link);
+            p = Window(e, link);
+            That(e.Data != null, "items for a game without: " + p.All());
+        }
+        kind = e.Data.TypeOf("item");
+        var item = e.Data.Records(kind).Where(r => e.Data.Locked(r) == null && r.Node["color"] != null).OrderByDescending(r => r.Key == "gold").First();
+        string file = item.File, was = Now(link, file), old = item.Node["color"].Text;
+        e.Go(item); Wait(p);
+        That(p.Sees("Name in the rules") && p.Sees("Colour") && p.Sees(old) && p.Sees("Length of that block") && p.Sees("What players see. *game's rules on the server*") && (!small || p.Sees("Mine (*")), "an item's form: " + p.All());
+        Picture(p, game, "10-item");
+        // A colour, typed with and without its sign, and picked.
+        p.Press(p.Beside("Colour")[0]);
+        p.Type("a0c04");
+        That(p.Sees("*#a0c040*"), "what a colour looks like: " + p.All());
+        p.Type("12ab9f");
+        p.Hit(EditorKey.Enter);
+        Same(Of(e, "color"), "#12ab9f", "typed");
+        p.Press(p.Swatch("Name", "Colour"));
+        That(p.Sees("Used most"), "colours to pick from: " + p.All());
+        Picture(p, game, "10-item-colour");
+        p.Hit(EditorKey.Escape);
+        That(e.Data.Problems(e.Record).Count == 0 && p.Sees("1 change"), "a colour");
+        p.Press(p.Beside("Name")[0]);
+        p.Type("");
+        That(p.Sees("This can't be empty. Until then it stays *"), "it has to be called something: " + p.All());
+        p.Type("Something else");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string saved = Now(link, file), key = item.Key;
+        string[] a = was.Split('\n'), b = saved.Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) <= 2, "and no other line of the file");
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        item = e.Data.Find("item", key, file);
+        That(item.Node["color"].Text == "#12ab9f" && item.Title == "Something else" && e.Data.Problems(item).Count == 0, "it is there again");
+
+        // Where a slot is: not where another is.
+        var slots = e.Data.Records(e.Data.TypeOf("equipment-slot"));
+        e.Go(slots[1]); Wait(p);
+        string column = Of(slots[0], "column"), row = Of(slots[0], "row");
+        p.Press(p.Beside("Column")[0]); p.Type(column); p.Hit(EditorKey.Enter);
+        p.Press(p.Beside("Row")[0]); p.Type(row); p.Hit(EditorKey.Enter);
+        That(p.Sees("Another equipment slot is in the same place. *"), "two in one place: " + p.All());
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. Equipment slot *: Another equipment slot is in the same place. *") && Now(link, file) == saved, "aren't saved: " + p.All());
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        // One that a script writes says so, and nothing in it can be typed into.
+        var theirs = e.Data.Records(kind).FirstOrDefault(r => e.Data.Locked(r) != null);
+        if (theirs != null)
+        {
+            e.Go(theirs); Wait(p);
+            string name = theirs.Title;
+            That(p.Sees("*usables.mjs*") && !p.Sees("What players see. *"), "a script's: " + p.All());
+            p.Press(p.Beside("Name")[0]); p.Type("Mine"); p.Hit(EditorKey.Enter);
+            That(!e.Data.Changed && e.Record.Title == name, "is only looked at");
+        }
+        FirstAndLast(link, game, file, small);
+        if (!small) return;
+
+        // Keys, by the names that people have for what they do.
+        e.Go(e.Data.Records(e.Data.TypeOf("key-binding"))[1]); Wait(p);
+        That(p.Sees("Quick slot 1") && p.Sees("Search default keys"), "what it does: " + p.All());
+        Picture(p, game, "10-key");
+        p.Press(p.Beside("Key")[0]);
+        p.Type("I");
+        p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "I" && p.Sees("Another action has the same key."), "one key for two: " + p.All());
+        p.Press("Undo");
+        That(!e.Data.Changed, "as it was");
+        p.Press("Duplicate");
+        That(Of(e, "action") == "pickUp" && p.Sees("Pick up"), "another is for what has none yet: " + p.All());
+        p.Press("Undo");
+        That(!e.Data.Changed, "and gone");
+    }
+    /// The first record of a list with nothing in it, and the last one out again, with nothing but the mouse.
+    static void FirstAndLast(Link link, string game, string file, bool some)
+    {
+        string was = Now(link, file);
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        p.Press("Default key");
+        foreach (var one in some ? new[] { "Quick slot 1", "Inventory" } : new string[0]) { p.Press(one); Wait(p); p.Press("Delete"); Wait(p); }
+        That(e.Record == null && p.Sees("There are none yet.") && p.Sees("Nothing here yet"), "none: " + p.All());
+        Picture(p, game, "10-none-yet");
+        p.Press("New default key", 1);
+        Wait(p);
+        That(e.Record != null && Of(e, "action") == "inventory" && Of(e, "key") == "I" && p.Sees("Open and close the inventory") | p.Sees("*nventory*") && e.Data.Problems(e.Record).Count == 0, "the first: " + p.All());
+        Picture(p, game, "10-first");
+        p.Press("Undo");
+        That(e.Record == null && p.Sees("There are none yet."), "taken back: " + p.All());
+        p.Press("Redo");
+        That(e.Record != null && Of(e, "key") == "I", "and there again");
+        // Free ones come first, then those of other actions, and those that nothing here can change are not to be had.
+        p.Press(p.Beside("Key")[0]);
+        That(p.Sees("B") && p.Sees("F") && !p.Sees("Walking forward"), "free ones: " + p.All());
+        Picture(p, game, "10-keys-free");
+        p.Type("W");
+        That(p.Sees("Walking forward"), "whose it is: " + p.All());
+        Picture(p, game, "10-keys-engine");
+        p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "I" && p.Sees("\"Walking forward\" has this key already, and nothing here can change that. Free are B, F, *"), "not to be picked: " + p.All());
+        p.Hit(EditorKey.Escape);
+        bool goals = e.Data.Records(e.Data.TypeOf("goal")).Count > 0;
+        p.Press(p.Beside("Key")[0]); p.Type("G"); p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == (goals ? "I" : "G") && goals == p.Sees("\"Opening the playtest goals\" has this key already*"), "G is for goals where there are some: " + p.All());
+        if (goals) p.Hit(EditorKey.Escape); else p.Press("Undo");
+        That(Of(e, "key") == "I", "as before");
+        // The engine's own for dropping things, which nothing in this list says.
+        p.Press(p.Beside("Key")[0]); p.Type("X"); p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "X" && p.Sees("\"Drop\" has this key already.*"), "one that the engine gave away: " + p.All());
+        Picture(p, game, "10-taken");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(!p.Sees("Saved *") && e.Data.Changed && Now(link, file).Contains("\"keys\": []") | some, "not saved: " + p.All());
+        p.Press(p.Beside("Key")[0]); p.Type("Tab"); p.Hit(EditorKey.Enter);
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        // Opened again, it is there, and it can go though it was there.
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        p.Press("Default key"); p.Press("Inventory", 0); Wait(p);
+        That(Of(e, "key") == "Tab", "as it was saved: " + p.All());
+        p.Press("Delete"); Wait(p);
+        That(e.Data.Records(e.Data.TypeOf("key-binding")).Count == 0 && p.Sees("There are none yet."), "none again: " + p.All());
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *") && Now(link, file).Contains("\"keys\": []"), "and saved: " + p.All());
+        if (!some) Same(Now(link, file), was, "the file as it was");
+        File.WriteAllText(link.Root + "/" + file, was);
+    }
+    static string Of(ResourceRecord r, params string[] path) => r.Node.At(path)?.Text ?? "0";
 
     /// Something else writes the file while it is open here.
     static void Meanwhile(Link link, string game, string tile)
