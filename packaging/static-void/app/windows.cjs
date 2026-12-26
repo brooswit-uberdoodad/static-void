@@ -4,14 +4,7 @@
 // so that it can be tried without it.
 const path = require('node:path')
 const {fork} = require('node:child_process')
-
-/** The directory that the app was started with, whole, or undefined. args: what follows the app's own name. */
-function directoryIn(args, from, platform = process.platform) {
-  let given = args.find(a => a !== '' && !a.startsWith('-'))
-  // Windows takes the \" that ends "C:\my game\" for a quote in the name.
-  if (platform === 'win32') given = given?.replace(/"+$/, '')
-  return given ? (platform === 'win32' ? path.win32 : path).resolve(from, given) : undefined
-}
+const {begin, besides} = require('./begin.cjs')
 
 /** The app's own environment, less what would have Node load other code than what the app came with. */
 function plain(env) {
@@ -20,12 +13,13 @@ function plain(env) {
 }
 
 function start({app, BrowserWindow, Menu, dialog}) {
-  const given = directoryIn(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd())
+  const first = begin(process.argv.slice(app.isPackaged ? 1 : 2), {beside: besides(app.getPath('exe'))})
   // One app, with as many windows as wanted: a second start is one more window.
-  if (!app.requestSingleInstanceLock({directory: given})) return app.quit()
+  if (!app.requestSingleInstanceLock(first)) return app.quit()
   let windows = 0
 
-  function open(directory) {
+  /** how: as begin.cjs has it. Without, the start screen asks. */
+  function open(how = {}) {
     const win = new BrowserWindow({width: 1400, height: 900, minWidth: 900, minHeight: 600, title: 'Static Void', backgroundColor: '#17191c',
       // A session of its own that is never written down: the key to its game is in its address.
       webPreferences: {partition: 'window-' + ++windows, sandbox: true, contextIsolation: true, nodeIntegration: false}})
@@ -51,7 +45,7 @@ function start({app, BrowserWindow, Menu, dialog}) {
       contents.reload()
     })
 
-    const files = fork(path.join(__dirname, 'files.cjs'), directory === undefined ? [] : [directory], {env: plain(process.env), execArgv: [], stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true})
+    const files = fork(path.join(__dirname, 'files.cjs'), [JSON.stringify(how)], {env: plain(process.env), execArgv: [], stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true})
     const sorry = why => { if (!closed) dialog.showErrorBox('Static Void', why) }
     const never = why => { sorry('Static Void can’t start here. ' + why); win.destroy() }
     let said = ''
@@ -76,7 +70,7 @@ function start({app, BrowserWindow, Menu, dialog}) {
     return win
   }
 
-  app.on('second-instance', (_event, _args, _from, sent) => { open(sent?.directory).focus() })
+  app.on('second-instance', (_event, _args, _from, sent) => { open(sent ?? {}).focus() })
   app.on('window-all-closed', () => app.quit())
   return app.whenReady().then(() => {
     // No Edit menu: undo, copy and the rest are the editor's in the window, and a menu would take their keys.
@@ -85,8 +79,8 @@ function start({app, BrowserWindow, Menu, dialog}) {
       {label: 'File', submenu: [{label: 'New window', accelerator: 'CmdOrCtrl+Shift+N', click: () => open()}, {role: 'close', label: 'Close window'}]},
       {label: 'View', submenu: [{role: 'togglefullscreen'}, {role: 'toggleDevTools'}]},
     ]))
-    open(given)
+    open(first)
   })
 }
 
-module.exports = {start, directoryIn, plain}
+module.exports = {start, plain}

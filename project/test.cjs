@@ -604,15 +604,15 @@ test('the host: games, to who has the key', async () => {
 })
 
 test('the host in a desktop app: a window to pick a folder in, and why what it was started with isn\'t open', async () => {
-  const dir = copy(), {all} = mine(), answers = [undefined, dir], h = await host(all, {pick: async () => answers.shift(), started: 'There is no folder at C:/gone.'})
+  const dir = copy(), {all} = mine(), answers = [undefined, dir], h = await host(all, {pick: async () => answers.shift(), started: 'There is no folder at C:/gone.', at: dir})
   try {
-    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: [], picks: true, loads: false, started: 'There is no folder at C:/gone.'})
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: [], picks: true, loads: false, started: 'There is no folder at C:/gone.', at: dir})
     assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: ''})
     assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: dir})
     assert.equal((await ask(h, 'POST', '/open', {path: dir + ' other'})).status, 409)
     assert('started' in (await ask(h, 'GET', '/recents')).body)
     assert.equal((await ask(h, 'POST', '/open', {path: dir})).status, 200)
-    assert(!('started' in (await ask(h, 'GET', '/recents')).body), 'it is over once a game is open')
+    assert.deepEqual(Object.keys((await ask(h, 'GET', '/recents')).body), ['recents', 'picks', 'loads'], 'it is over once a game is open')
   } finally { await h.close() }
 })
 

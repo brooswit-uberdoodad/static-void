@@ -22,7 +22,7 @@ function layOut(out, {build, typescript, version = wanted.dependencies.typescrip
   const module = JSON.parse(fs.readFileSync(path.join(typescript, 'package.json'), 'utf8'))
   if (module.name !== 'typescript' || module.version !== version) throw Error(`Static Void needs typescript ${version}, as the world server does, and ${typescript} is ${module.name} ${module.version}.`)
   const files = [
-    ...['main.cjs', 'windows.cjs', 'files.cjs'].map(f => [path.join(__dirname, 'app', f), f]),
+    ...['main.cjs', 'windows.cjs', 'begin.cjs', 'files.cjs'].map(f => [path.join(__dirname, 'app', f), f]),
     ...engineFiles().map(f => [path.join(root, f), f]),
     ...['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm'].map(f => [path.join(build, 'Build', f), 'editor/Build/' + f]),
     ...['package.json', 'lib/typescript.js', 'LICENSE.txt', 'ThirdPartyNoticeText.txt'].map(f => [path.join(typescript, f), 'node_modules/typescript/' + f]),

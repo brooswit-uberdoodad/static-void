@@ -18,8 +18,12 @@ const {games} = require('./games.cjs')
 
 const KEY = 'x-static-void-key', most = 256 << 20
 
-/** What the start screen begins with. started: why the game that this was started with isn't open. */
-const known = (games, body, {pick, load, started}) => ({recents: games.recents(), picks: Boolean(pick), loads: Boolean(load), ...started && {started}})
+/** What the start screen begins with. started: why the game that this was
+ * started with isn't open. at: the directory to have in place. */
+const known = (games, body, {pick, load, started, at}) => ({recents: games.recents(), picks: Boolean(pick), loads: Boolean(load), ...started && {started}, ...at && {at}})
+
+/** What it was started with is over. */
+const begun = about => { delete about.started; delete about.at }
 
 /** What the editor asks, by address: with GET, or with POST and a JSON object. */
 const asks = {
@@ -32,7 +36,7 @@ const asks = {
     '/game': (games, {root}) => games.again(String(root)),
     '/open': (games, {path, copy}, about) => {
       const game = games.open(path, {copy: copy === true})
-      delete about.started
+      begun(about)
       return game
     },
     '/save': (games, {root, ...body}) => games.save(root, body),
@@ -47,7 +51,7 @@ const asks = {
     '/load': async (games, {path}, about) => {
       if (!about.load) throw new ProjectError('no-player', "Games can't be loaded from here.")
       await about.load(games.look(path))
-      delete about.started
+      begun(about)
       return {}
     },
   },
@@ -75,9 +79,10 @@ const PAGE = {
 /** Starts for what games.cjs has. app: the folder of the editor's build, to give
  * a browser as well. pick: asks the user for a folder, and gives its path or
  * nothing. load: plays the game in a directory. started: why the game that it was
- * started with isn't open. {address, key, link (with app), close}. */
-function host(games, {app, pick, load, started, port = 0, key = randomBytes(32).toString('hex')} = {}) {
-  const about = {pick, load, started}, wanted = Buffer.from(key), pages = app === undefined ? {} : appFiles(app)
+ * started with isn't open. at: the directory that the start screen has in place.
+ * {address, key, link (with app), close}. */
+function host(games, {app, pick, load, started, at, port = 0, key = randomBytes(32).toString('hex')} = {}) {
+  const about = {pick, load, started, at}, wanted = Buffer.from(key), pages = app === undefined ? {} : appFiles(app)
   const server = http.createServer(async (request, response) => {
     const answer = (status, body) => { response.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'}); response.end(JSON.stringify(body)) }
     try {
