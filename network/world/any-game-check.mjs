@@ -1,7 +1,7 @@
 // The one world server for every game, for real: puts two games in front of the
 // built bundle, publishes each into a SpacetimeDB of its own the way the desktop
 // app does, and joins each as a player's client would. Then two whose rules
-// can't run, which have to be refused.
+// can't run, which have to be refused and leave nothing behind.
 //   node network/world/any-game-check.mjs BUILD OVERLAY
 // BUILD: what `STATIC_VOID_ANY_GAME=1 network/world/build.sh BUILD` made.
 // OVERLAY: what `node tools/build-network-overlay.mjs BUILD OVERLAY` made of it.
@@ -28,17 +28,19 @@ const {DbConnection} = await client('index'), {observeV1} = await client('observ
 const bundle = fs.readFileSync(path.join(build, 'dist/bundle.js'), 'utf8')
 
 const freePort = () => new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => resolve(port)) }) })
+const taken = port => new Promise(resolve => { const s = net.createServer().once('error', () => resolve(true)).listen(port, '127.0.0.1', () => s.close(() => resolve(false))) })
 const soon = (what, promise, seconds = 60) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(Error(`${what}: not within ${seconds} s`)), seconds * 1000).unref())])
 
 /** Publishes a game's directory and gives what its first player sees on joining. */
-async function played(name, dir) {
+async function played(name, dir, port) {
   const {paths} = openProject(dir), {hash, text} = gameText({rules: fs.readFileSync(paths.rules), world: fs.readFileSync(paths.world), catalog: fs.readFileSync(paths.tiles)})
   const module = path.join(scratch, name + '.js'), said = []
   fs.writeFileSync(module, text + bundle)
   const server = localServer({bin, module, worlds: path.join(scratch, 'worlds'), database: 'a-game', log: (...words) => said.push(words.join(' '))})
-  const port = await freePort()
+  port ??= await freePort()
   try {
-    await server.start('127.0.0.1', port)
+    // One that doesn't start leaves nothing behind, before anybody stops it.
+    await server.start('127.0.0.1', port).catch(async error => { assert.deepEqual([server.bind, await taken(port)], [undefined, false], error.message); throw error })
     let connection
     try {
       const frame = await soon('the ground around the player', new Promise((resolve, reject) => {
@@ -87,12 +89,17 @@ try {
   assert.notEqual(ground(a), ground(b))
   assert.deepEqual([a.health, b.health], [[3], [7]])
   console.log('PASS one server build plays two games, each on its own ground and tiles and by its own rules')
-  await Promise.all(broken.map(async ([name, was, now, why]) => {
+  await Promise.all(broken.map(async ([name, was, now, why], i) => {
     const dir = path.join(scratch, name)
     fs.cpSync(yard, dir, {recursive: true})
     rules(dir, was, now)
-    await assert.rejects(played(name, dir), error => { console.log(error.message.split('\n').slice(0, 8).join('\n')); return why.test(error.message) && /Could not set up the local world/.test(error.message) })
+    const port = await freePort()
+    await assert.rejects(played(name, dir, port), error => { console.log(error.message.split('\n').slice(0, 8).join('\n')); return why.test(error.message) && /Could not set up the local world/.test(error.message) })
+    // Once they are right the game plays, on the same port.
+    rules(dir, now, was)
+    rules(dir, 'initialPlayerHealth = 3', `initialPlayerHealth = ${4 + i}`)
+    assert.deepEqual((await played(name, dir, port)).health, [4 + i])
   }))
-  console.log('PASS rules that can\'t run are refused, and it says why')
+  console.log('PASS rules that can\'t run are refused, it says why and leaves no server, and once they are right the game plays')
 } finally { fs.rmSync(scratch, {recursive: true, force: true}) }
 process.exit()

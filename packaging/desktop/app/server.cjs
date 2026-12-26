@@ -89,10 +89,12 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
         }
         await wait(100)
       }
-      const message = dead ? 'The local server stopped while starting' : 'The local server did not start'
+      throw Error(dead ? 'The local server stopped while starting' : 'The local server did not start')
+    })().catch(async error => {
+      // Whatever went wrong, nothing stays behind, so that the next start is a new one.
       if (running === current) await stop()
-      throw Error(message)
-    })()
+      throw error
+    })
     return current.ready
   }
 

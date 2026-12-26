@@ -13,11 +13,11 @@ const {parseServer, gamePage} = require('./app/address.cjs')
   const module = path.join(tmp, 'bundle.js')
   fs.writeFileSync(module, 'module')
   function fixture({publishCode = 0, foreign = false, never = false, early = false} = {}) {
-    const runs = [], children = []
+    const runs = [], children = [], killed = []
     let up = foreign
     const spawn = (file, args) => {
       const child = new EventEmitter()
-      child.kill = () => setImmediate(() => { up = false; child.emit('exit', 0) })
+      child.kill = () => { killed.push(path.basename(file)); setImmediate(() => { up = false; child.emit('exit', 0) }) }
       runs.push([path.basename(file), args])
       children.push(child)
       if (file.includes('spacetimedb-cli')) {
@@ -32,7 +32,7 @@ const {parseServer, gamePage} = require('./app/address.cjs')
     const fetch = async url => { assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/ping$/); if (!up) throw Error('refused'); return {ok: true} }
     const server = localServer({bin: '/bin-dir', module, worlds: path.join(tmp, 'worlds' + Math.random()), database: 'game',
       spawn, fetch, wait: ms => new Promise(r => setTimeout(r, Math.min(ms, 2)))})
-    return {server, runs, children}
+    return {server, runs, children, killed, fix: () => { publishCode = 0 }}
   }
 
   // Solo: one server on loopback, the module published once into this version's world.
@@ -60,7 +60,17 @@ const {parseServer, gamePage} = require('./app/address.cjs')
   console.log('PASS solo publishes once, LAN hosting rebinds, stop')
 
   await assert.rejects(fixture({foreign: true}).server.start('127.0.0.1'), /already in use/)
-  await assert.rejects(fixture({publishCode: 1}).server.start('127.0.0.1'), /Could not set up the local world \(publish exited 1\):\nUploading\nError: the rules are wrong$/)
+  // A module that can't be published leaves no server behind, and the same start works once it can.
+  const wrong = fixture({publishCode: 1})
+  for (let i = 1; i <= 2; i++) {
+    await assert.rejects(wrong.server.start('127.0.0.1'), /Could not set up the local world \(publish exited 1\):\nUploading\nError: the rules are wrong$/)
+    assert.equal(wrong.server.bind, undefined)
+    assert.deepEqual(wrong.killed, Array(i).fill('spacetimedb-standalone'))
+  }
+  wrong.fix()
+  assert.deepEqual(await wrong.server.start('127.0.0.1'), {port: 3000, database: 'game'})
+  assert.equal(wrong.server.bind, '127.0.0.1')
+  await wrong.server.stop()
   await assert.rejects(fixture({early: true}).server.start('127.0.0.1'), /stopped while starting/)
   const slow = fixture({never: true})
   await assert.rejects(slow.server.start('127.0.0.1'), /did not start/)
