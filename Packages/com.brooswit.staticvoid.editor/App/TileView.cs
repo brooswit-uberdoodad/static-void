@@ -3,136 +3,36 @@ using System.Globalization;
 using System.Text;
 using StaticVoid.Authoring;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace StaticVoid.EditorApp
 {
     /// A tile as the game shows it. The engine's own StreamedWorld gets a world
-    /// of nothing but this one, as it is in the form now, and a camera looks at
-    /// it. It can be turned by dragging. A flat tile has no picture here: the
-    /// engine leaves drawing those to the game.
-    public sealed class TileView : IView, IDisposable
+    /// of nothing but this one, as it is in the form now. A flat tile has no
+    /// picture here: the engine leaves drawing those to the game.
+    public sealed class TileView : Likeness
     {
-        const float Lens = 30;
-        readonly Material material;
-        readonly GameObject stage;
-        readonly Camera eye;
-        GameObject world;
-        RenderTexture picture;
-        Renderer drawn;
-        string shown, wanted, problem;
-        int id, across, down;
-        float turn, lean, fromTurn, fromLean, fromX, fromY;
-        bool stale;
+        public TileView(Transform parent, Material material) : base(parent, material, "Tile picture", 28, -30, 25) { }
 
-        public TileView(Transform parent, Material material)
+        protected override string Says => "Drag to turn it. The game's own materials aren't here.";
+
+        protected override string Of(EditorScreen screen, ResourceRecord r, out string key)
         {
-            this.material = material;
-            stage = new GameObject("Tile picture");
-            stage.transform.SetParent(parent, false);
-            var at = new GameObject("Eye");
-            at.transform.SetParent(stage.transform, false);
-            eye = at.AddComponent<Camera>();
-            // It draws when it is told to, into its picture only.
-            eye.enabled = false;
-            eye.clearFlags = CameraClearFlags.SolidColor;
-            eye.backgroundColor = new Color(.42f, .5f, .58f);
-            eye.fieldOfView = Lens;
-            eye.nearClipPlane = .05f;
-            eye.farClipPlane = 200;
-            Straight();
-        }
-        void Straight() { turn = -30; lean = 25; }
-
-        // ---- in the window
-
-        static string Shape(ResourceRecord r) => r.Node.Kind == JsonKind.Object && r.Node["shape"] != null && r.Node["shape"].Kind == JsonKind.String ? r.Node["shape"].Text : "";
-        public float Tall(EditorScreen screen, ResourceRecord r, string[] path, float width) => Shape(r) == "" ? 0 : 22 + High(width) + 22;
-        static float High(float width) => Mathf.Min(300, width * .75f);
-
-        public void Draw(EditorScreen screen, Box box, ResourceRecord r, string[] path)
-        {
-            var c = screen.C;
-            if (!(c.S is ImguiSurface s)) return;
-            c.Line(box.Top(22, out var rest), "In the game", Look.Small, Look.Off);
-            var pane = rest.Top(High(box.W), out rest);
-            string raw = screen.Data.TextOf(r.File).Substring(r.Node.Start, r.Node.End - r.Node.Start);
-            if (raw != wanted)
-            {
-                bool other = !(r.Node["id"] != null && r.Node["id"].TryNumber(out double n) && n == id);
-                wanted = raw;
-                id = r.Node["id"] != null && r.Node["id"].TryNumber(out n) ? (int)n : 0;
-                if (other) Straight();
-                stale = true;
-            }
-            int w = Mathf.Max(1, Mathf.RoundToInt(pane.W * s.Scale)), h = Mathf.Max(1, Mathf.RoundToInt(pane.H * s.Scale));
-            if (w != across || h != down) { across = w; down = h; stale = true; }
-
-            if (c.Down("tile picture", pane)) { fromTurn = turn; fromLean = lean; fromX = c.Pointer.X; fromY = c.Pointer.Y; }
-            if (c.Drags("tile picture"))
-            {
-                float t = fromTurn + (c.Pointer.X - fromX) * .5f, l = Mathf.Clamp(fromLean + (c.Pointer.Y - fromY) * .5f, 2, 89);
-                if (t != turn || l != lean) { turn = t; lean = l; stale = true; }
-            }
-            // The last one, until the next frame has another.
-            if (problem == null && picture != null) s.Picture(pane, picture); else s.Fill(pane, Look.Back);
-            c.Frame(pane, Look.Line);
-            if (problem != null) c.Words(pane.X + 12, pane.Y + 12, pane.W - 24, problem, Look.Text, Look.Dim);
-            c.Line(rest.Top(22, out _), "Drag to turn it. The game's own materials aren't here.", Look.Small, Look.Dim);
+            key = r.Key;
+            var shape = r.Node.Kind == JsonKind.Object ? r.Node["shape"] : null;
+            return shape == null || shape.Kind != JsonKind.String || shape.Text == "" ? null : screen.Data.TextOf(r.File).Substring(r.Node.Start, r.Node.End - r.Node.Start);
         }
 
-        // ---- between passes
-
-        /// Draws it if anything about it is new. For Update, as a camera can't draw while the window does.
-        public void Render()
+        protected override Bounds? Build(GameObject world, string what)
         {
-            if (!stale || wanted == null || across == 0) return;
-            stale = false;
-            if (wanted != shown) { shown = wanted; Build(); }
-            if (drawn == null) return;
-            if (picture == null || picture.width != across || picture.height != down)
-            {
-                Drop(picture);
-                picture = new RenderTexture(across, down, 24) { antiAliasing = 4, name = "Tile picture" };
-                eye.targetTexture = picture;
-            }
-            var all = drawn.bounds;
-            var way = Quaternion.Euler(lean, turn, 0);
-            // All of it, whichever way it is turned, also where the picture is narrower than it is high.
-            float half = Lens / 2 * Mathf.Deg2Rad, narrow = Mathf.Atan(Mathf.Tan(half) * Mathf.Min(1, (float)across / down));
-            eye.aspect = (float)across / down;
-            eye.transform.rotation = way;
-            eye.transform.position = all.center - way * Vector3.forward * (Mathf.Max(.3f, all.extents.magnitude) / Mathf.Sin(narrow) * 1.05f);
-            eye.Render();
-        }
-
-        void Build()
-        {
-            if (world != null)
-            {
-                // Now, and not after this frame, when it is destroyed.
-                world.SetActive(false);
-                Object.Destroy(world);
-            }
-            drawn = null;
-            problem = null;
-            world = new GameObject("World");
-            world.transform.SetParent(stage.transform, false);
+            var tile = new JsonText(what).Root;
             var streamed = world.AddComponent<StreamedWorld>();
-            streamed.surface = material;
-            try
-            {
-                var catalog = new TextAsset(Catalog(shown));
-                streamed.Configure(catalog);
-                streamed.ApplyWindow(Frame(Hash(catalog.bytes), id, shape: new JsonText(shown).Root["shape"].Text));
-                foreach (var r in world.GetComponentsInChildren<MeshRenderer>()) if (r.gameObject.name == "Cubes") drawn = r;
-            }
-            // Half of an edit can be anything, and the form says what is wrong with it.
-            catch (Exception e) { Debug.LogWarning("Tile picture: " + e); }
-            if (drawn == null) { problem = "The engine can't draw it as it is now."; world.SetActive(false); }
+            streamed.surface = Material;
+            var catalog = new TextAsset(Catalog(what));
+            streamed.Configure(catalog);
+            streamed.ApplyWindow(Frame(Hash(catalog.bytes), tile["id"] != null && tile["id"].TryNumber(out double n) ? (int)n : 0, tile["shape"].Text));
+            foreach (var r in world.GetComponentsInChildren<MeshRenderer>()) if (r.gameObject.name == "Cubes") return r.bounds;
+            return null;
         }
-        static void Drop(RenderTexture t) { if (t != null) { t.Release(); Object.Destroy(t); } }
-        public void Dispose() { Drop(picture); picture = null; Object.Destroy(stage); }
 
         // ---- the world it stands in, as the world server would send it
 

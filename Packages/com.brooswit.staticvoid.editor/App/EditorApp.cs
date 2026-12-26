@@ -12,7 +12,7 @@ namespace StaticVoid.EditorApp
         /// Where it isn't a page: the same link that a browser would get.
         public const string Link = "SV_EDITOR_LINK";
         ImguiSurface surface;
-        TileView tiles;
+        Likeness[] pictures;
         bool unsaved;
 
         public EditorScreen Screen { get; private set; }
@@ -32,13 +32,17 @@ namespace StaticVoid.EditorApp
             // Here and not above: Unity lets nothing make a style while it makes this.
             surface = new ImguiSurface();
             Screen = new EditorScreen(new HttpHost(this, link));
-            tiles = new TileView(transform, Resources.Load<Material>("StaticVoidEditorTile"));
-            Screen.Views["tile"] = tiles;
+            var plain = Resources.Load<Material>("StaticVoidEditorTile");
+            var tile = new TileView(transform, plain);
+            var look = new LookView(transform, plain);
+            pictures = new Likeness[] { tile, look };
+            Screen.Views["tile"] = tile;
+            Screen.Views["look"] = look;
         }
         void OnGUI() { surface.Pass(Screen.Draw); }
         void Update()
         {
-            tiles.Render();
+            foreach (var p in pictures) p.Render();
             bool any = Screen.Data != null && Screen.Data.Changed;
             if (any == unsaved) return;
             unsaved = any;
@@ -46,7 +50,7 @@ namespace StaticVoid.EditorApp
             StaticVoidEditor_Unsaved(any ? 1 : 0);
 #endif
         }
-        void OnDestroy() { tiles?.Dispose(); }
+        void OnDestroy() { if (pictures != null) foreach (var p in pictures) p.Dispose(); }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void StaticVoidEditor_Unsaved(int any);
