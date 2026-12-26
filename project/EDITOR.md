@@ -6,7 +6,7 @@ the engine's own rules decide what is valid. It knows no game.
 
 **Now there is** a start screen that asks which game to open, and for that game
 its data, saving, the whole window with its lists, forms and pickers, a picture
-to drag boxes in, one to paint the tiles of buildings and towns in, one for the walls along their sides, and beside it the tile as the engine draws it. In the desktop
+to drag boxes in, one to paint the tiles of buildings and towns in, one for the walls along their sides, and beside it the tile, character or item as the engine draws it. In the desktop
 app **Load** plays a game in the same window. Elsewhere what it saved
 can be played by a command of its own (below).
 
@@ -152,7 +152,7 @@ right. See "What can be saved" below.
 | Window | `EditorScreen` and what it uses, there too | Start screen (`GamePicker`), browser, forms, dialogs, pictures to work in |
 | Player | `Packages/com.brooswit.staticvoid.player`, and `project/play.cjs` | Plays any game's directory with the data that it finds beside its page |
 | Desktop app | `packaging/static-void` | Electron windows for the App, each with a host of its own, and the folder window |
-| App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
+| App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, and tiles, characters and items as the engine draws them |
 
 Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
 (boxes, lines of text, where to type) and reaches the host through an `IHost`, so
@@ -164,6 +164,13 @@ A tile's picture is not a second way to draw tiles: `TileView` gives a real
 send it. It has the engine's plain colours and not the materials of the game.
 A tile without a shape has no such picture, as the engine leaves it to the game
 to draw it, and shows its boxes only.
+
+`LookView` does the same for the art of characters and items, with the engine's
+own `CharacterLibrary`: a voxel model, a skeleton with what is on it by itself, a
+kind of character with what it wears and holds, standing there as in the game, and
+what an item looks like, also beside the item itself. An item without art has no
+picture. This is only to look at: none of that art can be changed here yet.
+Both are a `Likeness`, which has the camera and the turning.
 
 The host gives the editor one thing, what `openProject` says of a directory,
 and the text of the files it names. It gets back the text of the files that
@@ -329,7 +336,7 @@ The rest is code, by the name the data gives:
 - **A picture to work in**: a type or a field has a `view`, and code gives
   `Views` an `IView` under that name, such as `BoxesView` for `boxes`. Without
   one it is a plain form. One that needs Unity is given by the app, such as
-  `TileView` for `tile`.
+  `TileView` for `tile` and `LookView` for `look`.
 - **A check** that a description can't say: in `validate.cjs`, for the save, and
   as one of `ProjectData.Rules` to show it while editing. The engine's check
   has the last word all the same.

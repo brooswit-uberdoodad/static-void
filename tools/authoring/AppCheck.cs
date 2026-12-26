@@ -190,6 +190,7 @@ static class AppCheck
             pictured.Add(string.Join(",", all.Where((c, i) => i % 7 == 0)));
         }
         That(solid > 0 && pictured.Count > solid / 2, "they look different: " + pictured.Count + " of " + solid);
+        Looks(p, e, game);
         That(!e.Data.Changed, "looking changes nothing");
 
         // One of them, in another colour.
@@ -241,6 +242,52 @@ static class AppCheck
 
     /// Another day, started without a game: it is picked from the ones opened
     /// lately. On a screen with more dots, and the host going away.
+    // The art of characters and items: every kind of character and what it is made of, and an item by what it looks like.
+    static void Looks(AppPage p, EditorScreen e, string game)
+    {
+        Func<string, List<ResourceRecord>> of = id => e.Data.Records(e.Data.TypeOf(id)).ToList();
+        var looks = new HashSet<string>(of("item-look").Select(r => r.Key));
+        bool moved = looks.Count == 0;
+        foreach (string id in new[] { "model", "rig", "item-look", "character-kind", "item" })
+        {
+            var all = of(id);
+            var pictured = new HashSet<string>();
+            // Some of each, as this draws them far slower than the engine does.
+            var some = all.Where((r, i) => i % Math.Max(1, all.Count / 24) == 0).ToList();
+            foreach (var r in some)
+            {
+                e.Go(r);
+                p.Pass(); p.Pass();
+                bool art = id != "item" || looks.Contains(r.Key);
+                That((p.Picture != null) == art && p.Sees("In the game") == art, (art ? "a picture of " : "no picture of ") + e.NameOf(r) + ": " + p.All());
+                if (!art) continue;
+                var dots = Of(p);
+                int back = dots[0];
+                That(dots.Count(c => c != back) > dots.Length * .01, "it can be seen: " + e.NameOf(r));
+                // All of it is in the picture.
+                int w = p.Picture.width, h = p.Picture.height;
+                That(Enumerable.Range(0, w).All(x => dots[x] == back && dots[(h - 1) * w + x] == back) && Enumerable.Range(0, h).All(y => dots[y * w] == back && dots[y * w + w - 1] == back), "it is whole: " + e.NameOf(r));
+                pictured.Add(string.Join(",", dots.Where((c, i) => i % 7 == 0)));
+                if (pictured.Count == 1 || r == some.Last()) Keep(p, game, "5-" + id + (pictured.Count == 1 ? "" : "-other"));
+            }
+            if (some.Count == 0) continue;
+            // Turned by hand, and as it was at first with the next one.
+            bool alive = id == "rig" || id == "character-kind";
+            var one = some.First(r => id != "item" || looks.Contains(r.Key));
+            e.Go(one); Wait(p);
+            var before = Of(p);
+            p.Drag(p.Pane.X + 20, p.Pane.Y + 20, 60, 30);
+            That(!Of(p).SequenceEqual(before), id + ": a drag turns it");
+            // A character stands there as it does in the game, which is never quite still. Anything else is, and isn't drawn again.
+            var after = Of(p);
+            Wait(p);
+            That(ReferenceEquals(Of(p), after) != alive, id + (alive ? ": it moves" : ": it is still"));
+            for (int i = 0; alive && !moved && i < 90; i++) { p.Pass(); moved = !Of(p).SequenceEqual(after); }
+            That(pictured.Count >= some.Count(r => id != "item" || looks.Contains(r.Key)) / 2, id + ": they look different: " + pictured.Count + " of " + some.Count);
+        }
+        That(moved, "they stand as in the game, and breathe");
+    }
+
     static void Again(string link, string game, string key, Process host)
     {
         var app = Start(link);

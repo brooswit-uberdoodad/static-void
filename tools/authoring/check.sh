@@ -16,10 +16,12 @@ out=$(mktemp -d)
 trap 'rm -r "$out"' EXIT
 authoring=Packages/com.brooswit.staticvoid/Authoring
 . tools/world/runtime-files.sh
-mkdir "$out/runtime"
+mkdir "$out/runtime" "$out/looks"
 python3 tools/authoring/older.py "$out/runtime" $(printf 'Packages/com.brooswit.staticvoid/Runtime/%s.cs ' "${runtimeFiles[@]}")
+# What the editor shows characters and items with.
+python3 tools/authoring/older.py "$out/looks" Packages/com.brooswit.staticvoid/Runtime/{CharacterLook,VoxelCharacter,UseMotion,StaticVoidItemModels}.cs
 # What Unity fills in, or the engine's own files leave unused, is no fault here.
-$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/app.exe" tools/authoring/{AppCheck,AppStubs,EditorPage}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.editor/App/*.cs "$out"/runtime/*.cs & app=$!
+$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/app.exe" tools/authoring/{AppCheck,AppStubs,EditorPage}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.editor/App/*.cs "$out"/{runtime,looks}/*.cs & app=$!
 # The game's own runner of playtest goals, its panel, and what plays its sounds: the player has them as they are.
 mkdir "$out/goals" "$out/panel"
 python3 tools/authoring/older.py "$out/goals" Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs
@@ -27,7 +29,7 @@ python3 tools/authoring/older.py "$out/panel" Packages/com.brooswit.staticvoid/R
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/play.exe" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.player/Player/*.cs "$out"/{runtime,goals,panel}/*.cs & play=$!
 # What only a build for the web has is compiled as well. It runs nowhere here, and whether Unity
 # lets a package have what it names is still for Unity to say.
-$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -target:library -define:UNITY_WEBGL -out:"$out/web.dll" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.{editor/App,player/Player}/*.cs "$out"/{runtime,goals,panel}/*.cs & web=$!
+$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -target:library -define:UNITY_WEBGL -out:"$out/web.dll" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.{editor/App,player/Player}/*.cs "$out"/{runtime,looks,goals,panel}/*.cs & web=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/data.exe" tools/authoring/ProjectDataCheck.cs $authoring/*.cs & data=$!
 # What that runner says of the same cases as the save and the editor.
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/goals.exe" tools/authoring/{GoalCheck,AppStubs}.cs $authoring/*.cs "$out"/goals/*.cs & goals=$!
