@@ -26,6 +26,9 @@ namespace StaticVoid.Authoring
         public readonly List<(string file, string type, string key, int at, string[] path, string text)> Problems = new List<(string, string, string, int, string[], string)>();
         /// The game's rules, to be read before they are trusted. Null unless that is what it waits for.
         public string RulesFile, RulesText, RulesHash;
+        /// What stands for all that rooms which were saved would lose by it, as Problem
+        /// says. Null unless it waits for a yes to that, and then this comes with the next.
+        public string Agree;
     }
 
     /// A game that was opened lately.
@@ -74,7 +77,7 @@ namespace StaticVoid.Authoring
         /// to begin with, and opened gets null if the user is to pick a game.
         void Open(string root, Action<OpenedGame> opened, Action<string> failed);
         /// trust: the hash of the rules that the user said may run, or null.
-        void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer);
+        void Save(string root, IList<(string file, string was, string text)> changes, string trust, string agree, Action<SaveAnswer> answer);
 
         void Recents(Action<KnownGames> answer, Action<string> failed);
         /// Takes one off that list, and nothing else.
@@ -134,8 +137,8 @@ namespace StaticVoid.Authoring
             return folder;
         }
         static int Number(JsonNode n) => n != null && n.TryNumber(out double v) ? (int)v : 0;
-        public static string Saving(string root, IEnumerable<(string file, string was, string text)> changes, string trust) =>
-            "{\"root\":" + JsonText.Quote(root) + ",\"trust\":" + (trust == null ? "null" : JsonText.Quote(trust)) + ",\"changes\":[" +
+        public static string Saving(string root, IEnumerable<(string file, string was, string text)> changes, string trust, string agree = null) =>
+            "{\"root\":" + JsonText.Quote(root) + ",\"trust\":" + (trust == null ? "null" : JsonText.Quote(trust)) + (agree == null ? "" : ",\"agree\":" + JsonText.Quote(agree)) + ",\"changes\":[" +
             string.Join(",", changes.Select(c => "{\"file\":" + JsonText.Quote(c.file) + ",\"was\":" + JsonText.Quote(c.was) + ",\"text\":" + JsonText.Quote(c.text) + "}")) + "]}";
         public static SaveAnswer Saved(string json)
         {
@@ -144,6 +147,7 @@ namespace StaticVoid.Authoring
             if (d["problems"] != null)
                 foreach (var p in d["problems"].Members)
                     a.Problems.Add((FieldType.Text(p.Value, "file"), FieldType.Text(p.Value, "type"), FieldType.Text(p.Value, "key"), p.Value["at"] == null ? -1 : Number(p.Value["at"]), FieldType.Texts(p.Value["path"]), FieldType.Text(p.Value, "text")));
+            if (d["agree"] != null) a.Agree = FieldType.Text(d, "agree");
             var rules = d["rules"];
             if (rules != null) { a.RulesFile = FieldType.Text(rules, "file"); a.RulesText = FieldType.Text(rules, "text"); a.RulesHash = FieldType.Text(rules, "hash"); }
             return a;

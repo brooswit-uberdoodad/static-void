@@ -38,6 +38,7 @@ sealed class Link : IHost, IDisposable
     {
         var ask = (HttpWebRequest)WebRequest.Create(address + path);
         ask.Proxy = null;
+        ask.KeepAlive = false; // The host drops a connection that nobody used for some seconds.
         ask.Headers["X-Static-Void-Key"] = with ?? key;
         if (body != null)
         {
@@ -62,10 +63,10 @@ sealed class Link : IHost, IDisposable
     public void Folder(string path, Action<GameFolder> answer, Action<string> failed) => Get("/folder", HostMessages.Path(path), HostMessages.Folder, answer, failed);
     public void Pick(Action<string> answer, Action<string> failed) => Get("/pick", "{}", HostMessages.Picked, answer, failed);
     public void Load(string path, Action done, Action<string> failed) => Get("/load", HostMessages.Path(path), text => true, ok => done(), failed);
-    public void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer)
+    public void Save(string root, IList<(string file, string was, string text)> changes, string trust, string agree, Action<SaveAnswer> answer)
     {
         Saves++;
-        string said = Ask("/save", HostMessages.Saving(root, changes, trust));
+        string said = Ask("/save", HostMessages.Saving(root, changes, trust, agree));
         later.Enqueue(() => answer(HostMessages.Saved(said)));
     }
     int passes;
@@ -118,6 +119,7 @@ static class EditorCheck
             TownTiles(link, game);
             Walls(link, game);
             Towns(link, game);
+            TownRules(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -780,6 +782,8 @@ static class EditorCheck
         {
             p.Hit(EditorKey.Save); Wait(p);
             if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+            // Other hills may move a town of some room, whatever becomes of those that the game has now.
+            if (p.Sees("Saved rooms may lose their towns")) { p.Press("Save anyway"); Wait(p); }
         };
         e.Go(world); Wait(p);
         That(p.Sees("Worlds (*") && p.Sees("Worlds that people already play in *"), "a world: " + p.All());
@@ -1018,6 +1022,66 @@ static class EditorCheck
         p.Press("+ At war with"); Wait(p);
         That(e.Record.Node["enemies"].Members.Count == 0, "with none now: " + p.All());
         Picture(p, game, "19-at-peace");
+    }
+
+    /// What all towns go by: saved ones find what was asked for before, so that stays.
+    static void TownRules(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var type = e.Data.TypeOf("town-rules");
+        var rules = e.Data.Records(type).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["former"]?.Members.Count > 0 && r.Node["order"].Members.Count > 2);
+        if (rules == null) return;
+        string file = rules.File, was = Now(link, file);
+        int olds = rules.Node["former"].Members.Count, last = rules.Node["order"].Members.Count - 1;
+        Func<JsonNode, string> row = list => string.Join(" ", list.Members.Select(m => m.Value.Text));
+        string order = row(rules.Node["order"]);
+        e.Go(rules); Wait(p);
+        That(p.Sees("What a town builds, in turn (" + (last + 1) + ")"), "the rules of towns: " + p.All());
+        Picture(p, game, "20-town-rules");
+        var form = p.Find("Hall");
+        p.Reach("Orders from before (" + olds + ")", form);
+        p.Press("+ Add"); Wait(p);
+        Same(row(e.Record.Node["order"]), order + " hall", "one more at the end");
+        p.Reach("Orders from before (" + olds + ")", form);
+        p.Press(p.Beside("#" + (last + 2), "* ▼")[0]); Wait(p);
+        p.Type("farm"); p.Hit(EditorKey.Enter); Wait(p);
+        Same(row(e.Record.Node["order"]), order + " farm", "of what was picked");
+
+        // The old one has to go to the others, and one press puts it there.
+        string put = "Add it as it was to \"Orders from before\"";
+        That(e.Data.Problems().Single().Path.Single() == "order", "one thing is wrong: " + string.Join("; ", e.Data.Problems().Select(x => string.Join("/", x.Path) + " " + x.Text)));
+        p.Reach(put, form);
+        Picture(p, game, "20-order-owed");
+        p.Press(put); Wait(p);
+        That(!p.Sees(put) && !e.Data.Problems().Any() && e.Record.Node["former"].Members.Count == olds + 1, "it is there");
+        Same(row(e.Record.Node["former"].Members[olds].Value), order, "as it was");
+        // Those before it can't be changed or taken out, and the new one can.
+        That(e.Data.Locked(e.Record, new[] { "former", "0", "0" }) != null && e.Data.Locked(e.Record, new[] { "former", olds.ToString(), "0" }) == null, "what is held");
+        p.Reach("Orders from before (" + (olds + 1) + ")", form); p.Roll(form.X, form.Y, 500); Wait(p);
+        Picture(p, game, "20-former");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "it is saved: " + p.All());
+        var now = new JsonText(Now(link, file)).Root["towns"];
+        Same(row(now["order"]) + ", " + row(now["former"].Members[olds].Value), order + " farm, " + order, "in the file");
+        string[] had = was.Split('\n'), has = Now(link, file).Split('\n');
+        That(has.Except(had).Count() <= 3 && had.Except(has).Count() <= 2, "and little else is different: " + string.Join("\n", has.Except(had)));
+        // From then on that one stays, too.
+        That(e.Data.Locked(e.Record, new[] { "former", olds.ToString(), "0" }) != null, "what was saved is held");
+
+        // Farther apart, no town is where it was. That is saved only by who says that they may go.
+        string max = Of(e, "distance", "max"), further = (double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        was = Now(link, file);
+        e.Data.Set(e.Record, new[] { "distance", "max" }, further); Wait(p);
+        p.Hit(EditorKey.Save); Wait(p);
+        That(p.Sees("Saved rooms may lose their towns") && p.Sees("With this, * founded anew, and lose* Nothing is saved until you say so."), "it asks first: " + p.All());
+        Picture(p, game, "20-towns-lost");
+        p.Press("Cancel"); Wait(p);
+        That(!p.Sees("Saved rooms may*") && p.Sees("Not saved.") && Now(link, file) == was && e.Data.Changed, "and leaves the file as it was");
+        p.Hit(EditorKey.Save); Wait(p);
+        p.Press("Save anyway"); Wait(p);
+        That(p.Sees("Saved *") && Now(link, file).Split('\n').Except(was.Split('\n')).Single().Contains(further), "it is saved: " + p.All());
     }
 
     /// The pieces of towns: what a tileset says of them, one of them drawn, and a way up.

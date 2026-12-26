@@ -47,7 +47,7 @@ wait $keys
 
 data() {
   node -e 'process.stdout.write(JSON.stringify(require("./project/open.cjs").openProject(process.argv[1])))' "$1" > "$2/game.json" &&
-  "$mono" "$out/data.exe" "$1" "$2/game.json" "$2" project/cases/untouched.json project/cases/{tile,goal,goal-list,sounds,items,world,town,folk,plans,town-tiles,wall-patterns,towns,like}.json &&
+  "$mono" "$out/data.exe" "$1" "$2/game.json" "$2" project/cases/untouched.json $(ls project/cases/*.json | grep -v /untouched) &&
   node tools/authoring/compare.cjs "$1" "$2"
 }
 items() {

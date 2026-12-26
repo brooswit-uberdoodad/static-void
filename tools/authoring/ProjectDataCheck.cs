@@ -253,7 +253,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town", "town-unit", "called-unit", "study", "town-rules", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -648,8 +648,13 @@ static class ProjectDataCheck
     {
         var type = new JsonText(description).Root["types"]["types"].Members.Select(m => m.Value).First(t => t["id"].Text == kind);
         Func<JsonNode, string> raw = (of ?? from).Raw;
-        string text = Put(o => of != null ? o.Text : from.Raw(o), document, type["shape"].Text == "record" ? new string[0] : type["at"].Members.Select(m => m.Value.Text == "*" ? home : m.Value.Text).ToArray(), type["shape"].Text == "record" ? raw(records.Single()) :
-            type["shape"].Text == "list" ? "[" + string.Join(",", records.Select(raw)) + "]" : "{" + string.Join(",", records.Select((r, i) => JsonText.Quote(names[i]) + ":" + raw(r))) + "}", type["keys"]?.Members.Select(m => m.Value.Text).ToArray());
+        Func<JsonNode, string> plain = o => of != null ? o.Text : from.Raw(o);
+        var at = type["at"].Members.Select(m => m.Value.Text == "*" ? home : m.Value.Text).ToArray();
+        var keys = type["keys"]?.Members.Select(m => m.Value.Text).ToArray();
+        // One that is a part of something else keeps what is beside it there.
+        string text = type["shape"].Text != "record" ? Put(plain, document, at, type["shape"].Text == "list" ? "[" + string.Join(",", records.Select(raw)) + "]"
+            : "{" + string.Join(",", records.Select((r, i) => JsonText.Quote(names[i]) + ":" + raw(r))) + "}", keys) : Put(plain, document.At(at), new string[0], raw(records.Single()), keys);
+        if (type["shape"].Text == "record" && at.Length > 0) text = Put(plain, document, at, text, keys);
         // What else it has: whole files of other kinds, or items, and sounds that can be played.
         var beside = from.Root["beside"]?.Members ?? new List<JsonMember>();
         var items = from.Root["items"];
