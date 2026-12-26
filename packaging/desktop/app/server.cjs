@@ -80,10 +80,10 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
       '--data-dir', path.join(root, 'data'), '--jwt-priv-key-path', path.join(root, 'private.pem'),
       '--jwt-pub-key-path', path.join(root, 'public.pem'), '--non-interactive'], ['ignore', 'pipe', 'pipe'])
     const said = words(child, 8)
-    let dead = false
+    let dead = false, ran = true
     const exited = new Promise(resolve => {
       child.once('exit', code => { dead = `exit ${code}`; resolve() })
-      child.once('error', error => { dead = error.message; resolve() })
+      child.once('error', error => { dead = error.message; ran = false; resolve() })
     })
     const current = {bind, port, child, exited}
     running = current
@@ -97,7 +97,7 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
         await wait(100)
       }
       const why = said()
-      throw Object.assign(Error(`${dead ? `The local server stopped while starting (${dead})` : 'The local server did not start'}${why && ':\n' + why}`), {stopped: !!dead})
+      throw Object.assign(Error(`${dead ? `The local server stopped while starting (${dead})` : 'The local server did not start'}${why && ':\n' + why}`), {stopped: !!dead && ran})
     })().catch(async error => {
       // Whatever went wrong, nothing stays behind, so that the next start is a new one.
       if (running === current) await stop()

@@ -562,7 +562,7 @@ test('the scripts: Static Void and a game are packaged by the same one', {skip: 
   const inside = list(path.join(scratch, 'static-void-linux-x64.tar.gz'))
   for (const f of ['main.cjs', 'node_modules/typescript/lib/typescript.js', 'network/world/any-game.cjs', 'editor/Build/out.wasm', 'player/index.html', 'module.js', 'spacetime/spacetimedb-standalone']) assert(inside.includes('Static Void-made/app/' + f), f)
   const asked = fs.readFileSync(log, 'utf8').trim().split('\n')
-  assert.deepEqual([asked[1], ...asked.slice(3, 7), asked.at(-1)], ['@electron/packager@20', 'Static Void', '--platform=linux', '--arch=x64', '--electron-version=45.8.2', '--no-prune'])
+  assert.deepEqual([asked[1], ...asked.slice(3, 7), ...asked.slice(-2)], ['@electron/packager@20', 'Static Void', '--platform=linux', '--arch=x64', '--electron-version=45.8.2', '--no-asar', '--no-prune'])
   // Another package under typescript's name isn't taken.
   const other = run('packaging/static-void/build.sh', ['linux', 'x64', build, web, server, 'other.tar.gz'])
   assert.notEqual(other.status, 0)
@@ -572,5 +572,5 @@ test('the scripts: Static Void and a game are packaged by the same one', {skip: 
   const played = run('packaging/desktop/build.sh', ['linux', 'x64', web, path.join(scratch, 'bundle.js'), 'yard-linux-x64.tar.gz'])
   assert.equal(played.status, 0, played.stderr)
   assert(list(path.join(scratch, 'yard-linux-x64.tar.gz')).includes('yard-made/app/web/index.html'))
-  assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').at(-1), '--overwrite')
+  assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').at(-1), '--no-asar')
 })
