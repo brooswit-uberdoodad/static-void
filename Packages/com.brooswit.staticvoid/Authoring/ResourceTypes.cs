@@ -7,10 +7,11 @@ namespace StaticVoid.Authoring
     /// Only its key and kind are certain; the rest helps people. Asset: what kind
     /// of file of the game's Resources it names. Over: another field of the same
     /// record that it has to be more than. None: what to call an empty one, which a
-    /// colour can only be with it.
+    /// colour can only be with it. Stands: for a list of places, the field of the same
+    /// record that names what they are in, which is the record itself without it.
     public sealed class FieldType
     {
-        public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "", Over = "", None = "";
+        public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Stands = "", Asset = "", Over = "", None = "";
         public double? Min, Max, Above, Step;
         /// What a text has to look like, from its start to its end, and how to say that.
         public string Pattern = "", Says = "";
@@ -105,7 +106,7 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Fits = Text(n, "fits"), Split = Text(n, "split"), What = Text(n, "what"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text", AsNumber = Text(n, "written") == "number",
+                View = Text(n, "view"), Stands = Text(n, "stands"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Fits = Text(n, "fits"), Split = Text(n, "split"), What = Text(n, "what"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text", AsNumber = Text(n, "written") == "number",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), Or = Texts(n["or"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
