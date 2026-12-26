@@ -436,6 +436,30 @@ test('a playtest goal is saved only if the game would take the whole list', () =
     assert.equal(now([...more(1), ...all.slice(1), {...good.seen, title: 'See the clouds'}, ...more(61).slice(1)]).problem, undefined)
     assert.equal(JSON.parse(readDocument(p, file)).goals.length, 64)
   }
+  // One that was wrong already counts as well, as the game would take none of them. It can be put right.
+  const seen = {id: 'good', title: 'Good', kind: 'observation'}, list = {format: 1, milestone: 'First walk', version: 1}
+  const lying = (data, by = JSON.stringify) => { const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), by(data)); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }); return openProject(dir) }
+  const change = (p, by) => save(p, 'data/goals.json', by), title = d => { d.goals[0].title = 'Better' }
+  const stuck = (data, by, words) => { const p = lying(data), before = print(p.root), r = change(p, by); assert.equal(r.ok, false, words); assert.equal(r.problem, words); assert.equal(print(p.root), before) }
+  const put = (data, by) => { const p = lying(data), r = change(p, by); assert.equal(r.problem, undefined); assert.equal(r.ok, true); return JSON.parse(readDocument(p, 'data/goals.json')) }
+  const bad = {id: 'bad', title: 'Bad', kind: 'event', mine: {a: [1]}}, two = {...list, goals: [seen, bad]}
+  stuck(two, title, 'Playtest goal bad, event: This is needed.')
+  assert.deepEqual(put(two, d => { title(d); d.goals[1].event = 'door' }), {...list, goals: [{...seen, title: 'Better'}, {...bad, event: 'door'}]})
+  stuck({...two, goals: [seen, {...bad, title: 5, event: 'door'}]}, title, 'Playtest goal bad, title: This must be text.')
+  stuck({...list, version: 0, goals: [seen]}, title, 'Goal list, version: This must be 1 or more.')
+  stuck({...list, milestone: '', goals: [seen]}, title, "Goal list, milestone: This can't be empty.")
+  assert.equal(put({...list, version: 0, goals: [seen]}, d => { title(d); d.version = 1 }).version, 1)
+  stuck({...list, goals: []}, d => { d.version = 2 }, 'Playtest goal: There must be at least 1 of these.')
+  stuck({...list, goals: {}}, d => { d.version = 2 }, 'Playtest goal: There must be a list of these.')
+  // Those with the same id or none are told apart by where they stand, and lose nothing that nobody described.
+  const same = {...list, goals: [seen, {...seen, mine: 1}]}, none = {...list, goals: [seen, {...seen, id: undefined, mine: 1}]}
+  stuck(same, title, 'Playtest goal good, id: Another playtest goal has this too.')
+  stuck(none, title, 'Playtest goal, id: This is needed.')
+  for (const data of [same, none]) {
+    assert.deepEqual(put(data, d => { d.goals[1].id = 'other' }).goals, [seen, {...seen, id: 'other', mine: 1}])
+    stuck(data, d => { d.goals[1] = {...seen, id: 'other'} }, 'Playtest goal other, mine: Nothing can check this field, so it has to stay as it was.')
+    stuck(data, d => { d.goals.pop() }, "Playtest goal" + (data === same ? ' good' : '') + ": It can't be taken out or get another id: nothing here can tell what still needs it.")
+  }
   // Another format than the one these rules are for.
   const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 2, "milestone": "a", "version": 1, "goals": []}'); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }), before = print(dir)
   assert.throws(() => save(openProject(dir), 'data/goals.json', d => { d.version = 2 }), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, /isn't in format 1/); return true })

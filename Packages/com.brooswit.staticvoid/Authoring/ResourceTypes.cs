@@ -81,7 +81,8 @@ namespace StaticVoid.Authoring
 
     /// A kind of file, and why it can't be changed here if it can't. Format:
     /// the only one that can be checked, where such files say which they are in.
-    public sealed class DocumentType { public string Id, Label, ReadOnly, Format; }
+    /// Whole: the game takes all that is in such a file, or nothing.
+    public sealed class DocumentType { public string Id, Label, ReadOnly, Format; public bool Whole; }
 
     /// Records, or fields of them, that a tool writes over.
     public sealed class Generated

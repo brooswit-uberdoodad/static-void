@@ -66,7 +66,7 @@ namespace StaticVoid.Authoring
             if (d["authored"] != null) authored.UnionWith(FieldType.Texts(d["authored"]));
             var types = d["types"];
             foreach (var m in types["documents"].Members)
-                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format") };
+                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Whole = FieldType.Yes(m.Value, "whole") };
             Types = types["types"].Members.ConvertAll(m => ResourceType.Read(m.Value));
             foreach (var m in d["documents"].Members)
             {
@@ -492,6 +492,9 @@ namespace StaticVoid.Authoring
         /// whoever writes them to see that nobody else has, and as they are to be.
         public List<(string file, string was, string text)> Unsaved() =>
             files.Where(f => f.Json.Text != f.Saved).Select(f => (f.Name, f.Saved, f.Json.Text)).ToList();
+        /// Whether a record that nobody changed has to be right as well before
+        /// its file is saved: the game would take nothing of it otherwise.
+        public bool Counts(ResourceRecord r) { var f = File(r); return f.Document.Whole && f.Json.Text != f.Saved; }
         public void MarkSaved() { foreach (var f in files) f.Saved = f.Json.Text; Settle(); }
 
         /// What has been changed, record by record, for people to look over.

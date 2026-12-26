@@ -100,10 +100,11 @@ function rest(types, data) {
 }
 
 /** Refuses a new text for a file that differs in anything but records of kinds
- * that can be checked, and says what is wrong with those that do. */
+ * that can be checked, and says what is wrong with those that do, and with
+ * the others too where the game takes all that is in such a file or nothing. */
 function checked(project, {file, was, text}) {
   const before = exact(was), after = exact(text), next = parse(text)
-  const {document} = project.documents.find(d => d.file === file), {label, format} = project.types.documents.find(d => d.id === document)
+  const {document} = project.documents.find(d => d.file === file), {label, format, whole} = project.types.documents.find(d => d.id === document)
   const types = project.types.types.filter(t => t.document === document), no = what => fail('no-validator', `${file} can't be saved: ${what}`)
   const nothing = 'Nothing here can tell yet whether a change to it is right, so it can only be looked at.'
   // The engine's check reads one file of tiles, and that is the one.
@@ -116,25 +117,33 @@ function checked(project, {file, was, text}) {
 
   const all = []
   for (const type of types) if (saves(type.id)) {
-    const old = new Map(), now = new Set()
-    const say = (key, path, problem) => { all.push({file, type: type.id, key, path, text: problem}) }
+    const say = (key, path, problem) => { all.push({file, type: type.id, key: String(key ?? ''), path, text: problem}) }
     const known = (kind, key) => project.types.types.some(t => t.id === kind && project.documents.some(d => d.document === t.document &&
       keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))).some(r => r.key === key)))
-    for (const {key, exact} of recordsIn(type, was)) {
-      if (old.has(String(key))) say(String(key), [type.key], `Another ${type.label.toLowerCase()} had this too, so nothing can tell what became of which.`)
-      old.set(String(key), exact)
-    }
-    const records = recordsIn(type, text)
-    if (records.length > type.max) say(String(records[type.max].key), [], `There can be at most ${type.max} of these.`)
-    for (const {key, record, exact} of records) {
-      const name = String(key), stood = old.get(name)
-      if (now.has(name)) say(name, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
-      now.add(name)
-      if (stood !== undefined && JSON.stringify(stood) === JSON.stringify(exact)) continue
-      for (const p of [...validators[type.id](type, record, known), ...untouched({kind: 'record', fields: type.fields}, stood, exact)]) say(name, p.path, p.text)
-    }
+    const old = recordsIn(type, was), records = recordsIn(type, text), times = new Map()
+    for (const {key} of old) times.set(String(key), (times.get(String(key)) ?? 0) + 1)
+    // Which it was: by its key. One that had none, or that another had too, is
+    // told by where it stands, so that this can be put right.
+    const clear = ({key}) => key !== undefined && key !== null && key !== '' && times.get(String(key)) === 1
+    const by = new Map(old.filter(o => type.shape === 'record' || clear(o)).map(o => [String(o.key), o])), found = new Set(), now = new Set()
+    const stoodAs = (key, i) => by.get(String(key)) ?? (old.length === records.length && !clear(old[i]) ? old[i] : undefined)
+    // The game's reader has more to say of the whole than of each: nothing in it, or not even a place for it.
+    if (whole && type.shape === 'record' && !records.length) for (const p of validators[type.id](type, {}, known)) say('', p.path, p.text)
+    if (whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)) say('', [], 'There must be a list of these.')
+    else if (records.length < type.min) say('', [], `There must be at least ${type.min} of these.`)
+    if (records.length > type.max) say(records[type.max].key, [], `There can be at most ${type.max} of these.`)
+    records.forEach(({key, record, exact}, i) => {
+      const stood = stoodAs(key, i)
+      if (now.has(String(key))) say(key, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
+      now.add(String(key))
+      found.add(stood)
+      const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
+      // Where one that is wrong costs the game all of them, those that nobody touched count as well.
+      if (!same || whole) for (const p of validators[type.id](type, record, known)) say(key, p.path, p.text)
+      if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
+    })
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
-    for (const key of old.keys()) if (!now.has(key)) say(key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+    for (const o of old) if (!found.has(o)) say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
   }
   return all
 }

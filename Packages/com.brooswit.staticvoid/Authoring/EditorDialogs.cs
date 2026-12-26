@@ -218,6 +218,14 @@ namespace StaticVoid.Authoring
                 Say("Not saved. " + c.Type.Label + " " + NameOf(r) + ": " + problem.Text, true);
                 return;
             }
+            foreach (var r in Data.Types.Where(t => t.Saves).SelectMany(t => Data.Records(t)).Where(Data.Counts))
+            {
+                var problem = Data.Problems(r).FirstOrDefault();
+                if (problem == null) continue;
+                Go(r, problem.Path);
+                Say("Not saved. " + r.Type.Label + " " + NameOf(r) + ", which was there already: " + problem.Text + " The game takes all of " + r.File + " or nothing.", true);
+                return;
+            }
             var files = Data.Unsaved();
             saving = true;
             Say("Saving and checking…");

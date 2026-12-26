@@ -407,6 +407,30 @@ static class EditorCheck
         e = new EditorScreen(link);
         p = Window(e, link);
         That(e.Data.Find("goal", r.Key, r.File).Node["title"].Text == "Look around" && e.Data.Problems().Count == 0, "it is there again");
+
+        // Another in the same list was wrong before: nothing is saved, and it is shown and can be put right.
+        var bad = e.Data.Records(r.Type).First(x => x.File == r.File && x.Key != r.Key);
+        string file = Path.Combine(link.Root, r.File), text = File.ReadAllText(file), broken = text.Replace(JsonText.Quote(bad.Node["title"].Text), "\"\"");
+        File.WriteAllText(file, broken);
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        p.Press("Goal list"); p.Press("Playtest goal");
+        Find(e, p, e.Data.Find("goal", r.Key, r.File));
+        p.Press(p.Beside("Title")[0]);
+        p.Type(title);
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. Playtest goal *, which was there already: This can't be empty. The game takes all of " + r.File + " or nothing.") && e.Record.Key == bad.Key, "the one that was wrong: " + p.All());
+        Same(File.ReadAllText(file), broken, "nothing is saved");
+        Picture(p, game, "9-goal-wrong");
+        var field = p.Find("Title");
+        p.Press(field.X + 200, field.Y + field.H / 2);
+        p.Type(bad.Node["title"].Text);
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "both are right now: " + p.All());
+        Same(File.ReadAllText(file), was, "as it was at first");
     }
 
     /// Something else writes the file while it is open here.

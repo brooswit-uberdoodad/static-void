@@ -321,6 +321,11 @@ static class ProjectDataCheck
         p.Remove(p.Find("goal", "g1"), P("event"));
         That(p.Problems().Count == 0, "and is gone");
         That(game(many(65), many(1)).Problems().Single().Text == "There can be at most 64 of these.", "one too many");
+        // The game takes the whole list or none of it, so one that was wrong before counts once its file is changed.
+        p = game(many(3).Replace("\"g2\",\"title\":\"t\"", "\"g2\",\"title\":\"\""), many(1));
+        That(!p.Counts(p.Find("goal", "g2")), "nothing is changed yet");
+        p.Set(p.Find("goal", "g1"), P("title"), "\"now\"");
+        That(p.Counts(p.Find("goal", "g2")) && p.Counts(p.Find("goal-list", "", "a")) && !p.Counts(p.Find("goal-list", "", "b")), "all in the file that was changed");
         p = game(many(1).Replace("\"format\":1", "\"format\":2"), many(1));
         That(p.Locked(p.Find("goal", "g0", "a")).Contains("isn't in format 1") && p.Locked(p.Find("goal-list", "", "a")) != null && p.Locked(p.Find("goal", "g0", "b")) == null, "another format is only looked at");
     }

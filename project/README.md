@@ -97,8 +97,10 @@ entry. `refs` says where in a record there are keys of other records: for
 pickers, for what uses a record, and for references to nothing. Where something
 else may stand there as well, `other` lists it. `many` is for a list whose
 `key` is only what its records are listed by, so that several may have the
-same. `max` is how many there can be in one place. A kind of file may have a
-`format`, the only one that its records can be saved in.
+same. `min` and `max` are how many there can be in one place. A kind of file may have a
+`format`, the only one that its records can be saved in. It is `whole` if the
+game takes nothing of it for one record that is wrong: then a save checks every
+record in it, also those that nobody changed.
 
 Of a field, `required` is that it has to be there and `filled` that its text
 can't be empty. `when` is for which records it is: there it is needed if it is

@@ -191,7 +191,7 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | Kind | Can be saved | Why |
 | --- | --- | --- |
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
-| Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. Which events there are only a game's code knows, so a misspelt one isn't found |
+| Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
 | Items, conditions, usable items, characters, props, sounds | no | nothing checks them |
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |

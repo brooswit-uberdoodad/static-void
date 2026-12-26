@@ -9,7 +9,7 @@
   {"id":"combat-sounds","label":"Combat sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","weapon","clips"]}}},
   {"id":"gear-sounds","label":"Gear sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","item","clips"]}}},
   {"id":"use-sounds","label":"Use sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","of","clips"]}}},
-  {"id":"goals","label":"Playtest goals","format":1,"looks":{"keys":["format","milestone","version","goals"]}},
+  {"id":"goals","label":"Playtest goals","format":1,"whole":true,"looks":{"keys":["format","milestone","version","goals"]}},
   {"id":"routes","label":"Server routes","looks":{"keys":["format","routes"],"rows":{"at":"routes","keys":["host","database"]}},"readOnly":"Where the game is hosted. It is set with its deployment, not here."}
 ],
 "types":[
@@ -101,7 +101,7 @@
     {"key":"milestone","kind":"text","label":"Milestone","required":true,"filled":true},
     {"key":"version","kind":"int","label":"Version","min":1,"required":true,"help":"Raise it when the goals change: testers then begin the list again."},
     {"key":"title","kind":"text","label":"Title"}]},
-  {"id":"goal","label":"Playtest goal","document":"goals","shape":"list","at":["goals"],"key":"id","title":"title","max":64,"fields":[
+  {"id":"goal","label":"Playtest goal","document":"goals","shape":"list","at":["goals"],"key":"id","title":"title","min":1,"max":64,"fields":[
     {"key":"id","kind":"text","label":"Id","required":true,"filled":true},
     {"key":"title","kind":"text","label":"Title","required":true,"filled":true},
     {"key":"kind","kind":"choice","label":"How it is met","options":["event","observation"],"required":true,"help":"By something that happens in the game, or by what the tester answers."},
