@@ -1,5 +1,5 @@
 // As much of Unity as the editor's app and the engine's StreamedWorld use, so
-// that both run as they are without it (AppCheck.cs). It keeps objects, frames
+// that both run as they are without it (AppCheck.cs, and PlayCheck.cs the player). It keeps objects, frames
 // and the immediate GUI's rules, sends real requests, and draws meshes with a
 // small camera of its own. What Unity itself does with any of it isn't shown.
 using System;
@@ -48,12 +48,22 @@ namespace UnityEngine
         }
         internal override void Go() { if (gameObject.activeInHierarchy) Tell("OnDisable"); Tell("OnDestroy"); base.Go(); gameObject.parts.Remove(this); }
     }
-    public class Behaviour : Component { public bool enabled = true; }
+    public class Behaviour : Component { public bool enabled = true; public bool isActiveAndEnabled => enabled && gameObject.activeInHierarchy; }
     public class MonoBehaviour : Behaviour
     {
         public bool useGUILayout = true;
         internal readonly List<IEnumerator> running = new List<IEnumerator>();
-        public object StartCoroutine(IEnumerator routine) { if (routine.MoveNext()) running.Add(routine); return null; }
+        public object StartCoroutine(IEnumerator routine) { routine = Whole(routine); if (routine.MoveNext()) running.Add(routine); return null; }
+        /// A routine that a routine gives back runs to its end first.
+        static IEnumerator Whole(IEnumerator routine)
+        {
+            while (routine.MoveNext())
+            {
+                var inner = routine.Current as IEnumerator;
+                if (inner == null) { yield return routine.Current; continue; }
+                for (inner = Whole(inner); inner.MoveNext();) yield return inner.Current;
+            }
+        }
         internal void Step() { foreach (var r in running.ToArray()) if (!r.MoveNext()) running.Remove(r); }
     }
     public sealed class Transform : Component, IEnumerable
@@ -73,6 +83,7 @@ namespace UnityEngine
         internal static readonly List<GameObject> All = new List<GameObject>();
         internal readonly List<Component> parts = new List<Component>();
         public Transform transform { get; }
+        public string tag = "Untagged";
         public bool activeSelf { get; private set; } = true;
         public bool activeInHierarchy => activeSelf && (!transform.parent || transform.parent.gameObject.activeInHierarchy);
         public GameObject(string name = "") { this.name = name; transform = new Transform { gameObject = this }; All.Add(this); }
@@ -122,7 +133,7 @@ namespace UnityEngine
         public static void LogError(object o) => Said.Add("" + o);
         public static void LogException(Exception e) => Said.Add("" + e);
     }
-    public static class Resources { public static T Load<T>(string path) where T : Object => File.Exists("Packages/com.brooswit.staticvoid.editor/App/Resources/" + path + ".mat") ? new Material { name = path } as T : null; }
+    public static class Resources { public static T Load<T>(string path) where T : Object => new[] { "editor/App", "player/Player" }.Any(p => File.Exists("Packages/com.brooswit.staticvoid." + p + "/Resources/" + path + ".mat")) ? new Material { name = path } as T : null; }
     public sealed class TextAsset : Object
     {
         public string text { get; }
@@ -409,7 +420,9 @@ namespace UnityEngine
             used = true;
         }
     }
-    public static class Input { internal static bool Held; public static bool GetMouseButton(int button) => button == 0 && Held; }
+    public static class Input { internal static bool Held, Clicked; public static bool GetMouseButtonDown(int button) => button == 0 && Clicked; public static bool GetMouseButton(int button) => button == 0 && Held; }
+    public enum CursorLockMode { None, Locked, Confined }
+    public static class Cursor { public static CursorLockMode lockState; }
     public static class Screen { public static int width = 1400, height = 860; public static float dpi; }
     public enum ScaleMode { StretchToFill }
     public enum TextClipping { Overflow, Clip }
@@ -434,12 +447,13 @@ namespace UnityEngine
         internal void Check() => Ready();
     }
     public sealed class GUISkin : Object { public Font font = new Font(); }
-    /// Who the window is for (AppCheck.cs), in dots.
+    /// Who the window is for (AppCheck.cs, PlayCheck.cs), in dots.
     public interface IDraws
     {
         void Fill(Rect at, int rgb);
         void Shows(Rect at, RenderTexture picture);
         void Text(Rect at, string text, GUIStyle style);
+        void Label(string text);
         void Clip(Rect at);
         void Unclip();
         float Wide(string text, float size, bool bold);
@@ -471,6 +485,8 @@ namespace UnityEngine
             if (Shown) At.Shows(In(at), (RenderTexture)t);
         }
         public static void Label(Rect at, GUIContent c, GUIStyle style) { style.Check(); if (Shown) At.Text(In(at), c.text, style); }
+        /// In Unity's own look.
+        public static void Label(Rect at, string text) { if (Shown) At.Label(text); }
         public static void BeginClip(Rect at, Vector2 scroll, Vector2 offset, bool reset)
         {
             var r = In(at);
@@ -522,6 +538,7 @@ namespace UnityEngine.Networking
         public UploadHandlerRaw uploadHandler;
         public Result result { get; private set; }
         public long responseCode { get; private set; }
+        public string error => result == Result.Success ? null : result.ToString();
         public UnityWebRequest(string url, string method) { ask = (HttpWebRequest)WebRequest.Create(url); ask.Method = method; ask.Proxy = null; ask.ServicePoint.Expect100Continue = false; }
         public void SetRequestHeader(string name, string value) => ask.Headers[name] = value;
         public object SendWebRequest()

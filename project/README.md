@@ -11,15 +11,17 @@ node project/check.cjs DIRECTORY --trust-rules     # whether the engine takes it
 
 ```sh
 node project/host.cjs DIRECTORY --copy NEWFOLDER   # gives the editor a copy of it (EDITOR.md)
+node project/play.cjs DIRECTORY --player PLAYER --out NEWFOLDER --trust-rules   # makes it playable (EDITOR.md): RUNS THE GAME'S RULES
 ```
 
-What uses `open.cjs` today is those three and their tests, and no more:
+What uses `open.cjs` today is those four and their tests, and no more:
 
 | | Today | To be |
 | --- | --- | --- |
 | Listing and checking a game | through `open.cjs` | |
 | Recent games | `recents.cjs`, with nothing that shows them | the desktop app asks which game to open |
-| World server's build | `network/world/build.sh`, given the three files by name | from an opened game |
+| World server's build | `network/world/build.sh`, given the three files by name; `play.cjs` gives it an opened game's | from an opened game |
+| Playing a game from its directory | `play.cjs`, with one player for all games that shows what the engine draws by itself | from the desktop app |
 | The game people play | its data is baked into its own Unity build | opens a directory |
 | Editor | opens the directory it is started with ([EDITOR.md](EDITOR.md)) | asking which directory to open |
 

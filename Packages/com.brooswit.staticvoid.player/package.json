@@ -1,0 +1,13 @@
+{
+  "name": "com.brooswit.staticvoid.player",
+  "version": "0.1.0-preview.1",
+  "displayName": "Static Void Player",
+  "description": "One build of the engine's client that plays any Static Void game's directory, with the game's data beside its page. Games don't need it.",
+  "unity": "6000.3",
+  "author": {"name": "brooswit-uberdoodad"},
+  "dependencies": {
+    "com.brooswit.staticvoid": "0.1.0-preview.1",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.unitywebrequest": "1.0.0"
+  }
+}
