@@ -65,6 +65,9 @@ function clear(spans: Span[], top: number, room: number, x: number, z: number): 
 /** Whether a beam in a cell bars the middle of it to somebody whose feet are at
  * top: too low to walk under. footing knows none, so nothing else here would. */
 const barred = (spans: Span[], top: number) => spans.some(s => s.beam !== undefined && s.lo < top + BODY && s.hi > top);
+/** Whether a top in a column lies down in the earth there, as the lowest blocks of a cellar's wall do until those over them
+ * are laid: a body in the air is stopped by that earth (walk.ts overlaps), so whoever went onto one could not jump off it. */
+const buried = (g: Ground, col: {base: number}, top: number) => !!g.columns.ground && top < col.base - STEP_DOWN;
 /** The surface under feet at y in a cell, or undefined where nobody can stand. */
 export function standAt(g: Ground, x: number, z: number, y: number): number | undefined {
   if (g.solid(x, z)) return undefined;
@@ -127,7 +130,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     }
     for (let i = 1; i <= 4 && step.at !== -2; i++) step = footing(there, step.top, ex + dx * i / 8, ez + dz * i / 8);
     if (step.at !== -2) {
-      if (barred(there.spans, step.top)) return;
+      if (barred(there.spans, step.top) || buried(g, there, step.top)) return;
       flat[s] = Math.abs(step.top - n.y) < 0.01 || !here;
       visit(x, z, step.top, 'walk');
       return;
@@ -135,7 +138,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     if (!here || g.level) return;
     const tops = [there.base, ...there.spans.filter(t => t.beam === undefined).map(t => topOf(t, x, z))]; // on a beam nobody walks
     // One cube up: over the edge from a flat stand, with room to rise.
-    for (const t of tops) if (t > n.y + STEP_UP && t <= n.y + LEAP && clear(there.spans, t, BODY, x, z) &&
+    for (const t of tops) if (t > n.y + STEP_UP && t <= n.y + LEAP && !buried(g, there, t) && clear(there.spans, t, BODY, x, z) &&
         clear(here.spans, n.y, t - n.y + BODY, n.x, n.z) && !here.spans.some(p => p.ramp && p.lo <= n.y && p.hi >= n.y)) {
       visit(x, z, t, 'jump');
       return;
@@ -156,7 +159,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     // Off the edge: open air from here down to the first surface.
     if (there.spans.some(t => t.hi > n.y + 0.01 && t.lo < n.y + BODY)) return;
     const under = tops.filter(t => t < n.y - STEP_DOWN).sort((a, b) => b - a)[0];
-    if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp ? t.hi >= under && t.lo <= under : t.beam !== undefined && t.hi > under && t.lo < n.y))
+    if (under !== undefined && under >= n.y - DROP && !buried(g, there, under) && !there.spans.some(t => t.ramp ? t.hi >= under && t.lo <= under : t.beam !== undefined && t.hi > under && t.lo < n.y))
       visit(x, z, under, 'drop');
   });
   // Past the corner of a column, from land to land: a step on or off it at the most, as high as the land is there.
@@ -170,7 +173,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     const x = n.x + way[a][0], z = n.z + way[b][1], y = standAt(g, x, z, n.y);
     const there = g.columns(x, z);
     if (slopes && (slid || sheer(slopes, g.columns, x, z))) continue;
-    if (y !== undefined && !(there && barred(there.spans, y)) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01) &&
+    if (y !== undefined && !(there && (barred(there.spans, y) || buried(g, there, y))) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01) &&
         (!there || Math.abs(y - there.base) <= STEP_UP || (g.columns(x, n.z) && g.columns(n.x, z))) &&
         (here || passes(x, n.z, way[a][0], way[b][1]) && passes(n.x, z, way[a][0], way[b][1]))) visit(x, z, y, 'walk');
   }
