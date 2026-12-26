@@ -1,0 +1,51 @@
+{
+  "about": "As in town.json: the towns themselves. Tile 4 is a block, 6 is a floor, and 1 is no tile to stand on.",
+  "beside": {"tiles": {"format": 2, "definitions": [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4, "shape": "block"}, {"id": 5}, {"id": 6, "halfX": 0, "halfZ": 0, "solidHeight": 0, "shape": "floor", "rgb": 9079434}]}, "items": {"items": [{"id": "ram", "name": "Ram"}], "equipmentSlots": [{"slot": "head"}]}},
+  "document": {"format": 1, "seeds": [7, 11], "terrain": {"amplitude": 2, "scale": 30}, "spawn": {"clear": 3}, "structures": [{"id": 1, "name": "yard", "root": true, "radius": 4, "landmark": {"min": 8, "max": 12}}], "towns": {"tilesets": {"hut": {"tileSize": 4, "storeyHeight": 3, "floor": 6, "passable": ["open", "door"], "wide": ["open"], "legend": {}, "frames": {"wall": {"solid": [[4, 4, 4], [4, 4, 4], [4, 4, 4], [4, 4, 4]], "door": [[4, 4, 4], [], [], [4, 4, 4]]}}, "tiles": [{"name": "floor", "group": "room", "sockets": ["open|solid", "open|solid", "door|open|solid", "open|solid"], "rows": ["....", "....", "....", "...."]}], "links": []}}, "structures": {"hut": {"tileset": "hut", "width": 1, "depth": 1, "levels": [{"frame": "wall", "groups": ["room"]}], "openings": [{"side": 2, "level": 0, "socket": "door", "name": "front"}], "border": "solid"}}, "blocks": {"4": {"wood": 1}}, "size": 8, "distance": {"min": 145, "max": 185}, "road": 6, "hall": "hall", "buildings": {"hall": {"structure": "hut"}, "camp": {"structure": "hut", "needs": ["hall"]}}, "order": ["hall", "camp"], "start": {"gold": 100, "wood": 100, "built": 1, "workers": 1}, "wood": {"trees": [1], "stump": 4, "each": 10, "radius": 12}, "gold": {"mine": 2, "each": 1000}, "load": 10, "bite": 2, "workers": 2, "raid": {"size": 1, "first": 240, "for": 60}, "towns": [{"name": "ember", "label": "Emberhold", "enemies": ["tide"], "paint": {"4": 4, "6": 6}, "units": [{"creature": "hand", "role": "worker", "at": "hall", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram"}, {"creature": "ranger", "role": "soldier", "at": "camp", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram", "calls": {"creature": "wolf", "most": 2}}], "called": [{"creature": "wolf", "label": "Wolf", "equipment": "ram", "health": 4, "pace": 0.8, "rest": 1, "stays": 60}], "studies": []}, {"name": "tide", "units": [{"creature": "hand", "role": "worker", "at": "hall", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram"}]}]}},
+  "kinds": [
+    {"kind": "town", "good": {
+      "ember": {"name": "ember", "label": "Emberhold", "enemies": ["tide"], "paint": {"4": 4, "6": 6}, "units": [{"creature": "hand", "role": "worker", "at": "hall", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram"}, {"creature": "ranger", "role": "soldier", "at": "camp", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram", "calls": {"creature": "wolf", "most": 2}}], "called": [{"creature": "wolf", "label": "Wolf", "equipment": "ram", "health": 4, "pace": 0.8, "rest": 1, "stays": 60}], "studies": []},
+      "tide": {"name": "tide", "units": [{"creature": "hand", "role": "worker", "at": "hall", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram"}]}
+    }, "bad": [
+      {"town": "ember", "field": "name", "value": "Ember", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"town": "ember", "field": "name", "value": "", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"town": "ember", "field": "name", "value": 4, "says": "This must be text."},
+      {"town": "ember", "field": "name", "says": "This is needed."},
+      {"town": "ember", "field": "name", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"town": "ember", "field": "label", "value": "", "says": "This can't be empty."},
+      {"town": "ember", "field": "label", "value": 4, "says": "This must be text."},
+      {"town": "ember", "field": "label", "value": null, "says": "This must be text."},
+      {"town": "ember", "field": "enemies", "value": "tide", "says": "This must be a list."},
+      {"town": "ember", "field": "enemies", "value": ["ember"], "at": "enemies/0", "says": "This can't be the town itself."},
+      {"town": "ember", "field": "enemies", "value": ["tide", "dusk"], "at": "enemies/1", "says": "There is no town dusk."},
+      {"town": "ember", "field": "enemies", "value": [""], "at": "enemies/0", "says": "This can't be empty."},
+      {"town": "ember", "field": "enemies", "value": null, "says": "This must be a list."},
+      {"town": "ember", "field": "paint", "value": [4], "says": "This must have fields."},
+      {"town": "ember", "field": "paint", "value": {"4": 6}, "at": "paint/4", "says": "This must have the same shape and height as the tile that it is in place of, and a top of its own colour, a ledge or a beam only if that has one."},
+      {"town": "ember", "field": "paint", "value": {"4": 1}, "at": "paint/4", "says": "This must have the same shape and height as the tile that it is in place of, and a top of its own colour, a ledge or a beam only if that has one."},
+      {"town": "ember", "field": "paint", "value": {"1": 1}, "at": "paint/1", "says": "This must have the same shape and height as the tile that it is in place of, and a top of its own colour, a ledge or a beam only if that has one."},
+      {"town": "ember", "field": "paint", "value": {"77": 4}, "at": "paint/77", "says": "There is no tile 77."},
+      {"town": "ember", "field": "paint", "value": {"04": 4}, "at": "paint/04", "says": "There is no tile 04."},
+      {"town": "ember", "field": "paint", "value": {"wall": 4}, "at": "paint/wall", "says": "There is no tile wall."},
+      {"town": "ember", "field": "paint", "value": {"4": 77}, "at": "paint/4", "says": "There is no tile 77."},
+      {"town": "ember", "field": "paint", "value": {"4": "4"}, "at": "paint/4", "says": "There is no tile 4."},
+      {"town": "ember", "field": "paint", "value": {"4": null}, "at": "paint/4", "says": "There is no tile null."},
+      {"town": "ember", "field": "units", "value": {}, "says": "This must be a list."},
+      {"town": "ember", "field": "units", "value": [], "says": "There must be at least 1."},
+      {"town": "ember", "field": "units", "says": "This is needed."},
+      {"town": "ember", "field": "called", "value": {}, "says": "This must be a list."},
+      {"town": "ember", "field": "called", "value": null, "says": "This must be a list."},
+      {"town": "ember", "field": "studies", "value": "tide", "says": "This must be a list."},
+      {"town": "tide", "field": "units", "value": [{"creature": "hand", "role": "worker", "at": "camp", "cost": {"gold": 10}, "seconds": 5, "equipment": "ram"}], "server": "tide needs a worker trained at the hall"}
+    ], "fine": [
+      {"town": "ember", "field": "label"},
+      {"town": "ember", "field": "enemies"},
+      {"town": "ember", "field": "enemies", "value": []},
+      {"town": "ember", "field": "paint"},
+      {"town": "ember", "field": "paint", "value": {}},
+      {"town": "tide", "field": "called", "value": []},
+      {"town": "tide", "field": "studies", "value": []},
+      {"town": "tide", "field": "enemies", "value": ["ember"]}
+    ]}
+  ]
+}

@@ -226,6 +226,11 @@ function knowing(project, then) {
     record: (kind, key, by, as, place, split) =>
       all(kind).some(r => (place === undefined || r.place === place) && (as ? has(r.record?.[as], key, split) : r.key === key || by.some(b => r.record?.[b] === key))),
     fits: (kind, key, where, place) => all(kind).some(r => (place === undefined || r.place === place) && r.key === key && Object.entries(where).every(([k, values]) => values.includes(String(r.record?.[k] ?? '')))),
+    // Whether two have the same in some fields, and in others both have something or neither does.
+    like: (kind, key, other, {same, has}) => {
+      const [a, b] = [key, other].map(k => all(kind).find(r => String(r.key) === String(k))?.record)
+      return isObject(a) && isObject(b) && same.every(k => a[k] === b[k]) && has.every(k => Object.hasOwn(a, k) === Object.hasOwn(b, k))
+    },
     asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
   }
 }
@@ -257,11 +262,13 @@ function checked(project, {file, was: before_, text}, then) {
     if (whole && type.shape === 'record' && !now.length) for (const p of validators[type.id](type, {}, known)) say('', p.path, p.text)
     const missing = whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)
     if (missing) say('', [], 'There must be a list of these.')
+    // A game without towns at all needs none either: what they stand in isn't there.
+    const without = !valuesAt(next, type.at.slice(0, -1)).some(isObject)
     // Those in one other record are by themselves: each tileset can have a tile called wall.
     for (const place of new Set(inside ? [...was, ...now].map(r => r.place) : [undefined])) {
       const [old, records] = [was, now].map(all => all.filter(r => r.place === place))
       if (type.many) all.push(...several(type, old, records, known).map(p => ({file, type: type.id, ...p})))
-      else one(type, old, records, {say, known, whole, missing})
+      else one(type, old, records, {say, known, whole, missing: missing || without})
     }
   }
   return all

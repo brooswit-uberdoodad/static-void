@@ -110,7 +110,7 @@ namespace StaticVoid.Authoring
         /// Another record for a field that holds the key of one.
         void PickRecord(FormRow row)
         {
-            var all = Data.Choices(Record, row.Field, row.To);
+            var all = Data.Choices(Record, row.Field, row.To, row.Path.Last());
             if (row.Field.What != "")
             {
                 // By what they have in common, once each.
@@ -138,7 +138,7 @@ namespace StaticVoid.Authoring
         void PickKey(FormRow row)
         {
             var type = Data.TypeOf(row.Field.Keys.To);
-            Action<string> add = key => { var path = row.Path.Append(key).ToArray(); if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); };
+            Action<string> add = key => { var path = row.Path.Append(key).ToArray(); if (Change(path, Alone(row.Field.Of) ? Form.KeyOf(Data.Records(type).First(r => r.Key == key), null) : Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); };
             if (row.Field.Keys.What != "")
             {
                 // Words that they have in common, once each.
@@ -147,9 +147,11 @@ namespace StaticVoid.Authoring
                 return;
             }
             // Two towns may each have one of the same name, and they go by that.
-            var all = Data.KeysLeft(Record, row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).ToList();
+            var all = Data.KeysLeft(Record, row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).Where(r => !Alone(row.Field.Of) || ProjectData.Fits(row.Field.Of, r)).ToList();
             PickFrom(row.Label, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => false, r => add(r.Key));
         }
+        // One that has to be like the record it is for is that one itself at first.
+        static bool Alone(FieldType of) => of.Same.Length + of.Has.Length > 0;
 
         /// What a new record goes by, where its kind goes by others: the tile that a price is for.
         void PickMade(ResourceType type)

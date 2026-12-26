@@ -116,6 +116,7 @@ static class EditorCheck
             Plans(link, game);
             TownTiles(link, game);
             Walls(link, game);
+            Towns(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -937,6 +938,58 @@ static class EditorCheck
         That(e.Record.Type.Id == "town-block" && e.Data.Records(e.Data.TypeOf("town-block")).Count == had + 1 && p.Sees("What it is for"), "one more, for a tile that had none: " + p.All());
         Picture(p, game, "16-made-block");
     }
+    /// A town by itself: whom it is at war with, and what it is built of in place of what the plans say.
+    static void Towns(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var type = e.Data.TypeOf("town");
+        var town = e.Data.Records(type).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["paint"]?.Members.Count > 1);
+        if (town == null) return;
+        string file = town.File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        e.Go(town); Wait(p);
+        That(p.Sees("Its own look") && p.Sees("Tile " + town.Node["paint"].Members[0].Key) && p.Sees("Units*"), "a town: " + p.All());
+        Picture(p, game, "19-town");
+
+        // Only a tile that is the same to touch can stand for another.
+        string from = town.Node["paint"].Members[0].Key, to = town.Node["paint"].Members[0].Value.Text;
+        var others = e.Data.Records(e.Data.TypeOf("tile")).Where(r => r.Key != to).ToList();
+        var alike = others.Last(r => e.Data.Choices(town, type.Fields.First(f => f.Key == "paint").Of, r.Type, from).Any(o => o.Is(r)));
+        var not = others.First(r => r.Node["shape"] != null && r.Node["shape"].Text != alike.Node["shape"].Text);
+        p.Press("Tile " + to + "*"); Wait(p);
+        Picture(p, game, "19-look");
+        p.Type(not.Key); Wait(p);
+        That(p.Every(not.Key).Count() == 1, "only what was typed, and not " + not.Key + ": " + p.All());
+        p.Type(alike.Key); p.Hit(EditorKey.Enter); Wait(p);
+        Same(Of(e, "paint", from), alike.Key, "but " + alike.Key);
+        save();
+        string[] had = was.Split('\n'), now = Now(link, file).Split('\n');
+        That(p.Sees("Saved *") && now.Length == had.Length && now.Except(had).Single().Contains(alike.Key), "one line of the file is different: " + p.All());
+
+        // One more goes by a tile, and is that one until another is picked.
+        p.Reach("+ Add", p.Find("Its own look"));
+        p.Press("+ Add"); Wait(p);
+        var some = e.Data.Records(e.Data.TypeOf("tile")).First(r => r.Node["shape"]?.Text == "block" && e.Record.Node["paint"][r.Key] == null);
+        var none = e.Data.Records(e.Data.TypeOf("tile")).First(r => r.Node["shape"] == null);
+        p.Type(none.Key); Wait(p);
+        That(p.Every(none.Key).Count() == 1, "none for what nobody can stand on: " + p.All());
+        p.Type(some.Key); p.Hit(EditorKey.Enter); Wait(p);
+        Same(Of(e, "paint", some.Key), some.Key, "itself at first");
+        Picture(p, game, "19-one-more");
+        p.Press("Undo"); Wait(p);
+
+        // At war with every other town, until it says with whom.
+        p.Reach("+ At war with", p.Find("Units (*"));
+        p.Press("+ At war with"); Wait(p);
+        That(e.Record.Node["enemies"].Members.Count == 0, "with none now: " + p.All());
+        Picture(p, game, "19-at-peace");
+    }
+
     /// The pieces of towns: what a tileset says of them, one of them drawn, and a way up.
     static void TownTiles(Link link, string game)
     {
