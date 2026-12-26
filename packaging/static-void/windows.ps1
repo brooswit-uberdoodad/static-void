@@ -9,7 +9,8 @@ param([Parameter(Mandatory)][int]$App, [Parameter(Mandatory)][string]$Do, [strin
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
-Add-Type -Namespace StaticVoid -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);'
+Add-Type -Namespace StaticVoid -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessage(System.IntPtr window, uint message, System.IntPtr w, string text);'
 $auto = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
 
@@ -35,10 +36,16 @@ function Find-Dialog {
     if ($inside) { return $inside }
   }
 }
-function Press($button) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+# Windows' older controls don't always say what can be done to them. They take the messages that they always took.
+function Press($button) {
+  $way = $null
+  if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$way)) { $way.Invoke() }
+  else { [void][StaticVoid.Native]::PostMessage([IntPtr]$button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
+}
 function Find-Button($dialog, $name) {
-  $dialog.FindFirst($scope::Descendants, (New-Object System.Windows.Automation.AndCondition(
-    (Where-Is $auto::NameProperty $name), (Where-Is $auto::ControlTypeProperty ([System.Windows.Automation.ControlType]::Button)))))
+  foreach ($it in $dialog.FindAll($scope::Descendants, (Where-Is $auto::NameProperty $name))) {
+    if ($it.Current.ClassName -eq 'Button' -or $it.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { return $it }
+  }
 }
 
 switch ($Do) {
@@ -47,7 +54,7 @@ switch ($Do) {
     # Its number in every such window of Windows; the search field has another.
     $field = Wait-For { $dialog.FindFirst($scope::Descendants, (New-Object System.Windows.Automation.AndCondition(
       (Where-Is $auto::ClassNameProperty 'Edit'), (Where-Is $auto::AutomationIdProperty '1152')))) } 'field for the folder'
-    $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+    [void][StaticVoid.Native]::SendMessage([IntPtr]$field.Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, $Text)
     $title = $dialog.Current.Name
     Press (Wait-For { Find-Button $dialog 'Select Folder' } 'button Select Folder')
     $title

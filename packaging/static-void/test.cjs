@@ -259,6 +259,8 @@ test('the directory on a command line', () => {
   const win = (...args) => read(args, 'C:\\work', 'win32'), unix = (...args) => read(args, '/work', 'linux')
   assert.equal(win('C:\\My Games\\pocket yard'), 'C:\\My Games\\pocket yard')
   assert.equal(win('C:\\My Games\\pocket yard"'), 'C:\\My Games\\pocket yard')
+  // As Windows hands on: "C:\My Games\pocket yard\" --edit
+  assert.deepEqual(begin(['C:\\My Games\\pocket yard" --edit'], {beside, from: 'C:\\work', platform: 'win32'}), {directory: 'C:\\My Games\\pocket yard', mode: 'edit'})
   assert.equal(win('--no-sandbox', 'pocket yard'), 'C:\\work\\pocket yard')
   assert.equal(unix('--no-sandbox', '../a b/'), '/a b')
   for (const f of [win, unix]) for (const none of [[], [''], ['--flag']]) assert.equal(f(...none), undefined)

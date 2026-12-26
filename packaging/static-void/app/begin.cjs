@@ -19,9 +19,9 @@ function besides(program, platform = process.platform) {
 
 /** {directory, mode} as far as a command line has them. args: what follows the app's own name; from: where it was typed. */
 function asked(args, from, platform) {
-  let given = args.find(a => a !== '' && !a.startsWith('-'))
-  // Windows takes the \" that ends "C:\my game\" for a quote in the name.
-  if (platform === 'win32') given = given?.replace(/"+$/, '')
+  // Windows takes the \" that ends "C:\my game\" for a quote in the name, and what follows for more of it.
+  if (platform === 'win32') args = args.flatMap(a => { const [name, ...rest] = a.split('"'); return [name, ...rest.join(' ').split(' ')] })
+  const given = args.find(a => a !== '' && !a.startsWith('-'))
   // The last one counts, as is usual. Electron has options of its own, so others aren't wrong.
   const mode = args.filter(a => modes.includes(a.replace(/^--/, '')) && a.startsWith('--')).at(-1)?.slice(2)
   return {...given && {directory: (platform === 'win32' ? path.win32 : path).resolve(from, given)}, ...mode && {mode}}
