@@ -22,7 +22,6 @@ unzip_to() { # ZIP DIR
 platform=$1 arch=$2 web=$3 module=$4 out=$(abspath "$5")
 here=$(cd "$(dirname "$0")" && pwd)
 spacetime=2.8.3
-electron=${ELECTRON_VERSION:-45.8.2}
 test -f "$web/game/index.html" || { echo "missing $web/game/index.html" >&2; exit 66; }
 test -f "$module" || { echo "missing $module" >&2; exit 66; }
 name=$(basename "$out"); name=${name%%-linux-*}; name=${name%%-windows-*}; name=${name%%-mac-*}; name=${name%%.*}
@@ -71,18 +70,4 @@ for f in spacetimedb-standalone spacetimedb-cli; do
   chmod +x "$app/spacetime/$f$ext"
 done
 
-# Binaries run from the app folder, so no asar.
-npx --yes @electron/packager@20 "$app" "$title" --platform="$platform" --arch="$arch" \
-  --electron-version="$electron" --out "$work/dist" --overwrite
-dir=$(cd "$work/dist" && ls -d */ | head -1); dir=${dir%/}
-rm -f "$out"
-case $platform in
-  linux) tar czf "$out" -C "$work/dist" "$dir" ;;
-  win32) if command -v 7z >/dev/null; then (cd "$work/dist" && 7z a -tzip "$(native "$out")" "$dir" >/dev/null)
-         else (cd "$work/dist" && zip -qr "$out" "$dir"); fi ;;
-  darwin)
-    # Ad-hoc signed so Apple Silicon opens it; not notarized.
-    codesign --force --deep --sign - "$work/dist/$dir/$title.app"
-    ditto -c -k --keepParent "$work/dist/$dir/$title.app" "$out" ;;
-esac
-echo "Desktop app: $out"
+bash "$here/electron.sh" "$app" "$title" "$platform" "$arch" "$out"

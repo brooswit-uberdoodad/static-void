@@ -103,9 +103,9 @@ await probes.stop()
 
 `mount` is opening a game's directory, `load` reading its records, `validate`
 the engine's check, `save` writing an edit, `preview` until it can be seen in
-the game. Today only the first three are there to be timed, by
-`node telemetry/editor.cjs --trust-rules DIRECTORY…`. Nothing calls the other
-two yet. Another `IProbeSink` in `Probes.Sink` takes the figures anywhere else.
+the game. The editor itself doesn't call any of them yet;
+`node telemetry/editor.cjs --trust-rules DIRECTORY…` times the first three. Another
+`IProbeSink` in `Probes.Sink` takes the figures anywhere else.
 
 ## Limits
 
@@ -179,5 +179,7 @@ no Unity: these are the hooks and the engine's own C#, **not a player's frame ra
 | Prototype Night in the editor's loader, 3,187 records | median mount 16 ms, load 32 ms, validate 3.8 s |
 | Pocket Yard, 8 records | median mount 0.6 ms, load 0.8 ms, validate 3.7 s |
 
-Not run yet: a Unity, WebGL or desktop build with this in it, a real world
-server's metrics page, and anything on LaunchDarkly's side.
+On the same day the reviewer built it for WebGL with Unity 6000.3.30f1, and read
+a real SpacetimeDB 2.8.3 with `--scrape`: one join and eight heartbeats, counted
+exactly. Not run yet: a real client playing with telemetry on, a desktop build
+with this in it, and anything on LaunchDarkly's side.

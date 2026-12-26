@@ -8,16 +8,24 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const {createHash} = require('node:crypto')
-const {spawnSync} = require('node:child_process')
+const http = require('node:http')
+const {spawn, spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
-const {openProject, kindOf} = require('./open.cjs')
+const {openProject, kindOf, ProjectError} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
-const {inventory} = require('./inventory.cjs')
+const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
+const {copyProject, readDocument, saveProject} = require('./save.cjs')
+const {games} = require('./games.cjs')
+const {host, KEY} = require('./host.cjs')
+const {playable} = require('./play.cjs')
+const {pretend, digest} = require('../tools/authoring/pretend.cjs')
 const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
+// Nothing here goes into the folder of whoever runs it.
+process.env.STATIC_VOID_HOME = path.join(scratch, 'own')
 after(() => fs.rmSync(scratch, {recursive: true, force: true}))
 const yard = path.join(__dirname, 'examples/pocket-yard')
 let made = 0
@@ -146,7 +154,7 @@ test('who makes a record is known only where the game says so', () => {
   assert.deepEqual(whose('data/tiles.json', 'tile', 3).fields, [])
   assert.equal(whose('data/world.json', 'structure', 'x').editable, false)
   assert.deepEqual(inventory(all.root).rows.find(r => r.type === 'tile').owners, [{owner: 'script', by: 'tools/tiles.py', from: 'art/tiles', records: 1},
-    {owner: 'people', records: 2}, {owner: 'script', by: 'tools/boxes.py', fields: ['boxes'], records: 1}])
+    {owner: 'people', records: 4}, {owner: 'script', by: 'tools/boxes.py', fields: ['boxes'], records: 1}])
   // What it says must fit the data there is.
   const gone = inventory(manifest({...roles, generated: [{...generated[0], keys: [1, 77]}]})).stale
   assert.deepEqual(gone, [{file: 'data/tiles.json', type: 'tile', key: 77, by: 'tools/tiles.py'}])
@@ -244,6 +252,530 @@ test('the engine takes the small game, and says what is wrong with a spoiled one
   assert.equal(print(dir), before)
 })
 
+test('a copy to work on is whole and apart from the game', () => {
+  const dir = copy(d => {
+    for (const f of ['.git/HEAD', 'Library/cache', 'Assets/Library/cache', '.gitignore', 'Assets/art.bin']) {
+      fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true})
+      fs.writeFileSync(path.join(d, f), f)
+    }
+  }), before = print(dir), game = openProject(dir), to = path.join(scratch, 'copies/one'), other = copyProject(game, to)
+  assert.equal(print(other.root), before.split('\n').filter(l => !/cache|HEAD/.test(l)).join('\n'))
+  assert.equal(print(dir), before)
+  const no = (to, code) => assert.throws(() => copyProject(game, to), {code})
+  no(to, 'not-empty'); no(path.join(dir, 'copy'), 'inside'); no(path.join(dir, 'rules.ts'), 'not-empty')
+  assert.equal(print(dir), before)
+  // A link back to the game would write into it.
+  const linked = copy(d => { fs.renameSync(path.join(d, 'data/tiles.json'), path.join(d, 'real.json')); fs.symlinkSync(path.join(d, 'real.json'), path.join(d, 'data/tiles.json')) })
+  assert.throws(() => copyProject(openProject(linked), path.join(scratch, 'copies/two')), {code: 'outside'})
+})
+
+const kept = require('./validate.cjs')
+/** Runs something as if a kind had a validator that takes anything, and a word on each field. */
+const asIfChecked = (id, run) => {
+  const type = registry.types.find(t => t.id === id), records = valuesAt(JSON.parse(fs.readFileSync(path.join(yard, 'data/world.json'))), type.at).flat()
+  assert.equal(type.fields, undefined)
+  type.fields = [...new Set(records.flatMap(Object.keys))].map(key => ({key, kind: 'number'}))
+  kept.validators[id] = () => []
+  try { run() } finally { delete kept.validators[id]; delete type.fields }
+}
+/** Tries to save data that a change makes of a file, and gives what the save says. */
+const save = (p, file, change, as = JSON.stringify) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return saveProject(p, [{file, was, text: as(data)}], {trust: rulesOf(p).hash}) }
+
+test('saving: what was changed and no more, all of it or nothing', () => {
+  const dir = copy(d => fs.chmodSync(path.join(d, 'data/world.json'), 0o640)), before = print(dir), p = openProject(dir), backup = path.join(scratch, 'kept'), trust = rulesOf(p).hash
+  const tiles = readDocument(p, 'data/tiles.json'), world = readDocument(p, 'data/world.json')
+  const change = (file, was, a, b) => { assert(was.includes(a)); return {file, was, text: was.replace(a, b)} }
+  const rgb = /"rgb": \d+/.exec(tiles)[0], better = change('data/tiles.json', tiles, rgb, '"rgb": 16711935')
+  const spaced = {file: 'data/world.json', was: world, text: world + '\n'}
+  const refused = (changes, code) => { assert.throws(() => saveProject(p, changes, {trust}), {code}); assert.equal(print(dir), before) }
+  refused([{...better, was: tiles + ' '}], 'changed')
+  refused([better, {...spaced, text: '{'}], 'bad-json')
+  refused([{...better, text: tiles.replace(rgb, rgb + ', "rgb": 1')}], 'bad-json')
+  refused([better, better], 'twice')
+  refused([{file: 'static-void.json', was: '', text: '{}'}], 'not-data')
+  refused([{file: '../kept', was: '', text: '{}'}], 'not-data')
+  // One file that can be saved doesn't take another along that can't, nor does it go alone.
+  refused([better, spaced], 'no-validator')
+  assert.throws(() => saveProject(p, [better]), {code: 'untrusted'})
+  asIfChecked('structure', () => {
+    const wrong = saveProject(p, [better, change('data/world.json', world, '"object": 1', '"object": 99')], {trust})
+    assert.equal(wrong.ok, false)
+    assert(wrong.problem)
+    assert.equal(print(dir), before)
+    assert.equal(saveProject(p, [spaced, better], {trust, backup}).problem, undefined)
+  })
+  assert.equal(readDocument(p, 'data/tiles.json'), better.text)
+  assert.equal(readDocument(p, 'data/world.json'), spaced.text)
+  assert.equal(fs.statSync(path.join(dir, 'data/world.json')).mode & 0o777, 0o640)
+  assert.equal(fs.readFileSync(path.join(backup, 'data/tiles.json'), 'utf8'), tiles)
+  const differ = (a, b) => a.split('\n').filter(l => !b.split('\n').includes(l)).map(l => l.split(' ')[0])
+  assert.deepEqual(differ(print(dir), before), ['data/tiles.json', 'data/world.json'])
+  fs.writeFileSync(path.join(dir, 'data/tiles.json'), Buffer.from([0x7b, 0xff, 0x7d]))
+  assert.throws(() => readDocument(p, 'data/tiles.json'), {code: 'not-text'})
+})
+
+test('saving leaves alone what a script makes and what nobody says is made by hand', () => {
+  const game = m => { const dir = copy(d => edit(path.join(d, 'static-void.json'), x => { Object.assign(x, m) })); return [dir, openProject(dir), print(dir)] }
+  const tiles = ([, p], change) => save(p, 'data/tiles.json', d => change(d.definitions))
+  const no = (g, change, code, words) => { assert.throws(() => tiles(g, change), e => { assert.equal(e.code, code); assert.match(e.message, words); return true }); assert.equal(print(g[0]), g[2]) }
+  no(game({authored: undefined}), t => { t[0].solidHeight = 2 }, 'unknown-owner', /doesn't say/)
+  const some = game({generated: [{file: 'data/tiles.json', type: 'tile', keys: [1], by: 'tools/tiles.py'}, {file: 'data/tiles.json', type: 'tile', keys: [2], fields: ['boxes'], by: 'tools/boxes.py'}]})
+  no(some, t => { t.find(x => x.id === 1).solidHeight = 2 }, 'generated', /tools\/tiles.py/)
+  no(some, t => { t.splice(t.findIndex(x => x.id === 1), 1) }, 'generated', /tools\/tiles.py/)
+  no(some, t => { t.find(x => x.id === 2).boxes = [{x: 0, y: 0, z: 0, width: 1, height: 1, depth: 1, rgb: 1}] }, 'generated', /tools\/boxes.py/)
+  assert.equal(tiles(some, t => { t.find(x => x.id === 2).solidHeight = 2; t.find(x => x.id === 3).solidHeight = 1 }).problem, undefined)
+  no(game({generated: [{file: 'data/tiles.json', by: 'tools/all.py'}]}), t => { t[0].solidHeight = 2 }, 'read-only', /tools\/all.py/)
+})
+
+// A record of every kind that there is, in files a game says are made by hand:
+// what stands between them and a save is only that nothing can check them.
+function everyKind(dir) {
+  const put = (data, type, record) => {
+    let at = data
+    const steps = type.at.map(s => s === '*' ? 'some' : s)
+    if (type.shape === 'record') { for (const s of steps) at = at[s] ??= {}; at[type.keys[0]] ??= 1; return }
+    steps.forEach((s, i) => { at = Array.isArray(at) ? (at[0] ??= {}) : (at[s] ??= i === steps.length - 1 ? type.shape === 'list' ? [] : {} : {}) })
+    if (Array.isArray(at)) { if (!at.length) at.push(record); else Object.assign(at[0], record) } else at.some = {...at.some, ...record}
+  }
+  const fill = (data, id) => { for (const t of registry.types) if (t.document === id) put(data, t, {[t.key || 'name']: 'one'}) }, names = {}
+  edit(path.join(dir, 'data/world.json'), w => fill(w, 'world'))
+  for (const {id} of registry.documents) if (!['tiles', 'world'].includes(id)) {
+    const data = {}
+    fill(data, id)
+    fs.writeFileSync(path.join(dir, names[id] = `data/${id}.json`), JSON.stringify(data))
+  }
+  edit(path.join(dir, 'static-void.json'), m => { m.data = names; m.authored.push(...Object.values(names)) })
+}
+
+test('a kind that nothing can check is not saved, and its file stays as it is', () => {
+  const dir = copy(d => {
+    everyKind(d)
+    fs.writeFileSync(path.join(d, 'types.json'), JSON.stringify({documents: [{id: 'banners', label: 'Banners', looks: {keys: ['banners']}}],
+      types: [{id: 'banner', label: 'Banner', document: 'banners', shape: 'list', at: ['banners'], key: 'id', saves: true, fields: [{key: 'id', kind: 'text', label: 'Name'}]},
+        {id: 'mood', label: 'Mood', document: 'tiles', shape: 'list', at: ['moods'], key: 'id', saves: true}]}))
+    fs.writeFileSync(path.join(d, 'data/banners.json'), '{"banners": [{"id": "a"}]}')
+    edit(path.join(d, 'static-void.json'), m => { m.types = 'types.json'; m.authored.push('data/banners.json') })
+    edit(path.join(d, 'data/tiles.json'), t => { t.moods = [{id: 'calm'}] })
+  }), p = openProject(dir), before = print(dir)
+  const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
+  // As the editor is told, by the engine's own word and not the game's.
+  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), ['tile'])
+  assert.deepEqual(Object.keys(kept.validators), ['tile'])
+  const tried = new Set(['tile'])
+  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && t.id !== 'tile')) {
+    const readOnly = p.types.documents.find(d => d.id === document).readOnly
+    const change = data => { const [r] = valuesAt(data, type.at); assert(r, type.id)
+      if (type.shape === 'record') r[type.keys[0]] = 'other'; else { const one = Array.isArray(r) ? r[0] : Object.values(r)[0]; assert(one, type.id); one.different = true } }
+    if (readOnly) { assert.throws(() => save(p, file, change), {code: 'read-only'}); assert.equal(print(dir), before) }
+    else no(file, change, document === 'tiles' ? /Mood data/ : /only be looked at/)
+    tried.add(type.id)
+  }
+  assert.deepEqual(p.types.types.filter(t => !tried.has(t.id)).map(t => t.id), [])
+  // Not by a change of only spaces, nor through a file that has some that can be saved.
+  no('data/items.json', () => {}, /Items/i, d => JSON.stringify(d, null, 1))
+  no('data/tiles.json', t => { t.format = 3 }, /besides its records/)
+  no('data/tiles.json', t => { t.more = 1 }, /besides its records/)
+  no('data/tiles.json', t => { t.definitions = {} }, /besides its records/)
+  no('data/tiles.json', t => { t.definitions[0].solidHeight = 2; t.moods.push({id: 'angry'}) }, /Mood data/)
+})
+
+test('a tile is saved only if every field of it is right', () => {
+  const {good, bad} = require('./cases/tile.json'), dir = copy(d => edit(path.join(d, 'data/tiles.json'), t => { t.definitions[0].mine = {a: 1}; t.definitions[1].boxes[0].mine = 1 }))
+  const p = openProject(dir), before = print(dir), tiles = change => save(p, 'data/tiles.json', d => change(d.definitions))
+  const no = (change, says, key) => { const r = tiles(change); assert.equal(r.ok, false); if (says) assert(r.problems.some(x => x.path.join('/') + ': ' + x.text === says && (key === undefined || x.key === key)), JSON.stringify([says, r])); else assert.equal(r.problems, undefined, r.problem); assert.equal(print(dir), before) }
+  const covered = new Set()
+  for (const c of bad) {
+    const tile = structuredClone(good[c.tile])
+    if ('value' in c) tile[c.field] = c.value; else delete tile[c.field]
+    covered.add(c.field)
+    no(t => { t.push(...Object.values(good).filter(x => x !== good[c.tile]), tile) }, c.server ? undefined : `${c.at ?? c.field}: ${c.says}`)
+  }
+  assert.deepEqual(registry.types.find(t => t.id === 'tile').fields.map(f => f.key).filter(k => !covered.has(k)), [])
+  no(t => { t.push({...good.ledged, ledge: {...good.ledged.ledge, corner: 77}}) }, 'ledge/corner: There is no tile 77.', '904')
+  no(t => { t.push({...good.flat, id: 1}) }, 'id: Another tile has this too.', '1')
+  no(t => { t.pop() }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '5')
+  no(t => { t[2].id = 6 }, ": It can't be taken out or get another id: nothing here can tell what still needs it.", '3')
+  // What nobody described is kept, wherever it is, and isn't touched.
+  for (const [change, at] of [[t => { t[0].mine.a = 2 }, 'mine'], [t => { t[2].colour = 'red' }, 'colour'], [t => { t[1].boxes[0].mine = 2 }, 'boxes/0/mine'], [t => { t[0].boxes[0].y = 1 }, 'boxes/0/y']])
+    no(change, at + ': Nothing can check this field, so it has to stay as it was.')
+  assert.equal(tiles(t => { t[0].solidHeight = 1.5; t[1].boxes[0].width = 2; t.push(...Object.values(good)) }).problem, undefined)
+  assert.deepEqual(openProject(dir).problems, [])
+})
+
+test('no save loses, changes or adds what nobody described', () => {
+  // Numbers stay as they are written in the cases.
+  const {tile, cases} = JSON.parse(fs.readFileSync(path.join(__dirname, 'cases/untouched.json'), 'utf8'), (k, v, {source}) => typeof v === 'number' ? JSON.rawJSON(source) : v)
+  const own = path.join(copy(), 'data/tiles.json'), text = fs.readFileSync(own, 'utf8'), end = text.lastIndexOf(']'), dir = path.dirname(path.dirname(own)), p = openProject(dir), trust = rulesOf(p).hash
+  const holding = fields => text.slice(0, end).trimEnd() + ',\n' + JSON.stringify({...tile, ...fields}) + '\n' + text.slice(end)
+  for (const c of cases) {
+    const was = holding(c.before)
+    fs.writeFileSync(own, was)
+    const before = print(dir), r = saveProject(p, [{file: 'data/tiles.json', was, text: holding(c.after)}], {trust})
+    assert.deepEqual((r.problems ?? []).map(x => `${x.path.join('/')}: ${x.text}`), c.says ?? [], c.it)
+    assert.equal(r.ok, !c.says, `${c.it}: ${r.problem}`)
+    if (c.says) assert.equal(print(dir), before, c.it)
+    else assert.equal(fs.readFileSync(own, 'utf8'), holding(c.after), c.it)
+  }
+})
+test('a save of one number leaves every other byte, also of what nobody described', () => {
+  const dir = copy(), own = path.join(dir, 'data/tiles.json'), p = openProject(dir), trust = rulesOf(p).hash
+  const was = fs.readFileSync(own, 'utf8').replace(/("boxes":\s*\[\s*\{)/, '$1"futureMaterial": "keep this too",  "odd" : [1.50,1e2, 12345678901234567890, "\\u00e9"], ').replace(/("id": 1,)/, '$1 "futureMetadata": {"note": "keep this field"},')
+  assert(was.includes('futureMaterial') && was.includes('futureMetadata'))
+  fs.writeFileSync(own, was)
+  const before = print(dir), save = text => { assert.notEqual(text, was); return saveProject(p, [{file: 'data/tiles.json', was, text}], {trust}) }
+  const no = (text, ...says) => { assert.deepEqual(save(text).problems.map(x => x.path.join('/')), says); assert.equal(print(dir), before) }
+  // Read, taken out and written again, as a program would.
+  const less = JSON.parse(was), first = less.definitions.find(t => t.boxes?.[0].futureMaterial)
+  for (const t of less.definitions) delete t.futureMetadata
+  delete first.boxes[0].futureMaterial
+  const plain = JSON.stringify(less, null, 2)
+  assert.equal(save(plain).ok, false)
+  assert.equal(print(dir), before)
+  no(was.replace(' "futureMetadata": {"note": "keep this field"},', ''), 'futureMetadata')
+  no(was.replace('"futureMaterial": "keep this too", ', ''), 'boxes/0/futureMaterial')
+  no(was.replace('1.50', '1.5'), 'boxes/0/odd')
+  no(was.replace('12345678901234567890', '12345678901234567891'), 'boxes/0/odd')
+  const rgb = /"rgb": \d+/.exec(was)[0], text = was.replace(rgb, '"rgb": 16711935')
+  assert.equal(save(text).problem, undefined)
+  assert.equal(fs.readFileSync(own, 'utf8'), text)
+  // A name that is twice in a file says one thing here and is lost there.
+  const twice = text.replace('"note": "keep', '"note": "one", "note": "keep')
+  fs.writeFileSync(own, twice)
+  assert.throws(() => saveProject(p, [{file: 'data/tiles.json', was: twice, text}], {trust}), {code: 'bad-json'})
+  assert.equal(fs.readFileSync(own, 'utf8'), twice)
+})
+
+/** As a program that has the key asks, or one that hasn't. */
+const ask = (to, method, url, body, headers = {}) => new Promise((resolve, reject) => {
+  const request = http.request(to.address + url, {method, headers: {[KEY]: to.key, ...headers}}, response => {
+    const parts = []
+    response.on('data', d => parts.push(d)).on('end', () => resolve({status: response.statusCode, headers: response.headers, body: JSON.parse(Buffer.concat(parts))}))
+  }).on('error', reject)
+  request.end(body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body))
+})
+
+/** games.cjs with a folder of its own, at a time that can be changed. */
+const mine = () => {
+  const home = path.join(scratch, 'home ' + ++made), clock = {now: new Date(2026, 4, 10, 9)}
+  return {home, clock, all: games({home, now: () => clock.now})}
+}
+const no = (run, code, words) => assert.throws(run, e => { assert.equal(e.name, 'ProjectError', e.stack); assert.equal(e.code, code); assert.match(e.message, words); return true })
+
+test('games: a copy to work on is listed as one, and the game that it is of stays as it is', () => {
+  const dir = copy(), before = print(dir), {home, clock, all} = mine()
+  assert.deepEqual([all.again(), all.recents()], [null, []])
+  assert(!fs.existsSync(home), 'nothing is kept before anything is opened')
+  const made = all.open(dir, {copy: true})
+  assert.equal(made.copy, true)
+  assert.equal(path.dirname(made.project.root), path.join(home, 'copies'))
+  assert.match(path.basename(made.project.root), /^Pocket Yard 2026-05-/)
+  assert.deepEqual(all.recents(), [{path: made.project.root, name: 'Pocket Yard', copy: true, days: 0}, {path: dir, name: 'Pocket Yard', copy: false, days: 0}])
+  assert.deepEqual(all.again(), all.again(made.project.root))
+  clock.now = new Date(2026, 4, 11, 0, 5)
+  assert.deepEqual(all.recents().map(g => g.days), [1, 1])
+  // Opened again it is still a copy, also when it isn't listed any more.
+  assert.equal(all.open(made.project.root).copy, true)
+  assert.deepEqual(all.recents().map(g => [g.path, g.days]), [[made.project.root, 0], [dir, 1]])
+  all.forget(made.project.root)
+  assert.deepEqual(all.recents().map(g => g.path), [dir])
+  assert.equal(all.open(made.project.root).copy, true)
+  // One in another folder is known by the list, by a later start as well.
+  const to = path.join(scratch, 'copy elsewhere ' + home.slice(-2))
+  all.open(dir, {copy: true, to})
+  assert.equal(games({home}).open(to).copy, true)
+  no(() => all.open(dir, {copy: true, to}), 'not-empty', /./)
+  assert(fs.existsSync(path.join(to, 'static-void.json')), 'what was there stays')
+  assert.equal(print(dir), before)
+})
+
+test('games: each save goes to the game that it is for, and one to a game itself keeps what it was', () => {
+  const a = copy(), b = copy(), {home, all} = mine(), file = 'data/tiles.json'
+  const trust = rulesOf(openProject(a)).hash, was = fs.readFileSync(path.join(a, file), 'utf8'), text = was.replace(/"rgb": \d+/, '"rgb": 16711935')
+  no(() => all.save(a, {trust, changes: [{file, was, text}]}), 'not-open', /Open it again/)
+  no(() => all.again(a), 'not-open', /Open it again/)
+  assert.equal(all.open(a).copy, false)
+  all.open(b)
+  assert.equal(all.again().project.root, b)
+  assert.equal(all.save(a, {trust, changes: [{file, was, text}]}).ok, true)
+  assert.deepEqual([a, b].map(dir => fs.readFileSync(path.join(dir, file), 'utf8')), [text, was])
+  const [kept] = fs.readdirSync(path.join(home, 'backups'))
+  assert.match(kept, /^Pocket Yard 2026-/)
+  assert.equal(fs.readFileSync(path.join(home, 'backups', kept, file), 'utf8'), was)
+  const {project} = all.open(b, {copy: true})
+  assert.equal(all.save(project.root, {trust, changes: [{file, was, text}]}).ok, true)
+  assert.equal(fs.readdirSync(path.join(home, 'backups')).length, 1, 'a copy needs none')
+  // A game's name is only a name.
+  edit(path.join(b, 'static-void.json'), m => { m.name = '../../A/b: c' })
+  assert.equal(path.dirname(all.open(b, {copy: true}).project.root), path.join(home, 'copies'))
+})
+
+test('games: a path that leads nowhere says why, and going through folders finds the ones that are games', () => {
+  const {home, all} = mine(), top = path.join(scratch, 'shelf ' + made)
+  for (const name of ['part 10', 'part 9', '.hidden']) fs.mkdirSync(path.join(top, name), {recursive: true})
+  fs.cpSync(yard, path.join(top, 'a game'), {recursive: true})
+  fs.cpSync(yard, path.join(top, 'spoiled'), {recursive: true})
+  fs.rmSync(path.join(top, 'spoiled/data/tiles.json'))
+  fs.writeFileSync(path.join(top, 'a file'), 'x')
+  fs.symlinkSync(path.join(top, 'gone'), path.join(top, 'to nothing'))
+  for (const ask of [all.open, all.folder]) {
+    no(() => ask('games/mine'), 'not-whole', /whole path/)
+    no(() => ask(path.join(top, 'gone')), 'missing', /There is no folder at/)
+    no(() => ask(path.join(top, 'a file')), 'not-a-folder', /is a file/)
+  }
+  no(() => all.open(''), 'no-path', /Pick the folder/)
+  no(() => all.open(undefined), 'no-path', /Pick the folder/)
+  no(() => all.open(path.join(top, 'part 9')), 'not-a-game', /./)
+  no(() => all.open(path.join(top, 'spoiled'), {copy: true}), 'missing-file', /./)
+  assert(!fs.existsSync(home), 'nothing of those is kept')
+
+  const at = all.folder(top)
+  assert.deepEqual([at.path, at.up, at.game, at.more], [top, scratch, null, 0])
+  assert.deepEqual(at.folders, [['a game', true], ['part 9', false], ['part 10', false], ['spoiled', true]].map(([name, game]) => ({name, path: path.join(top, name), game})))
+  assert.deepEqual(all.folder(path.join(top, 'a game')).game, {name: 'Pocket Yard', copy: false})
+  const bad = all.folder(path.join(top, 'spoiled')).game
+  assert.equal(bad.name, 'spoiled')
+  assert.match(bad.problem, /tiles\.json/)
+  // As people paste them, and the user's own folder to begin with.
+  for (const way of [` ${top}/ `, `"${top}"`, `'${top}/part 9/..'`]) assert.equal(all.folder(way).path, top)
+  assert.equal(all.folder().path, fs.realpathSync(os.homedir()))
+  assert.equal(all.folder('~').path, all.folder('').path)
+  assert.equal(all.folder(path.parse(top).root).up, null)
+})
+
+test('the host: games, to who has the key', async () => {
+  const dir = copy(), before = print(dir), {home, all} = mine(), h = await host(all)
+  try {
+    assert.deepEqual((await ask(h, 'GET', '/game')).body, {none: true})
+    const taken = await ask(h, 'POST', '/open', {path: dir})
+    assert.equal(taken.status, 200)
+    const game = await ask(h, 'GET', '/game')
+    assert.equal(game.status, 200)
+    assert.equal(game.headers['access-control-allow-origin'], undefined)
+    assert.deepEqual(game.body, taken.body)
+    assert.deepEqual((await ask(h, 'POST', '/game', {root: dir})).body, taken.body)
+    assert.equal(game.body.copy, false)
+    const lately = [{path: dir, name: 'Pocket Yard', copy: false, days: 0}]
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: lately, picks: false, loads: false})
+    assert.deepEqual((await ask(h, 'POST', '/folder', {path: dir})).body.game, {name: 'Pocket Yard', copy: false})
+    const nowhere = await ask(h, 'POST', '/open', {path: path.join(dir, 'gone'), copy: true})
+    assert.deepEqual([nowhere.status, Object.keys(nowhere.body)], [409, ['problem']])
+    assert.deepEqual(game.body.project, JSON.parse(JSON.stringify(openProject(dir))))
+    for (const [file, text] of Object.entries(game.body.files)) assert.equal(text, fs.readFileSync(path.join(dir, file), 'utf8'))
+    assert(game.body.files['data/tiles.json'])
+
+    // Neither without the key, nor by another name that leads here, as a page's own can be made to.
+    for (const headers of [{[KEY]: ''}, {[KEY]: h.key.slice(1)}, {[KEY]: h.key.slice(1) + (h.key[0] === '0' ? '1' : '0')}, {host: 'game.example:' + new URL(h.address).port}, {host: 'localhost:' + new URL(h.address).port}])
+      for (const [method, url] of [['GET', '/game'], ['GET', '/recents'], ['POST', '/save'], ['POST', '/open'], ['POST', '/folder'], ['POST', '/forget'], ['POST', '/pick'], ['POST', '/load'], ['POST', '/game']]) {
+        const no = await ask(h, method, url, method === 'POST' ? {} : undefined, headers)
+        assert.equal(no.status, 403)
+        assert.deepEqual(Object.keys(no.body), ['problem'])
+      }
+    for (const [method, url] of [['GET', '/'], ['GET', '/save'], ['GET', '/open'], ['POST', '/recents'], ['GET', '/../static-void.json'], ['GET', '/game?x']]) assert.equal((await ask(h, method, url)).status, 404, method + url)
+    for (const body of ['', '{', '[]', 'null', {changes: []}, {changes: [{file: 'data/tiles.json'}]}, {changes: [null]}, {root: dir}, {root: dir, changes: [null]}, {root: dir + ' other', changes: []}]) assert.equal((await ask(h, 'POST', '/save', body)).status, 409)
+
+    // First what would run, then, on that hash, the save.
+    const was = game.body.files['data/tiles.json'], text = was.replace(/"rgb": \d+/, '"rgb": 16711935'), changes = [{file: 'data/tiles.json', was, text}]
+    const first = (await ask(h, 'POST', '/save', {root: dir, trust: null, changes})).body, rules = rulesOf(openProject(dir))
+    assert.deepEqual([first.ok, first.code, first.rules], [false, 'untrusted', {file: 'rules.ts', text: rules.bytes.toString('utf8'), hash: rules.hash}])
+    assert.equal(print(dir), before)
+    const wrong = (await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes: [{file: 'data/tiles.json', was, text: was.replace(/"rgb": \d+/, '"rgb": -1')}]})).body
+    assert.equal(wrong.ok, false)
+    assert(wrong.problem)
+    assert.equal(print(dir), before)
+    const saved = (await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes})).body
+    assert.deepEqual([saved.ok, saved.problem], [true, undefined])
+    assert.equal(fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'), text)
+    assert.equal(fs.readFileSync(path.join(home, 'backups', fs.readdirSync(path.join(home, 'backups'))[0], 'data/tiles.json'), 'utf8'), was)
+    assert.equal((await ask(h, 'POST', '/save', {root: dir, trust: rules.hash, changes})).body.code, 'changed')
+
+    // A file that isn't text is said, and the rest still opens.
+    fs.writeFileSync(path.join(dir, 'data/world.json'), Buffer.concat([fs.readFileSync(path.join(dir, 'data/world.json')), Buffer.from([0xff])]))
+    const some = await ask(h, 'GET', '/game')
+    assert.deepEqual([some.status, Object.keys(some.body.files), some.body.project.problems.map(x => x.file)], [200, ['data/tiles.json'], ['data/world.json']])
+    assert.deepEqual((await ask(h, 'POST', '/forget', {path: dir})).body, {recents: [], picks: false, loads: false})
+    const unasked = await ask(h, 'POST', '/pick', {})
+    assert.equal(unasked.status, 409)
+    assert.match(unasked.body.problem, /no window/)
+    const unplayed = await ask(h, 'POST', '/load', {path: dir})
+    assert.deepEqual([unplayed.status, unplayed.body.problem], [409, "Games can't be loaded from here."])
+    assert.deepEqual(all.recents(), [], 'and it isn\'t listed as opened')
+  } finally { await h.close() }
+  await assert.rejects(ask(h, 'GET', '/game'))
+})
+
+test('the host in a desktop app: a window to pick a folder in, and why what it was started with isn\'t open', async () => {
+  const dir = copy(), {all} = mine(), answers = [undefined, dir], h = await host(all, {pick: async () => answers.shift(), started: 'There is no folder at C:/gone.'})
+  try {
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: [], picks: true, loads: false, started: 'There is no folder at C:/gone.'})
+    assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: ''})
+    assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: dir})
+    assert.equal((await ask(h, 'POST', '/open', {path: dir + ' other'})).status, 409)
+    assert('started' in (await ask(h, 'GET', '/recents')).body)
+    assert.equal((await ask(h, 'POST', '/open', {path: dir})).status, 200)
+    assert(!('started' in (await ask(h, 'GET', '/recents')).body), 'it is over once a game is open')
+  } finally { await h.close() }
+})
+
+test('the host where games can be played: loads what is a game, and lists it', async () => {
+  const dir = copy(), {all} = mine(), played = [], h = await host(all, {started: 'There is no folder at C:/gone.', load: async at => { if (played.push(at) === 1) throw new ProjectError('no', 'Not today.') }})
+  try {
+    assert.equal((await ask(h, 'GET', '/recents')).body.loads, true)
+    const before = print(dir)
+    for (const wrong of [path.join(dir, 'gone'), path.dirname(dir), 'games/mine', undefined]) {
+      const no = await ask(h, 'POST', '/load', {path: wrong})
+      assert.deepEqual([no.status, Object.keys(no.body)], [409, ['problem']], String(wrong))
+    }
+    assert.deepEqual(played, [])
+    const no = await ask(h, 'POST', '/load', {path: dir})
+    assert.deepEqual([no.status, no.body.problem], [409, 'Not today.'])
+    assert('started' in (await ask(h, 'GET', '/recents')).body)
+    assert.deepEqual((await ask(h, 'POST', '/load', {path: `"${dir}"`})).body, {})
+    assert.deepEqual(played, [dir, dir])
+    const now = (await ask(h, 'GET', '/recents')).body
+    assert.deepEqual([now.recents.map(g => [g.path, g.copy]), 'started' in now], [[[dir, false]], false])
+    assert.deepEqual(print(dir), before, 'its folder is as it was')
+    assert.deepEqual((await ask(h, 'GET', '/game')).body, {none: true}, 'and it isn\'t open to edit')
+  } finally { await h.close() }
+})
+
+/** A folder with the names that a build of the editor has. */
+const built = () => {
+  const folder = fs.mkdtempSync(path.join(scratch, 'build '))
+  fs.mkdirSync(path.join(folder, 'Build'))
+  for (const name of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(folder, 'Build', name), 'the ' + name)
+  fs.writeFileSync(path.join(folder, 'index.html'), "Unity's own page")
+  return folder
+}
+
+test("the host with the editor's build: its page without the key, a game only with it", async () => {
+  const dir = copy(), app = built(), {all} = mine()
+  all.open(dir)
+  const h = await host(all, {app})
+  const get = (url, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    // As it is: path and all, which a browser would tidy up.
+    const {hostname, port} = new URL(h.address)
+    http.request({hostname, port, path: url, method, headers}, response => {
+      const parts = []
+      response.on('data', d => parts.push(d)).on('end', () => resolve({status: response.statusCode, headers: response.headers, text: Buffer.concat(parts).toString()}))
+    }).on('error', reject).end()
+  })
+  try {
+    assert.equal(h.link, `${h.address}/#${h.key}`)
+    const page = await get('/')
+    assert.equal(page.status, 200)
+    assert.equal(page.headers['content-type'], 'text/html; charset=utf-8')
+    assert(page.text.includes('<canvas') && !page.text.includes(h.key))
+    for (const rule of ["default-src 'none'", "frame-ancestors 'none'", "connect-src 'self'"]) assert(page.headers['content-security-policy'].includes(rule), rule)
+    // All that the page names is there, and nothing in it is from elsewhere.
+    const script = await get('/page.js')
+    for (const [, url] of (page.text + script.text).matchAll(/(?:src="|Url: ')([^"']+)/g)) assert.equal((await get('/' + url)).status, 200, url)
+    assert(!/https?:/.test(page.text + script.text))
+    assert.equal((await get('/Build/out.wasm')).headers['content-type'], 'application/wasm')
+    assert.equal((await get('/Build/out.data')).text, 'the out.data')
+    for (const url of ['/index.html', '/Build', '/Build/', '/Build/../index.html', '/Build/%2e%2e/index.html', '/../host.cjs', '/constructor', '/__proto__', '/?x', '/game']) assert.equal((await get(url)).status, 403, url)
+    assert.equal((await get('/', {host: 'game.example:1'})).status, 403)
+    assert.equal((await get('/', {}, 'POST')).status, 403)
+    assert.equal((await ask(h, 'GET', '/game')).body.project.root, dir)
+  } finally { await h.close() }
+  fs.rmSync(path.join(app, 'Build/out.wasm'))
+  assert.throws(() => host(all, {app}), {code: 'no-app'})
+})
+
+test('the host from a shell: a copy, the game itself, or none, until its input ends', async () => {
+  const dir = copy(), before = print(dir), to = path.join(scratch, 'a new copy')
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'host.cjs'), ...args], {encoding: 'utf8', input: ''})
+  for (const args of [[''], ['--here'], ['--copy', to], [dir, '--copy'], [dir, '--here', 'x'], [dir, 'x'], [dir, '--here', '--app'], ['--app']]) assert.equal(run(...args).status, 2, args.join(' '))
+  assert.equal(run(dir, '--copy', dir).status, 1)
+  assert.equal(run(dir, '--copy', to, '--app', scratch).status, 1)
+  assert(!fs.existsSync(to), 'a copy for nothing')
+  const app = run(dir, '--here', '--app', built()), {address, key, link} = JSON.parse(app.stdout)
+  assert.deepEqual([app.status, link], [0, address + '/#' + key])
+  for (const args of [[dir], [dir, '--here'], ['--app', built(), dir]]) {
+    const {status, stdout} = run(...args), {root, copy} = JSON.parse(stdout)
+    assert.deepEqual([status, root, copy], [0, dir, false])
+  }
+  const none = JSON.parse(run().stdout)
+  assert.deepEqual([none.root, none.copy], [null, false])
+  const child = spawn(process.execPath, [path.join(__dirname, 'host.cjs'), dir, '--copy', to], {stdio: ['pipe', 'pipe', 'inherit']})
+  const over = new Promise(done => child.on('exit', done))
+  const said = JSON.parse(await new Promise(done => child.stdout.once('data', d => done(String(d)))))
+  assert.deepEqual([said.root, said.copy, /^http:\/\/127\.0\.0\.1:\d+$/.test(said.address)], [to, true, true])
+  assert.equal((await ask(said, 'GET', '/game')).body.project.root, to)
+  child.stdin.end()
+  assert.equal(await over, 0)
+  assert.equal(print(dir), before)
+  assert.deepEqual(games().recents().slice(0, 2).map(g => [g.path, g.copy]), [[to, true], [dir, false]])
+})
+
+/** Saves another colour for the first tile that has one, and gives the text that has it. */
+function recolour(project) {
+  const file = project.files.tiles, was = readDocument(project, file), text = was.replace(/("rgb":\s*)(\d+)/, (_, name, n) => name + (Number(n) ^ 0xff00ff))
+  assert.notEqual(text, was)
+  assert.deepEqual(saveProject(project, [{file, was, text}], {trust: rulesOf(project).hash}).problems ?? [], [])
+  return text
+}
+/** An edited copy of a game is made playable, by pretence where that takes a build. */
+function plays(dir) {
+  const before = print(dir), folder = fs.mkdtempSync(path.join(scratch, 'play ')), seen = [], pretence = pretend(folder, seen)
+  const project = copyProject(openProject(dir), path.join(folder, 'copy')), old = digest(project.paths.tiles), text = recolour(project)
+  const edited = print(project.root), out = path.join(folder, 'app'), trust = rulesOf(project).hash
+  const {hash, left, app} = playable(openProject(project.root), {...pretence, out, trust}), at = name => path.join(out, name)
+  assert.deepEqual([app, left, seen], [out, [], ['build.sh', 'build-network-overlay.mjs', 'assemble-browser.mjs']])
+  // The page and the server have the edited tiles, to the byte.
+  assert.equal(fs.readFileSync(at('web/project/tiles.json'), 'utf8'), text)
+  assert.notEqual(hash, old)
+  assert.deepEqual(JSON.parse(fs.readFileSync(at('module.js'))), [trust, digest(project.paths.world), hash])
+  const listing = JSON.parse(fs.readFileSync(at('web/project/game.json')))
+  assert.equal(listing.format, 1)
+  for (const kind of ['tiles', 'characters', 'items']) {
+    const its = project.documents.find(d => d.document === kind)
+    assert.equal(listing[kind], its && kind + '.json')
+    if (its) assert.equal(digest(at('web/project/' + kind + '.json')), digest(path.join(project.root, its.file)))
+  }
+  // It is the desktop app as it is, with worlds of its own.
+  for (const name of fs.readdirSync(path.join(__dirname, '../packaging/desktop/app'))) assert.equal(digest(at(name)), digest(path.join(__dirname, '../packaging/desktop/app', name)))
+  assert.match(fs.readFileSync(at('web/index.html'), 'utf8'), /StaticVoidNetworkReady/)
+  assert(fs.statSync(at('spacetime/spacetimedb-standalone')).mode & 0o100)
+  const {name, main, productName} = JSON.parse(fs.readFileSync(at('package.json')))
+  assert.deepEqual([name, main, productName], ['static-void-play', 'main.cjs', 'Static Void plays ' + project.name])
+  assert.equal(print(project.root), edited, 'the copy was changed')
+  assert.equal(print(dir), before, 'the game was changed')
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['app', 'copy', 'player', 'spacetime'])
+}
+test('an edited copy is made playable, with its own tiles in the page and the server', () => plays(copy()))
+
+test('what is not made playable says why, and leaves nothing', () => {
+  const dir = copy(), folder = fs.mkdtempSync(path.join(scratch, 'play ')), seen = [], pretence = pretend(folder, seen), out = path.join(folder, 'app')
+  const no = (project, code, words, more) => assert.throws(() => playable(project, {...pretence, out, trust: rulesOf(project).hash, ...more}), e => {
+    assert.deepEqual([e.name, e.code], ['ProjectError', code]); assert.match(e.message, words); return true
+  })
+  const project = openProject(dir), ran = path.join(scratch, 'ran by playing')
+  no(project, 'untrusted', /runs its rules/, {trust: undefined})
+  no(project, 'untrusted', /changed since/, {trust: 'x'})
+  no(project, 'no-player', /build-player/, {player: scratch})
+  no(project, 'no-server', /SPACETIMEDB_283/, {spacetime: ''})
+  no(project, 'not-new', /already/, {out: folder})
+  no(project, 'inside', /own folder/, {out: path.join(dir, 'app')})
+  const spoiled = copy(d => { edit(path.join(d, 'data/tiles.json'), t => { t.definitions[0].shape = 'sphere' }); fs.appendFileSync(path.join(d, 'rules.ts'), `\nrequire('node:fs').writeFileSync(${JSON.stringify(ran)}, '')\n`) })
+  no(openProject(spoiled), 'refused', /doesn't take/)
+  no(openProject(copy(d => { const f = path.join(d, 'data/tiles.json'); fs.writeFileSync(f, '\uFEFF' + fs.readFileSync(f)) })), 'not-text', /byte order mark/)
+  assert.deepEqual(seen, [])
+  no(project, 'build', /build\.sh stopped/, {step: () => { throw Object.assign(new Error('build.sh stopped'), {name: 'ProjectError', code: 'build'}) }})
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['player', 'spacetime'])
+  // Two files of what the player takes one of: it plays without, and says so.
+  const twice = openProject(dir)
+  twice.documents.push({document: 'items', file: 'data/tiles.json'}, {document: 'items', file: 'data/world.json'})
+  assert.match(playable(twice, {...pretence, out, trust: rulesOf(twice).hash}).left[0], /^items: data\/tiles\.json, data\/world\.json/)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'web/project/game.json'))), {format: 1, tiles: 'tiles.json'})
+
+  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'play.cjs'), ...args], {encoding: 'utf8', env: {...process.env, SPACETIMEDB_283: pretence.spacetime}})
+  for (const args of [[], [dir], [dir, '--player', 'x'], [dir, '--player', 'x', '--out'], [dir, '--player', 'x', '--out', 'y', 'z']]) assert.equal(run(...args).status, 2)
+  const asked = run(dir, '--player', pretence.player, '--out', path.join(folder, 'other'))
+  assert.deepEqual([asked.status, asked.stdout], [1, ''])
+  assert.match(asked.stderr, /only runs once you say that you trust them/)
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['app', 'player', 'spacetime'])
+})
+
 const trusted = process.argv.includes('--trust-rules')
 for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) test('another game: ' + path.basename(other), () => {
   const before = print(other), {project, rows, uncovered, stale} = inventory(other)
@@ -251,6 +783,9 @@ for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) te
   assert.deepEqual(stale, [])
   assert.deepEqual(project.problems, [])
   for (const r of rows) assert.deepEqual(r.unknown, [], r.label)
-  if (trusted) assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
+  if (trusted) {
+    assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
+    plays(other)
+  }
   assert.equal(print(other), before, 'it was changed')
 })

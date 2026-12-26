@@ -1,0 +1,13 @@
+{
+  "name": "com.brooswit.staticvoid.editor",
+  "version": "0.1.0-preview.1",
+  "displayName": "Static Void Editor",
+  "description": "The app that opens a Static Void game's directory and edits its data, drawn by the engine's own client. Games don't need it.",
+  "unity": "6000.3",
+  "author": {"name": "brooswit-uberdoodad"},
+  "dependencies": {
+    "com.brooswit.staticvoid": "0.1.0-preview.1",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.unitywebrequest": "1.0.0"
+  }
+}

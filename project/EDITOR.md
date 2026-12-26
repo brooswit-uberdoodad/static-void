@@ -1,0 +1,225 @@
+# The Static Void Editor
+
+It opens a game's directory, shows everything in it, and changes what people
+make by hand. It is a Static Void app: the engine's own client draws it and
+the engine's own rules decide what is valid. It knows no game.
+
+**Now there is** a start screen that asks which game to open, and for that game
+its data, saving, the whole window with its lists, forms and pickers, a picture
+to drag boxes in, and beside it the tile as the engine draws it. What it saved
+can be played, by a command of its own (below). What is missing is
+what **Load** in the start screen needs to play a game there.
+
+## Starting it
+
+With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
+
+    tools/build-editor.sh /abs/new/folder
+
+**As a desktop app**, which is how people get it, for Windows:
+
+    packaging/static-void/build.sh win32 x64 /abs/new/folder/unity/out static-void-windows-x64.zip
+
+What is in that archive runs on a computer that has nothing else: no checkout of
+the engine, Node, npm or SDK. Started alone it shows the start screen. A
+directory after its name is opened at once to edit, the game itself and not a
+copy:
+
+    "Static Void.exe" "C:\My Games\pocket yard"
+
+Another start while it runs is another window, and **File > New window** too.
+More on it is in [packaging](../packaging/README.md).
+
+**From a checkout**, for work on the editor:
+
+    node project/host.cjs --app /abs/new/folder/unity/out
+
+It answers with one line. The `link` in it opens the editor in a browser on this
+computer, for as long as that program runs. It asks which game to open. One that
+is named is opened without asking:
+
+    node project/host.cjs GAME --app ...                    # the game itself
+    node project/host.cjs GAME --copy NEWFOLDER --app ...   # a copy, made there
+
+In Unity's own editor there is no page: set `SV_EDITOR_LINK` to that link before
+Unity starts, put an `EditorApp` on an empty object in an empty scene, and play.
+
+## Which game
+
+Static Void starts by asking for a game's folder, and whether to load that game
+or to edit it. The path can be typed or pasted, and **Choose a folder…** opens
+the computer's own window for that, where whoever started the host has one
+(`pick` of `host.cjs`). Elsewhere **Look for a folder…** goes through the folders
+in the start screen itself. Below are the games that were loaded or edited
+lately: a click puts the folder of one in place.
+
+- **Load** plays the game, where whoever started the host can (`load` of
+  `host.cjs`). Started as above it only edits, and says so.
+- **Edit** opens it in the editor. Unless **Change the game itself** is picked
+  that is a copy, made then, and the game is only read. Otherwise what is saved
+  goes into the game's own files, and the ones that change are kept as they were
+  before. A copy that was made here is gone on with as it is.
+
+A folder that isn't there, isn't a game or has something missing is said in
+words, with what is missing. **Games** in the window goes back to the start
+screen, and the game that was open stays as it is until another is picked.
+
+What the editor remembers is in `.static-void` in the user's home, or in the
+folder that `STATIC_VOID_HOME` names, and never in a game's directory:
+`recents.json`, `copies` and `backups`. The editor never deletes a copy or a
+backup. Taking a game off the list leaves its folder alone too.
+
+## Playing what it saved
+
+Build the player once. It knows no game either:
+
+    tools/build-player.sh /abs/new/player
+
+Then, for any game's directory, an edited copy or not:
+
+    NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/play.cjs GAME --player /abs/new/player/unity/out --out NEWFOLDER --trust-rules
+    npx electron@45.8.2 NEWFOLDER
+
+and **Play solo** in the window that opens. `NEWFOLDER` is the desktop app that
+every game gets (`packaging/desktop`), with the world server built from the game's
+rules, world and tiles, and its tiles, characters and items beside the page. It
+needs what the server's build needs ([its README](../network/world/README.md)):
+Linux, `bwrap`, `SPACETIMEDB_283` and `STATIC_VOID_SDK_ROOT`. The game's directory
+is only read. As with every new version of a game, each edit starts in a new
+world of its own, apart from those of the game as it was released.
+
+It is the engine's runtime and the same server as in the game's own build, but
+only what the engine does with data by itself. What a game does with code or
+Unity files of its own isn't in it: tiles without a `shape`, its models, materials
+and sounds, and controls such as its attacks.
+
+## Saving
+
+**Only tiles can be saved.** Every other kind of data can be looked at and no
+more, until there is a way to tell whether a change to it is right. See "What
+can be saved" below.
+
+## The parts
+
+| Part | Where | Does |
+| --- | --- | --- |
+| Host | `project/host.cjs`, with `games.cjs` and what that uses | Finds and opens a directory, copies it, remembers it, runs the engine's check, saves |
+| Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
+| Window | `EditorScreen` and what it uses, there too | Start screen (`GamePicker`), browser, forms, dialogs, pictures to work in |
+| Player | `Packages/com.brooswit.staticvoid.player`, and `project/play.cjs` | Plays any game's directory with the data that it finds beside its page |
+| Desktop app | `packaging/static-void` | Electron windows for the App, each with a host of its own, and the folder window |
+| App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
+
+Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
+(boxes, lines of text, where to type) and reaches the host through an `IHost`, so
+the app has to give it only those two. The app is a package of its own that a
+game doesn't get with the engine.
+
+A tile's picture is not a second way to draw tiles: `TileView` gives a real
+`StreamedWorld` a world of level ground with that one tile, as the server would
+send it. It has the engine's plain colours and not the materials of the game.
+A tile without a shape has no such picture, as the engine leaves it to the game
+to draw it, and shows its boxes only.
+
+The host gives the editor one thing, what `openProject` says of a directory,
+and the text of the files it names. It gets back the text of the files that
+changed. So the editor can't write a file, and the one place that can
+(`saveProject`) checks what kind of record it is, who owns it, every field of
+it and what the engine thinks of the game, whatever the editor did.
+
+The host runs beside the editor and is asked over HTTP, on this computer only
+and only with the key that it made as it started, so a web page can't read a
+game through it. A window says which game each save is for, so two windows with
+two games don't mix them up, and only a game that was opened can be saved to.
+
+Saving runs the game's rules in the engine's check. The window shows them first
+and asks, once for exactly those rules.
+
+## What nobody touched stays as it was
+
+A file is kept as text and a change replaces just the piece that it is about
+(`JsonText`). Opening and saving gives the same bytes, and changing a tile's
+colour changes one number in one line. Fields that the editor doesn't know are
+kept, and shown.
+
+Nothing here can tell what a field is for that nobody described, so it can't be
+taken out, changed or put in, however deep it is, and a number in it can't even
+be written another way. What it is in has to stay too: a box, a ledge or a whole
+list goes only if all of it is described, and a record that holds such a field
+can't be duplicated. Boxes can be reordered, and others beside it added, changed
+or taken out. The save refuses all else with nothing written
+([`untouched.cjs`](untouched.cjs)), for every kind that can be saved. The editor
+refuses the same sooner and in the same words (`Untouched.cs`), and
+[`cases/untouched.json`](cases/untouched.json) holds both to it.
+
+## What can be saved
+
+A kind of data can be saved once [`validate.cjs`](validate.cjs) has a
+validator for it. That has to know everything that the server and the client
+make of each field. The engine's own check isn't enough by itself: it is what
+the server does with the tiles, world and rules when it starts, so it doesn't
+see sounds, items or characters at all, and says nothing of a tile's colours.
+
+| Kind | Can be saved | Why |
+| --- | --- | --- |
+| Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
+| The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
+| Items, conditions, usable items, characters, props, sounds, goals | no | nothing checks them |
+| A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
+
+The save holds to this by itself. A changed file must be the same as it was in
+everything but its tiles, or nothing is saved (`no-validator`). A tile can be added, but not
+taken out or get another number, as saved worlds and a game's code may go by
+it. The editor is told which kinds can be saved and locks the others, but
+that is only to say so sooner.
+
+To make another kind savable, describe all of its fields, add its validator
+and a file of [`cases`](cases/tile.json) with what each field may not be. The
+save and the editor are both held to the same cases.
+
+## Adding to it
+
+Most of what a new kind of data needs is data:
+
+- **A kind**, its fields and what it refers to: an entry in
+  [`resource-types.json`](resource-types.json), or in a game's own `types`
+  file. The list, the form, the pickers, "used by", search and checks of
+  numbers and choices follow from it. A kind that nobody described still has a
+  form, by what is in it. All of that is for looking at it: saving it takes a
+  validator.
+- **Whose it is**: `authored` and `generated` in the game's `static-void.json`.
+  What a script makes can be looked at, and says which script.
+
+The rest is code, by the name the data gives:
+
+- **A picture to work in**: a type or a field has a `view`, and code gives
+  `Views` an `IView` under that name, such as `BoxesView` for `boxes`. Without
+  one it is a plain form. One that needs Unity is given by the app, such as
+  `TileView` for `tile`.
+- **A check** that a description can't say: in `validate.cjs`, for the save, and
+  as one of `ProjectData.Rules` to show it while editing. The engine's check
+  has the last word all the same.
+
+None of it goes by a game's name or by a path.
+
+## A first way through
+
+Tiles come first. They are what the world is made of, other data refers to
+them by number, the server sends them and the client draws them, so one edit
+shows whether the whole way works. The way is: copy the game, change a tile,
+save, open again, check, and play the copy. `check.sh` does all but the last
+through the window, on the small game and on any other it is given. With `PAGES`
+set to a folder it leaves what each step looked like there, and
+`tools/authoring/picture.py` draws that. Those pictures are of what the window
+asked to have drawn, in another font than Unity's: they show the layout, not how
+Unity draws it.
+
+`check.sh` runs the app too, without Unity: the app's own code and the engine's
+own `StreamedWorld`, on a small stand-in for Unity (`AppStubs.cs`) that has its
+events, its web requests and a camera that draws a mesh's colours. That shows
+that the app asks Unity for the right things, as far as the stand-in is right
+about Unity. Whether Unity compiles it, and what it looks like there, only Unity
+can say. The player runs on it in the same way, with the page that `play.cjs`
+makes: what is made up there (`pretend.cjs`) is the player's build, the server's
+and its client's. So that shows that a game's own tiles, the ones that its server
+has, reach the engine, and not that anybody can walk on them.

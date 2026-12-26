@@ -5,7 +5,7 @@
 // editor must leave that as it is. Nothing is guessed from what a script or a
 // folder is called.
 
-/** For an opened game: (file, type, key) => {owner, editable, why, by, from, fields}.
+/** For an opened game: (file, type, key), or of the file as such (file), => {owner, editable, why, by, from, fields}.
  * owner: 'people', 'script', 'unknown', or 'elsewhere' for what no game's data
  * is to say. fields: those a script writes in a record that is otherwise by hand. */
 function ownership(project) {

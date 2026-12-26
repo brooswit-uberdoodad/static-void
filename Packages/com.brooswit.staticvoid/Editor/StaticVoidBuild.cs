@@ -17,20 +17,32 @@ namespace StaticVoid.Editor
     {
         public static void WebGL()
         {
-            var output = Environment.GetEnvironmentVariable("SV_WEB_OUT");
-            if (!Application.isBatchMode || string.IsNullOrEmpty(output) || !Path.IsPathRooted(output) ||
-                Path.GetFileName(output.TrimEnd('/', '\\')) != "out" || Directory.Exists(output) || File.Exists(output))
-                throw new InvalidOperationException("Set SV_WEB_OUT to a new absolute folder named out, in batch mode");
+            var output = Output("SV_WEB_OUT");
             var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
             if (scenes.Length == 0) throw new InvalidOperationException("No enabled scenes in Build Settings");
+            Player(output, scenes, "STATIC_VOID_BROWSER");
+        }
 
+        /// The new folder named out that a variable gives, for a batch build.
+        public static string Output(string variable)
+        {
+            var output = Environment.GetEnvironmentVariable(variable);
+            if (!Application.isBatchMode || string.IsNullOrEmpty(output) || !Path.IsPathRooted(output) ||
+                Path.GetFileName(output.TrimEnd('/', '\\')) != "out" || Directory.Exists(output) || File.Exists(output))
+                throw new InvalidOperationException("Set " + variable + " to a new absolute folder named out, in batch mode");
+            return output;
+        }
+
+        /// Builds scenes for a browser, uncompressed.
+        public static void Player(string output, string[] scenes, params string[] defines)
+        {
             var compression = PlayerSettings.WebGL.compressionFormat;
             try
             {
                 PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
                     target = BuildTarget.WebGL, scenes = scenes, locationPathName = output,
-                    extraScriptingDefines = new[] { "STATIC_VOID_BROWSER" },
+                    extraScriptingDefines = defines,
                     options = BuildOptions.StrictMode
                 });
                 if (report.summary.result != BuildResult.Succeeded || report.summary.totalErrors != 0)
