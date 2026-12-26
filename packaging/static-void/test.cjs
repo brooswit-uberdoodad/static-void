@@ -338,6 +338,48 @@ test('from the editor and back: unsaved changes are asked about, and what is sav
   await gone(e)
 })
 
+test('telemetry: off nobody hears of it, and local times both the editor and what is played, for this one address', simulated, async () => {
+  const c = require('../../telemetry/collector.cjs').collector({versions: ['1.4.2']}), to = `http://127.0.0.1:${await c.listen(0)}/v1/metrics`, dir = game()
+  /** Edits, plays and closes; what the player's page was let do. */
+  const session = async () => {
+    const e = await started([dir, '--edit'], electron({trusts: [0, 1]})), win = e.windows[0]
+    await edited(win, dir)
+    key(win, 'F5')
+    await shows(win, /wait/)
+    await linked(win)
+    assert.equal((await ask(win, 'GET', '/game')).body.project.root, dir)
+    key(win, 'F5')
+    await shows(win, player)
+    const {preload, additionalArguments} = win.options.webPreferences, policy = (await own(win, 'index.html')).headers.get('Content-Security-Policy')
+    const seen = {preload, given: additionalArguments, policy: policy.includes(to), passes: win.webContents.passes(to), other: win.webContents.passes(to + '?a')}
+    await plays(win, dir)
+    key(win, 'F5', {shift: true})
+    await linked(win)
+    assert.equal(win.webContents.passes(to), false, 'the editor has its own')
+    win.close()
+    return seen
+  }
+  try {
+    process.env.STATIC_VOID_TELEMETRY_ENDPOINT = to
+    assert.deepEqual(await session(), {preload: undefined, given: undefined, policy: false, passes: false, other: false})
+    await new Promise(r => setTimeout(r, 1500))
+    assert.equal(c.about().batches, 0)
+    process.env.STATIC_VOID_TELEMETRY = 'local'
+    fs.cpSync(yard, dir, {recursive: true})
+    const seen = await session()
+    assert.deepEqual([path.basename(seen.preload), seen.policy, seen.passes, seen.other], ['preload.cjs', true, true, false])
+    assert(fs.existsSync(seen.preload))
+    assert.equal(JSON.parse(decodeURIComponent(seen.given[0].split('=')[1])).endpoint, to)
+    for (let i = 0; !c.about().batches; i++) { assert(i < 60, 'nothing came'); await new Promise(r => setTimeout(r, 50)) }
+    await c.turn()
+    const about = c.about(), [{groups}] = about.windows, count = Object.fromEntries(groups[0].series.map(s => [s.name, s.count]))
+    assert.deepEqual([about.batches, groups.length, groups[0].surface], [1, 1, 'editor'])
+    // The user's no to the first F5 is no preview.
+    assert.deepEqual([count['sv.editor.mount'], count['sv.editor.save'], count['sv.editor.preview']], [1, 2, 1])
+    for (const word of ['yard', 'my game', 'tiles', path.basename(scratch)]) assert(!JSON.stringify(about).toLowerCase().includes(word.toLowerCase()), word)
+  } finally { delete process.env.STATIC_VOID_TELEMETRY; delete process.env.STATIC_VOID_TELEMETRY_ENDPOINT; await c.close() }
+})
+
 test('a world plays in one window at a time', simulated, async () => {
   const dir = game(), e = electron({trusts: [1, 1]})
   await started([dir, '--load'], e, 0)

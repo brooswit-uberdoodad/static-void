@@ -3,6 +3,70 @@ using UnityEngine;
 
 namespace StaticVoid
 {
+    /// What the engine and the editor can time or count. Telemetry.cs names each
+    /// one and says its unit; nothing else about the game is ever passed on.
+    public enum Probe
+    {
+        FrameTime, FrameBusy, RenderCamera,
+        WorldWindow, WorldChunk, WorldGround, WorldTownMesh, WorldFarMesh,
+        NetConnect, NetJoin, NetFirstWindow, NetAck,
+        PredictionReplay, PredictionError,
+        EditorMount, EditorLoad, EditorValidate, EditorSave, EditorPreview,
+        ProcessCpu, MemoryManaged, MemoryUnity, GcCollections,
+        Skipped, Dropped
+    }
+
+    /// Whatever keeps the figures. Telemetry.cs is the engine's own; a game or a
+    /// host can put another in its place.
+    public interface IProbeSink { void Record(Probe what, double value); }
+
+    /// The engine's side of performance telemetry. With no sink, which is how
+    /// every game starts, a probe is one look at an empty field: no clock is read
+    /// and nothing is kept or sent. In this file because every check that compiles
+    /// the engine's runtime by name has it already.
+    public static class Probes
+    {
+        static volatile IProbeSink sink;
+        static readonly long[] started = new long[Enum.GetValues(typeof(Probe)).Length];
+        static readonly double perTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        public static bool On => sink != null;
+        public static IProbeSink Sink
+        {
+            get => sink;
+            set { sink = value; Array.Clear(started, 0, started.Length); }
+        }
+
+        /// For something that ends where it began: long began = Probes.Begin(); … Probes.End(what, began);
+        public static long Begin() => sink == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+        public static void End(Probe what, long began)
+        {
+            var to = sink;
+            if (to != null && began != 0) to.Record(what, (System.Diagnostics.Stopwatch.GetTimestamp() - began) * perTick);
+        }
+        public static void Record(Probe what, double value) { sink?.Record(what, value); }
+        /// The same for a using block, whichever way it is left: using (Probes.Time(Probe.EditorSave)) { … }
+        public static Span Time(Probe what) => new Span(what, Begin());
+        public struct Span : IDisposable
+        {
+            readonly Probe what;
+            long began;
+            internal Span(Probe what, long began) { this.what = what; this.began = began; }
+            public void Dispose() { End(what, began); began = 0; }
+        }
+
+        /// For something that ends in another place, one at a time, on the main thread.
+        public static void Start(Probe what) { started[(int)what] = Begin(); }
+        public static void Finish(Probe what)
+        {
+            long began = started[(int)what];
+            if (began == 0) return;
+            started[(int)what] = 0;
+            End(what, began);
+        }
+        public static void Forget(Probe what) { started[(int)what] = 0; }
+    }
+
     [Serializable]
     public struct StaticVoidPlayerState
     {

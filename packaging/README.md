@@ -39,8 +39,13 @@ fresh one, and older ones stay on disk under the app's data folder.
 `electron.sh` puts Electron around an app's folder and `spacetime.sh` puts SpacetimeDB
 in it, here and for Static Void itself below.
 
-`node packaging/desktop/test.cjs` checks the server runner and the join
-addresses without Electron or SpacetimeDB.
+The game's page can reach its server and nothing else. Started with
+[telemetry](../telemetry/README.md) turned on, it can also reach that one address.
+
+`node packaging/desktop/test.cjs` checks the server runner, the join addresses
+and what the page may reach, without Electron or SpacetimeDB. `layout.test.cjs`
+starts the app from its own folder alone, as `build.sh` and
+[project/play.cjs](../project/play.cjs) put it together.
 
 ## Static Void itself
 
@@ -76,7 +81,8 @@ Electron's `RunAsNode` fuse on, as it is by default.
 Each window has a process of its own for a game's files, and its page can reach nothing
 but that. To play a game that process (`play.cjs`) puts the game's rules, world and tiles
 in front of the world server and runs it with SpacetimeDB on 127.0.0.1. Then the page is the
-player's, and can reach only that server. Nothing is built or downloaded for it.
+player's, and can reach only that server (and, with [telemetry](../telemetry/README.md)
+turned on, that one address). Nothing is built or downloaded for it.
 The game fills the window, whatever its size: `lay-out.cjs` puts that in the page that Unity made.
 
 A game's rules are a program with all that the user can do, so before they run Windows (or

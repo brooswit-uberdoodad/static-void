@@ -6,6 +6,9 @@ const path = require('node:path')
 const {localServer, lanAddresses} = require('./server.cjs')
 const {DEFAULT_PORT, parseServer, gamePage} = require('./address.cjs')
 const {SCHEME, page, reaches} = require('./pages.cjs')
+// Off unless whoever starts the app asks for it (telemetry/README.md).
+const telemetry = require('./telemetry.cjs').forPage()
+if (telemetry.refused && telemetry.refused !== 'off') console.warn(`Telemetry stays off: ${telemetry.refused}.`)
 
 const DATABASE = 'game' // the local database name for solo and LAN games
 const web = path.join(__dirname, 'web') // the web build's game/ folder
@@ -18,7 +21,7 @@ let win
 
 // The page without a name is the menu.
 const serve = request => page(request.url === 'staticvoid://app/' ? {url: request.url + 'menu.html', method: request.method} : request,
-  file => own.has(file) ? __dirname : web, allowed)
+  file => own.has(file) ? __dirname : web, allowed, telemetry.to)
 
 // The menu page asks main to start a game and gets back the page to open.
 async function play(event, mode, address) {
@@ -55,12 +58,14 @@ else app.whenReady().then(() => {
       {type: 'separator'}, {role: 'togglefullscreen'}, {role: 'quit'}]}
   ]))
   win = new BrowserWindow({width: 1280, height: 800, title: app.getName(),
-    webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false}})
+    webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      additionalArguments: telemetry.to ? ['--static-void-telemetry=' + encodeURIComponent(telemetry.text)] : []}})
   const contents = win.webContents
   contents.setWindowOpenHandler(() => ({action: 'deny'}))
-  // Pages stay inside the app; the game page reaches only the server the menu picked.
+  // Pages stay inside the app; the game page reaches only the server the menu picked,
+  // and the telemetry address if there is one.
   contents.on('will-navigate', (event, target) => { if (!target.startsWith('staticvoid://app/')) event.preventDefault() })
-  contents.session.webRequest.onBeforeRequest({urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']}, ({url}, reply) => reply({cancel: !reaches(url, allowed)}))
+  contents.session.webRequest.onBeforeRequest({urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']}, ({url}, reply) => reply({cancel: !reaches(url, allowed, telemetry.to)}))
   // A game may take the mouse to look around with, from a click on until Esc.
   contents.session.setPermissionRequestHandler((_c, permission, reply) => reply(permission === 'pointerLock'))
   toMenu()

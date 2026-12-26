@@ -7,6 +7,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const {sources} = require('../../network/world/stage.cjs')
+const {needs} = require('../../telemetry/editing.cjs')
 
 const root = path.join(__dirname, '../..')
 const wanted = require('../../network/world/package.json')
@@ -16,7 +17,7 @@ function engineFiles() {
   const project = fs.readdirSync(path.join(root, 'project')).filter(f => f.endsWith('.cjs') && !['test.cjs', 'play.cjs'].includes(f))
   return [...[...project, 'resource-types.json', 'app/index.html', 'app/page.js'].map(f => 'project/' + f),
     // What the check of a save makes a server of, and what plays a game with the one that is built. The rules are the game's own.
-    ...[...sources.filter(f => f !== 'rules').map(f => f + '.ts'), 'stage.cjs', 'test-module.cjs', 'any-game.cjs'].map(f => 'network/world/' + f)]
+    ...[...sources.filter(f => f !== 'rules').map(f => f + '.ts'), 'stage.cjs', 'test-module.cjs', 'any-game.cjs'].map(f => 'network/world/' + f), ...needs]
 }
 
 /** What is in a folder, as paths in it. */
@@ -50,7 +51,7 @@ function layOut(out, {build, web, server, typescript, version = wanted.dependenc
   const page = fill(read(path.join(player, 'index.html')))
   const files = [
     ...['main.cjs', 'windows.cjs', 'begin.cjs', 'files.cjs', 'play.cjs', 'wait.html'].map(f => [path.join(__dirname, 'app', f), f]),
-    ...['server.cjs', 'address.cjs', 'pages.cjs'].map(f => [path.join(__dirname, '../desktop/app', f), f]),
+    ...['server.cjs', 'address.cjs', 'pages.cjs', 'telemetry.cjs', 'preload.cjs'].map(f => [path.join(__dirname, '../desktop/app', f), f]),
     ...engineFiles().map(f => [path.join(root, f), f]),
     ...['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm'].map(f => [path.join(build, 'Build', f), 'editor/Build/' + f]),
     ...within(player).map(f => [path.join(player, f), path.join('player', f)]), [bundle, 'module.js'],

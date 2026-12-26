@@ -6,7 +6,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {EventEmitter} = require('node:events')
 const {PassThrough} = require('node:stream')
 const {localServer, lanAddresses} = require('./app/server.cjs')
-const {parseServer, gamePage} = require('./app/address.cjs')
+const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.cjs')
 
 ;(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-desktop-'))
@@ -98,5 +98,34 @@ const {parseServer, gamePage} = require('./app/address.cjs')
   for (const bad of ['', 'http://1.2.3.4', '1.2.3.4:0', '1.2.3.4:70000', 'a/b', '..', 'a..b', '[::1]:3000', 'x y'])
     assert.equal(parseServer(bad), null, bad)
   console.log('PASS LAN addresses, join address parsing, pages the WebGL bridge accepts')
+
+  // Telemetry: nothing of it unless whoever starts the app asks, and then its one address.
+  const vm = require('node:vm'), {forPage} = require('./app/telemetry.cjs')
+  const before = "default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' blob: data: ws://127.0.0.1:3000 http://127.0.0.1:3000"
+  const to = 'http://127.0.0.1:4318/v1/metrics', game = '127.0.0.1:3000'
+  for (const env of [{}, {STATIC_VOID_TELEMETRY: 'off'}, {STATIC_VOID_TELEMETRY: 'personal', STATIC_VOID_TELEMETRY_ENDPOINT: 'https://collector.example.com/v1/metrics'}]) {
+    const off = forPage(env)
+    assert.equal(off.to, undefined); assert.equal(off.text, undefined)
+    assert.equal(contentPolicy(game, off.to), before)
+    assert(!mayReach(to, game, off.to))
+  }
+  const on = forPage({STATIC_VOID_TELEMETRY: 'local'})
+  assert.equal(on.to, to); assert.equal(JSON.parse(on.text).endpoint, to)
+  assert.equal(contentPolicy(game, on.to), before + ' ' + to)
+  for (const [url, ok] of [[to, true], ['ws://127.0.0.1:3000/x', true], ['http://127.0.0.1:3000/v1/ping', true], [to + '?a', false], ['http://127.0.0.1:4318/', false],
+    ['http://127.0.0.1:4319/v1/metrics', false], ['https://127.0.0.1:3000/', false], ['https://example.com/', false], ['', false]]) assert.equal(mayReach(url, game, on.to), ok, url)
+  // Its settings go to the game's page alone, not to the menu, and only when there are any.
+  const preload = fs.readFileSync(path.join(__dirname, 'app/preload.cjs'), 'utf8')
+  const exposed = (href, argv, isMainFrame = true) => {
+    const got = {}
+    vm.runInNewContext(preload, {require: () => ({contextBridge: {exposeInMainWorld: (name, what) => { got[name] = what }}, ipcRenderer: {}}), decodeURIComponent, process: {argv, isMainFrame}, location: {href}})
+    return got
+  }
+  const page = gamePage('host', '127.0.0.1', 3000, 'game'), argv = ['electron', '--static-void-telemetry=' + encodeURIComponent(on.text)]
+  assert.deepEqual(Object.keys(exposed(page, ['electron'])), [])
+  assert.equal(exposed(page, argv).staticVoidTelemetry, on.text)
+  assert.deepEqual(Object.keys(exposed(page, argv, false)), [])
+  assert.deepEqual(Object.keys(exposed('staticvoid://app/menu.html', argv)), ['staticVoidDesktop'])
+  console.log('PASS telemetry: off changes nothing the page may reach; on adds one exact address, and only the game page hears of it')
   fs.rmSync(tmp, {recursive: true, force: true})
 })().catch(error => { console.error(error); process.exit(1) })
