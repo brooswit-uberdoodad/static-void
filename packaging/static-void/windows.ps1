@@ -37,14 +37,16 @@ function Find-Dialog {
   }
 }
 # Windows' older controls don't always say what can be done to them. They take the messages that they always took.
-function Press($button) {
+function Press($dialog, $button) {
   $way = $null
-  if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$way)) { $way.Invoke() }
+  # A button of a message is only drawn there: the message itself is told its number.
+  if ($button.Current.AutomationId -match '^CommandButton_(\d+)$') { [void][StaticVoid.Native]::PostMessage([IntPtr]$dialog.Current.NativeWindowHandle, 0x466, [IntPtr][int]$Matches[1], [IntPtr]::Zero) }
+  elseif ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$way)) { $way.Invoke() }
   else { [void][StaticVoid.Native]::PostMessage([IntPtr]$button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
 }
 function Find-Button($dialog, $name) {
   foreach ($it in $dialog.FindAll($scope::Descendants, (Where-Is $auto::NameProperty $name))) {
-    if ($it.Current.ClassName -eq 'Button' -or $it.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { return $it }
+    if ($it.Current.ClassName -in 'Button', 'CCPushButton' -or $it.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { return $it }
   }
 }
 
@@ -56,14 +58,14 @@ switch ($Do) {
       (Where-Is $auto::ClassNameProperty 'Edit'), (Where-Is $auto::AutomationIdProperty '1152')))) } 'field for the folder'
     [void][StaticVoid.Native]::SendMessage([IntPtr]$field.Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, $Text)
     $title = $dialog.Current.Name
-    Press (Wait-For { Find-Button $dialog 'Select Folder' } 'button Select Folder')
+    Press $dialog (Wait-For { Find-Button $dialog 'Select Folder' } 'button Select Folder')
     $title
   }
   'press' {
     $dialog = Wait-For { Find-Dialog } 'message'
     $button = Wait-For { Find-Button $dialog $Text } "button $Text"
     @($dialog.FindAll($scope::Descendants, (Where-Is $auto::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text))) | ForEach-Object { $_.Current.Name }) -join "`n"
-    Press $button
+    Press $dialog $button
   }
   'close' {
     $window = Wait-For { $all = @(Windows-OfApp); if ($all.Count -eq 1) { $all[0] } } 'one window of the app'
