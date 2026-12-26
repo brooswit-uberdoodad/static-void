@@ -3252,6 +3252,11 @@ is full or fills up before they are there, to the storehouse first, past one who
 It also leaves goods in a home of a town with next to nothing, where nobody counts or touches them, puts a worker with a load outside
 the wall of a farm and of the hall, right by its room, and a custodian with metal on the ground under the outpost they are based at: neither puts any
 down before they are in there, on its floor.
+`towns-stone-ahead.test.cjs` builds a house all of stone with gold and wood in plenty: two are off for more while the others still lay what
+there is, and once it has run out nobody goes for spare gold or wood while it is on its way. `towns-stone-next.test.cjs` sees that a load of it
+lies ready on land left as it is before the ground of the next building is paid for.
+`towns-spare-load.test.cjs` builds a house that takes a lot of wood: those who are off for more and what they have with them count, so that no more is
+sent for than it takes and about a load to spare. Then it leaves a town no tree at all, and somebody sees to the gold.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
