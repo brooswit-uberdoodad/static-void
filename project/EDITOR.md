@@ -110,7 +110,8 @@ Then, for any game's directory, an edited copy or not:
 
 and **Play solo** in the window that opens. `NEWFOLDER` is the desktop app that
 every game gets (`packaging/desktop`), with the world server built from the game's
-rules, world and tiles, and its tiles, characters and items beside the page. It
+rules, world and tiles, and its tiles, characters, items and every list of
+playtest goals beside the page. It
 needs what the server's build needs ([its README](../network/world/README.md)):
 Linux, `bwrap`, `SPACETIMEDB_283` and `STATIC_VOID_SDK_ROOT`. The game's directory
 is only read. As with every new version of a game, each edit starts in a new
@@ -121,11 +122,16 @@ only what the engine does with data by itself. What a game does with code or
 Unity files of its own isn't in it: tiles without a `shape`, its models, materials
 and sounds, and controls such as its attacks.
 
+**Goals** (G) shows a game's playtest goals as they were saved: with several
+lists it asks which, by their titles. Progress is kept for the game as it is, so
+after an edit of it they begin again. Goals that wait for an event that only a
+game's own code raises can be read there, and never get done.
+
 ## Saving
 
-**Only tiles can be saved.** Every other kind of data can be looked at and no
-more, until there is a way to tell whether a change to it is right. See "What
-can be saved" below.
+**Tiles and playtest goals can be saved.** Every other kind of data can be
+looked at and no more, until there is a way to tell whether a change to it is
+right. See "What can be saved" below.
 
 ## The parts
 
@@ -191,19 +197,21 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | Kind | Can be saved | Why |
 | --- | --- | --- |
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
+| Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
-| Items, conditions, usable items, characters, props, sounds, goals | no | nothing checks them |
+| Items, conditions, usable items, characters, props, sounds | no | nothing checks them |
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
 
 The save holds to this by itself. A changed file must be the same as it was in
-everything but its tiles, or nothing is saved (`no-validator`). A tile can be added, but not
-taken out or get another number, as saved worlds and a game's code may go by
-it. The editor is told which kinds can be saved and locks the others, but
-that is only to say so sooner.
+everything but its records of these kinds, or nothing is saved (`no-validator`).
+Such a record can be added, but not taken out or get another number or name, as
+saved worlds and a game's code may go by it. The editor is told which kinds can
+be saved and locks the others, but that is only to say so sooner.
 
 To make another kind savable, describe all of its fields, add its validator
 and a file of [`cases`](cases/tile.json) with what each field may not be. The
-save and the editor are both held to the same cases.
+save and the editor are both held to the same cases, and so is `PlaytestRun.cs`
+for goals (`tools/authoring/GoalCheck.cs`).
 
 ## Adding to it
 
@@ -250,4 +258,6 @@ about Unity. Whether Unity compiles it, and what it looks like there, only Unity
 can say. The player runs on it in the same way, with the page that `play.cjs`
 makes: what is made up there (`pretend.cjs`) is the player's build, the server's
 and its client's. So that shows that a game's own tiles, the ones that its server
-has, reach the engine, and not that anybody can walk on them.
+has, reach the engine, and not that anybody can walk on them. The goals are shown
+by the engine's own panel there, and one that has to be met twice since an edit
+that was saved and opened again is met there in just that way.

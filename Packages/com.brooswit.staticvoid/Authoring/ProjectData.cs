@@ -15,7 +15,7 @@ namespace StaticVoid.Authoring
         public JsonNode Node;
         /// What others call it by, and what people do.
         public string Key, Title;
-        public string Name => Title == "" || Title == Key ? Key == "" ? Type.Label : Key : Title + " (" + Key + ")";
+        public string Name => Title == "" || Title == Key ? Key == "" ? Type.Label : Key : Key == "" ? Title : Title + " (" + Key + ")";
         public bool Is(ResourceRecord o) => o != null && o.Type == Type && o.File == File && o.Path.SequenceEqual(Path);
     }
 
@@ -66,7 +66,7 @@ namespace StaticVoid.Authoring
             if (d["authored"] != null) authored.UnionWith(FieldType.Texts(d["authored"]));
             var types = d["types"];
             foreach (var m in types["documents"].Members)
-                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly") };
+                documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Whole = FieldType.Yes(m.Value, "whole") };
             Types = types["types"].Members.ConvertAll(m => ResourceType.Read(m.Value));
             foreach (var m in d["documents"].Members)
             {
@@ -132,10 +132,10 @@ namespace StaticVoid.Authoring
         }
         /// The record as it is now, after changes, or null once it is gone.
         public ResourceRecord Again(ResourceRecord r) => r == null ? null : Records(r.Type).FirstOrDefault(o => o.Is(r));
-        public ResourceRecord Find(string type, string key)
+        public ResourceRecord Find(string type, string key, string file = null)
         {
             var t = TypeOf(type);
-            return t == null ? null : Records(t).FirstOrDefault(r => r.Key == key);
+            return t == null ? null : Records(t).FirstOrDefault(r => r.Key == key && (file == null || r.File == file));
         }
 
         /// Records that have all the words: by key first, then by name, then by what is in them.
@@ -177,6 +177,8 @@ namespace StaticVoid.Authoring
             if (!authored.Contains(r.File))
                 return Name + " doesn't say whether this is made by hand or by a script, so it can only be looked at. Its " + manifest + " can say so (\"authored\", \"generated\").";
             if (!r.Type.Saves) return "Nothing here can tell yet whether a change to this is right, so it can only be looked at.";
+            if (document.Format != "" && File(r).Json.Root["format"]?.Text != document.Format)
+                return "This file isn't in format " + document.Format + ", the only one that can be checked here, so it can only be looked at.";
             if (path != null && path.Length > 0 && r.Type.Fields != null && FieldAt(r.Type, path) == null)
                 return "Nothing can check this field, so it has to stay as it was.";
             return null;
@@ -234,6 +236,7 @@ namespace StaticVoid.Authoring
             if (strange != null) throw new InvalidOperationException("There can't be another like it: nothing can check its " + string.Join(" ", strange) + ".");
             var json = File(r).Json;
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
+            if (holder.Members.Count >= r.Type.Max) throw new InvalidOperationException(Most(r.Type));
             int at = holder.IndexOf(r.Path[r.Path.Length - 1]);
             string raw = json.Raw(r.Node), key = FreeKey(r);
             var path = r.Path.ToArray();
@@ -252,6 +255,7 @@ namespace StaticVoid.Authoring
             }
             return Records(r.Type).First(o => o.File == r.File && o.Path.SequenceEqual(path));
         }
+        static string Most(ResourceType t) => "There can be at most " + Said(t.Max) + " of these.";
         public void Delete(ResourceRecord r)
         {
             Free(r, null);
@@ -409,6 +413,7 @@ namespace StaticVoid.Authoring
             if (r.Type.Fields != null) Look(r.Node, r.Type.Fields, new string[0], say);
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
+            if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
             foreach (var k in KeysIn(r))
             {
                 var to = TypeOf(k.to);
@@ -432,7 +437,7 @@ namespace StaticVoid.Authoring
             {
                 var at = path.Append(f.Key).ToArray();
                 var value = node[f.Key];
-                if (value == null) { if (f.Required) say(at, "This is needed."); }
+                if (value == null) { if (f.Required && Applies(f, node)) say(at, "This is needed."); }
                 else
                 {
                     if (!Applies(f, node)) say(at, "This is only for " + Form.Spoken(f.WhenKey).ToLowerInvariant() + " " + string.Join(" or ", f.WhenValues) + ".");
@@ -472,7 +477,7 @@ namespace StaticVoid.Authoring
                     return f.Kind == "int" && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
                 case "choice": return value.Kind == JsonKind.String && f.Options.Contains(value.Text) ? null : "This must be " + string.Join(", ", f.Options) + ".";
                 case "text":
-                case "asset": return value.Kind == JsonKind.String ? null : "This must be text.";
+                case "asset": return value.Kind != JsonKind.String ? "This must be text." : f.Filled && value.Text == "" ? "This can't be empty." : null;
                 case "bool": return value.Kind == JsonKind.Bool ? null : "This must be yes or no.";
                 case "list": return value.Kind == JsonKind.Array ? null : "This must be a list.";
                 case "record": return value.Kind == JsonKind.Object ? null : "This must have fields.";
@@ -487,6 +492,9 @@ namespace StaticVoid.Authoring
         /// whoever writes them to see that nobody else has, and as they are to be.
         public List<(string file, string was, string text)> Unsaved() =>
             files.Where(f => f.Json.Text != f.Saved).Select(f => (f.Name, f.Saved, f.Json.Text)).ToList();
+        /// Whether a record that nobody changed has to be right as well before
+        /// its file is saved: the game would take nothing of it otherwise.
+        public bool Counts(ResourceRecord r) { var f = File(r); return f.Document.Whole && f.Json.Text != f.Saved; }
         public void MarkSaved() { foreach (var f in files) f.Saved = f.Json.Text; Settle(); }
 
         /// What has been changed, record by record, for people to look over.

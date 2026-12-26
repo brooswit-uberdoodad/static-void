@@ -103,6 +103,7 @@ static class EditorCheck
             Look(e, Window(e, link), game);
             string another = Wrong(e, Window(e, link), link, game, tile);
             Again(link, game, tile, another);
+            Goals(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -376,6 +377,60 @@ static class EditorCheck
         p.Reach("#ff00ff", form);
         That(e.Data.Find("tile", another) != null, "so is the other one");
         Picture(p, game, "9-again");
+    }
+
+    /// A goal for playtesters, where a game has any: written anew, saved, and there again.
+    static void Goals(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var r = e.Data.Records(e.Data.TypeOf("goal")).FirstOrDefault(x => e.Data.Locked(x) == null && x.Node["prompt"]?.Text.Length > 60);
+        if (r == null) return;
+        string was = Now(link, r.File), title = r.Node["title"].Text;
+        p.Press("Goal list"); p.Press(p.Row(0));
+        That(p.Sees("Milestone") && p.Sees("Version") && !p.Sees("Delete") && !p.Sees("Duplicate"), "a list of goals: " + p.All());
+        Picture(p, game, "9-goals");
+        p.Press("Playtest goal");
+        Find(e, p, r);
+        That(p.Sees("How it is met") && p.Sees("What to do") && !p.Sees("Delete"), "a goal's form: " + p.All());
+        That(p.Sees(r.Node["prompt"].Text), "what is too long for its field is shown whole: " + p.All());
+        Picture(p, game, "9-goal");
+        p.Press(p.Beside("Title")[0]);
+        p.Type("");
+        That(p.Sees("This can't be empty.*"), "a goal has a title: " + p.All());
+        p.Type("Look around");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        Same(Now(link, r.File), was.Replace(JsonText.Quote(title), "\"Look around\""), "its title, and nothing else in the file");
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        That(e.Data.Find("goal", r.Key, r.File).Node["title"].Text == "Look around" && e.Data.Problems().Count == 0, "it is there again");
+
+        // Another in the same list was wrong before: nothing is saved, and it is shown and can be put right.
+        var bad = e.Data.Records(r.Type).First(x => x.File == r.File && x.Key != r.Key);
+        string file = Path.Combine(link.Root, r.File), text = File.ReadAllText(file), broken = text.Replace(JsonText.Quote(bad.Node["title"].Text), "\"\"");
+        File.WriteAllText(file, broken);
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        p.Press("Goal list"); p.Press("Playtest goal");
+        Find(e, p, e.Data.Find("goal", r.Key, r.File));
+        p.Press(p.Beside("Title")[0]);
+        p.Type(title);
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. Playtest goal *, which was there already: This can't be empty. The game takes all of " + r.File + " or nothing.") && e.Record.Key == bad.Key, "the one that was wrong: " + p.All());
+        Same(File.ReadAllText(file), broken, "nothing is saved");
+        Picture(p, game, "9-goal-wrong");
+        var field = p.Find("Title");
+        p.Press(field.X + 200, field.Y + field.H / 2);
+        p.Type(bad.Node["title"].Text);
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "both are right now: " + p.All());
+        Same(File.ReadAllText(file), was, "as it was at first");
     }
 
     /// Something else writes the file while it is open here.

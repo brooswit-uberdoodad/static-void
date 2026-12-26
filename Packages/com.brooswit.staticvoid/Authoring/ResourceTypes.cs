@@ -10,6 +10,8 @@ namespace StaticVoid.Authoring
         public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "";
         public double? Min, Max, Above;
         public bool Required, Long;
+        /// Text that can't be empty.
+        public bool Filled;
         public string[] Options = { };
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
@@ -25,7 +27,7 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Required = Yes(n, "required"), Long = Yes(n, "long"),
+                View = Text(n, "view"), Asset = Text(n, "asset"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"),
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
@@ -36,7 +38,7 @@ namespace StaticVoid.Authoring
         internal static FieldType[] All(JsonNode list) => list == null ? null : list.Members.ConvertAll(m => Read(m.Value)).ToArray();
         internal static string Text(JsonNode n, string key) => n[key]?.Text ?? "";
         internal static bool Yes(JsonNode n, string key) => n[key]?.Text == "true";
-        static double? Number(JsonNode n, string key) => n[key] != null && n[key].TryNumber(out double v) ? v : (double?)null;
+        internal static double? Number(JsonNode n, string key) => n[key] != null && n[key].TryNumber(out double v) ? v : (double?)null;
         internal static string[] Texts(JsonNode list) => list == null ? new string[0] : list.Members.ConvertAll(m => m.Value.Text ?? "").ToArray();
     }
 
@@ -56,6 +58,8 @@ namespace StaticVoid.Authoring
         /// Note: what to know of a record of KeyTo that has one of these.
         public string Id, Label, Document, Shape, Key, Title, View, KeyTo, Note;
         public string[] At, Keys;
+        /// How many there can be in one place, where that has an end.
+        public double? Max;
         /// Several may have the same key: it only says what to list them by.
         public bool Many;
         /// Whether whoever saves the game can tell if a change to one is right
@@ -68,15 +72,17 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),
         };
     }
 
-    /// A kind of file, and why it can't be changed here if it can't.
-    public sealed class DocumentType { public string Id, Label, ReadOnly; }
+    /// A kind of file, and why it can't be changed here if it can't. Format:
+    /// the only one that can be checked, where such files say which they are in.
+    /// Whole: the game takes all that is in such a file, or nothing.
+    public sealed class DocumentType { public string Id, Label, ReadOnly, Format; public bool Whole; }
 
     /// Records, or fields of them, that a tool writes over.
     public sealed class Generated

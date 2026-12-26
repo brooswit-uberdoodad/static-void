@@ -66,7 +66,7 @@ namespace StaticVoid.Authoring
             made = -1;
             popup = null;
             kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0);
-            Record = back == null ? null : Data.Find(back.Type.Id, back.Key);
+            Record = back == null ? null : Data.Find(back.Type.Id, back.Key, back.File);
             if (Record == null && kind != null) Record = Data.Records(kind).FirstOrDefault(r => Data.Locked(r) == null) ?? Data.Records(kind).FirstOrDefault();
             reveal = true;
         }

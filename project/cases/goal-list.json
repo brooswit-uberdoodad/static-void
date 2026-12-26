@@ -1,0 +1,16 @@
+{
+  "about": "As in goal.json, for what a list of goals says of itself.",
+  "kind": "goal-list",
+  "document": {"format": 1, "goals": [{"id": "sky", "title": "See the sky", "kind": "observation"}]},
+  "good": {
+    "list": {"milestone": "First walk", "version": 1, "title": "A first walk"}
+  },
+  "bad": [
+    {"goal-list": "list", "field": "milestone", "value": "", "says": "This can't be empty.", "engine": true},
+    {"goal-list": "list", "field": "milestone", "value": 1, "says": "This must be text."},
+    {"goal-list": "list", "field": "version", "value": 0, "says": "This must be 1 or more.", "engine": true},
+    {"goal-list": "list", "field": "version", "value": "2", "says": "This must be a number."},
+    {"goal-list": "list", "field": "version", "value": 1.5, "says": "This must be a whole number."},
+    {"goal-list": "list", "field": "title", "value": null, "says": "This must be text."}
+  ]
+}

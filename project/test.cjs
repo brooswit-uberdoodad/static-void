@@ -20,6 +20,7 @@ const {copyProject, readDocument, saveProject} = require('./save.cjs')
 const {games} = require('./games.cjs')
 const {host, KEY} = require('./host.cjs')
 const {playable} = require('./play.cjs')
+const {snapshot} = require('./snapshot.cjs')
 const {pretend, digest} = require('../tools/authoring/pretend.cjs')
 const registry = require('./resource-types.json')
 
@@ -359,10 +360,11 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), ['tile'])
-  assert.deepEqual(Object.keys(kept.validators), ['tile'])
-  const tried = new Set(['tile'])
-  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && t.id !== 'tile')) {
+  const can = ['tile', 'goal-list', 'goal']
+  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), can)
+  assert.deepEqual(Object.keys(kept.validators), can)
+  const tried = new Set(can)
+  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && !can.includes(t.id))) {
     const readOnly = p.types.documents.find(d => d.id === document).readOnly
     const change = data => { const [r] = valuesAt(data, type.at); assert(r, type.id)
       if (type.shape === 'record') r[type.keys[0]] = 'other'; else { const one = Array.isArray(r) ? r[0] : Object.values(r)[0]; assert(one, type.id); one.different = true } }
@@ -400,6 +402,69 @@ test('a tile is saved only if every field of it is right', () => {
     no(change, at + ': Nothing can check this field, so it has to stay as it was.')
   assert.equal(tiles(t => { t[0].solidHeight = 1.5; t[1].boxes[0].width = 2; t.push(...Object.values(good)) }).problem, undefined)
   assert.deepEqual(openProject(dir).problems, [])
+})
+
+test('a playtest goal is saved only if the game would take the whole list', () => {
+  for (const {kind, document, good, bad} of [require('./cases/goal.json'), require('./cases/goal-list.json')]) {
+    const type = registry.types.find(t => t.id === kind), one = type.shape === 'record', file = 'data/goals.json', covered = new Set()
+    const whole = records => one ? {...document, ...records[0]} : {...document, [type.at[0]]: records}
+    const dir = copy(d => { fs.writeFileSync(path.join(d, file), JSON.stringify(whole(Object.values(good)), null, 1) + '\n'); edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) }) })
+    const p = openProject(dir), before = print(dir), was = readDocument(p, file), trust = rulesOf(p).hash
+    assert.deepEqual(p.documents.at(-1), {document: 'goals', file})
+    const to = text => saveProject(p, [{file, was, text}], {trust}), now = records => to(JSON.stringify(whole(records)))
+    const no = (records, says, words) => { const r = now(records); assert.equal(r.ok, false, says); assert(r.problems.some(x => x.type === kind && x.path.join('/') + ': ' + x.text === says), JSON.stringify([says, r])); if (words) assert.equal(r.problem, words); assert.equal(print(dir), before) }
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      // One of the others is as it was. The one with another id is a new one.
+      no(Object.values(good).map(g => g === good[c[kind]] ? record : g), `${c.at ?? c.field}: ${c.says}`)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [])
+    const stays = (change, words) => { const data = JSON.parse(was); change(data); assert.throws(() => to(JSON.stringify(data)), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, words); return true }); assert.equal(print(dir), before) }
+    stays(d => { d.format = 2 }, /besides its records/)
+    stays(d => { d.also = 1 }, /besides its records/)
+    if (one) {
+      no([{...good.list, version: 0}], 'version: This must be 1 or more.', 'Goal list, version: This must be 1 or more.')
+      assert.equal(now([{...good.list, version: 2}]).problem, undefined)
+      assert.deepEqual(JSON.parse(readDocument(p, file)), whole([{...good.list, version: 2}]))
+      continue
+    }
+    const all = Object.values(good), more = n => Array.from({length: n}, (_, i) => ({...good.seen, id: 'more' + i}))
+    // A game's code may go by the goals there are.
+    no(all.slice(1), ": It can't be taken out or get another id: nothing here can tell what still needs it.")
+    no([...all, ...more(62)], ': There can be at most 64 of these.')
+    assert.equal(now([...more(1), ...all.slice(1), {...good.seen, title: 'See the clouds'}, ...more(61).slice(1)]).problem, undefined)
+    assert.equal(JSON.parse(readDocument(p, file)).goals.length, 64)
+  }
+  // One that was wrong already counts as well, as the game would take none of them. It can be put right.
+  const seen = {id: 'good', title: 'Good', kind: 'observation'}, list = {format: 1, milestone: 'First walk', version: 1}
+  const lying = (data, by = JSON.stringify) => { const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), by(data)); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }); return openProject(dir) }
+  const change = (p, by) => save(p, 'data/goals.json', by), title = d => { d.goals[0].title = 'Better' }
+  const stuck = (data, by, words) => { const p = lying(data), before = print(p.root), r = change(p, by); assert.equal(r.ok, false, words); assert.equal(r.problem, words); assert.equal(print(p.root), before) }
+  const put = (data, by) => { const p = lying(data), r = change(p, by); assert.equal(r.problem, undefined); assert.equal(r.ok, true); return JSON.parse(readDocument(p, 'data/goals.json')) }
+  const bad = {id: 'bad', title: 'Bad', kind: 'event', mine: {a: [1]}}, two = {...list, goals: [seen, bad]}
+  stuck(two, title, 'Playtest goal bad, event: This is needed.')
+  assert.deepEqual(put(two, d => { title(d); d.goals[1].event = 'door' }), {...list, goals: [{...seen, title: 'Better'}, {...bad, event: 'door'}]})
+  stuck({...two, goals: [seen, {...bad, title: 5, event: 'door'}]}, title, 'Playtest goal bad, title: This must be text.')
+  stuck({...list, version: 0, goals: [seen]}, title, 'Goal list, version: This must be 1 or more.')
+  stuck({...list, milestone: '', goals: [seen]}, title, "Goal list, milestone: This can't be empty.")
+  assert.equal(put({...list, version: 0, goals: [seen]}, d => { title(d); d.version = 1 }).version, 1)
+  stuck({...list, goals: []}, d => { d.version = 2 }, 'Playtest goal: There must be at least 1 of these.')
+  stuck({...list, goals: {}}, d => { d.version = 2 }, 'Playtest goal: There must be a list of these.')
+  // Those with the same id or none are told apart by where they stand, and lose nothing that nobody described.
+  const same = {...list, goals: [seen, {...seen, mine: 1}]}, none = {...list, goals: [seen, {...seen, id: undefined, mine: 1}]}
+  stuck(same, title, 'Playtest goal good, id: Another playtest goal has this too.')
+  stuck(none, title, 'Playtest goal, id: This is needed.')
+  for (const data of [same, none]) {
+    assert.deepEqual(put(data, d => { d.goals[1].id = 'other' }).goals, [seen, {...seen, id: 'other', mine: 1}])
+    stuck(data, d => { d.goals[1] = {...seen, id: 'other'} }, 'Playtest goal other, mine: Nothing can check this field, so it has to stay as it was.')
+    stuck(data, d => { d.goals.pop() }, "Playtest goal" + (data === same ? ' good' : '') + ": It can't be taken out or get another id: nothing here can tell what still needs it.")
+  }
+  // Another format than the one these rules are for.
+  const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 2, "milestone": "a", "version": 1, "goals": []}'); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }), before = print(dir)
+  assert.throws(() => save(openProject(dir), 'data/goals.json', d => { d.version = 2 }), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, /isn't in format 1/); return true })
+  assert.equal(print(dir), before)
 })
 
 test('no save loses, changes or adds what nobody described', () => {
@@ -740,6 +805,10 @@ function plays(dir) {
   assert.deepEqual(JSON.parse(fs.readFileSync(at('module.js'))), [trust, digest(project.paths.world), hash])
   const listing = JSON.parse(fs.readFileSync(at('web/project/game.json')))
   assert.equal(listing.format, 1)
+  // Every list of playtest goals there is, by whatever name.
+  const lists = project.documents.filter(d => d.document === 'goals').map(d => d.file)
+  assert.deepEqual(listing.goals, lists.length ? lists.map((_, i) => `goals-${i + 1}.json`) : undefined)
+  lists.forEach((file, i) => assert.equal(digest(at('web/project/' + listing.goals[i])), digest(path.join(project.root, file))))
   for (const kind of ['tiles', 'characters', 'items']) {
     const its = project.documents.find(d => d.document === kind)
     assert.equal(listing[kind], its && kind + '.json')
@@ -756,6 +825,29 @@ function plays(dir) {
   assert.deepEqual(fs.readdirSync(folder).sort(), ['app', 'copy', 'player', 'spacetime'])
 }
 test('an edited copy is made playable, with its own tiles in the page and the server', () => plays(copy()))
+
+test('an edited goal is in what is played, and that is another game than before', () => {
+  const list = {format: 1, milestone: 'a', version: 1, goals: [{id: 'door', title: 'Open a door', kind: 'event', event: 'door', mine: [1]}]}, files = ['data/any name.json', 'data/zz.json']
+  const project = openProject(copy(d => {
+    files.forEach((f, i) => fs.writeFileSync(path.join(d, f), JSON.stringify({...list, milestone: 'a' + i}, null, 1)))
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(...files) })
+  }))
+  const taken = () => {
+    const folder = fs.mkdtempSync(path.join(scratch, 'taken ')), read = name => fs.readFileSync(path.join(folder, 'project', name), 'utf8')
+    snapshot(openProject(project.root), folder)
+    const {version, ...listing} = JSON.parse(read('game.json'))
+    assert.deepEqual(listing, {format: 1, tiles: 'tiles.json', goals: ['goals-1.json', 'goals-2.json']})
+    assert.deepEqual(listing.goals.map(read), files.map(f => fs.readFileSync(path.join(project.root, f), 'utf8')))
+    return {version, second: JSON.parse(read('goals-2.json'))}
+  }
+  const old = taken()
+  assert.equal(taken().version, old.version)
+  const was = readDocument(project, files[1]), text = was.replace('"event": "door",', '"event": "door", "count": 2,')
+  assert.deepEqual(saveProject(project, [{file: files[1], was, text}], {trust: rulesOf(project).hash}).problems ?? [], [])
+  const now = taken()
+  assert.notEqual(now.version, old.version)
+  assert.deepEqual(now.second.goals, [{...list.goals[0], count: 2}])
+})
 
 test('what is not made playable says why, and leaves nothing', () => {
   const dir = copy(), folder = fs.mkdtempSync(path.join(scratch, 'play ')), seen = [], pretence = pretend(folder, seen), out = path.join(folder, 'app')
@@ -779,7 +871,9 @@ test('what is not made playable says why, and leaves nothing', () => {
   const twice = openProject(dir)
   twice.documents.push({document: 'items', file: 'data/tiles.json'}, {document: 'items', file: 'data/world.json'})
   assert.match(playable(twice, {...pretence, out, trust: rulesOf(twice).hash}).left[0], /^items: data\/tiles\.json, data\/world\.json/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'web/project/game.json'))), {format: 1, tiles: 'tiles.json'})
+  const {version, ...listing} = JSON.parse(fs.readFileSync(path.join(out, 'web/project/game.json')))
+  assert.match(version, /^[0-9a-f]{12}$/)
+  assert.deepEqual(listing, {format: 1, tiles: 'tiles.json'})
 
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'play.cjs'), ...args], {encoding: 'utf8', env: {...process.env, SPACETIMEDB_283: pretence.spacetime}})
   for (const args of [[], [dir], [dir, '--player', 'x'], [dir, '--player', 'x', '--out'], [dir, '--player', 'x', '--out', 'y', 'z']]) assert.equal(run(...args).status, 2)

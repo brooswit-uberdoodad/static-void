@@ -9,7 +9,7 @@
   {"id":"combat-sounds","label":"Combat sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","weapon","clips"]}}},
   {"id":"gear-sounds","label":"Gear sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","item","clips"]}}},
   {"id":"use-sounds","label":"Use sounds","looks":{"keys":["format","sounds"],"rows":{"at":"sounds","keys":["event","of","clips"]}}},
-  {"id":"goals","label":"Playtest goals","looks":{"keys":["format","milestone","version","goals"]}},
+  {"id":"goals","label":"Playtest goals","format":1,"whole":true,"looks":{"keys":["format","milestone","version","goals"]}},
   {"id":"routes","label":"Server routes","looks":{"keys":["format","routes"],"rows":{"at":"routes","keys":["host","database"]}},"readOnly":"Where the game is hosted. It is set with its deployment, not here."}
 ],
 "types":[
@@ -97,18 +97,18 @@
     {"key":"near","kind":"number","label":"Full volume within","min":0},
     {"key":"far","kind":"number","label":"Silent beyond","above":0},
     {"key":"of","kind":"text","label":"Item, cue or kind","help":"Empty for any."}]},
-  {"id":"goal-list","label":"Goal list","document":"goals","shape":"record","at":[],"keys":["milestone","version","title"],"fields":[
-    {"key":"milestone","kind":"text","label":"Milestone"},
-    {"key":"version","kind":"int","label":"Version","min":1},
+  {"id":"goal-list","label":"Goal list","document":"goals","shape":"record","at":[],"keys":["milestone","version","title"],"title":"title","fields":[
+    {"key":"milestone","kind":"text","label":"Milestone","required":true,"filled":true},
+    {"key":"version","kind":"int","label":"Version","min":1,"required":true,"help":"Raise it when the goals change: testers then begin the list again."},
     {"key":"title","kind":"text","label":"Title"}]},
-  {"id":"goal","label":"Playtest goal","document":"goals","shape":"list","at":["goals"],"key":"id","title":"title","fields":[
-    {"key":"id","kind":"text","label":"Id","required":true},
-    {"key":"title","kind":"text","label":"Title","required":true},
-    {"key":"kind","kind":"choice","label":"How it is met","options":["event","observation"]},
+  {"id":"goal","label":"Playtest goal","document":"goals","shape":"list","at":["goals"],"key":"id","title":"title","min":1,"max":64,"fields":[
+    {"key":"id","kind":"text","label":"Id","required":true,"filled":true},
+    {"key":"title","kind":"text","label":"Title","required":true,"filled":true},
+    {"key":"kind","kind":"choice","label":"How it is met","options":["event","observation"],"required":true,"help":"By something that happens in the game, or by what the tester answers."},
     {"key":"prompt","kind":"text","label":"What to do","long":true},
-    {"key":"event","kind":"text","label":"Event"},
-    {"key":"where","kind":"list","label":"Only when","of":{"kind":"record","fields":[{"key":"key","kind":"text","label":"What"},{"key":"value","kind":"text","label":"Is"}]}},
-    {"key":"evidence","kind":"list","label":"Kept as evidence","of":{"kind":"text"}},
-    {"key":"count","kind":"int","label":"Times","min":1}]},
+    {"key":"event","kind":"text","label":"Event","when":{"kind":["event"]},"required":true,"filled":true,"help":"As the game or the engine calls it. Nothing here knows which there are."},
+    {"key":"where","kind":"list","label":"Only when","when":{"kind":["event"]},"of":{"kind":"record","fields":[{"key":"key","kind":"text","label":"What","required":true,"filled":true},{"key":"value","kind":"text","label":"Is","required":true}]}},
+    {"key":"evidence","kind":"list","label":"Kept as evidence","when":{"kind":["event"]},"of":{"kind":"text","filled":true}},
+    {"key":"count","kind":"int","label":"Times","when":{"kind":["event"]},"min":1,"max":1000,"help":"Once without this."}]},
   {"id":"route","label":"Server route","document":"routes","shape":"list","at":["routes"],"key":"host"}
 ]}

@@ -12,6 +12,8 @@ const {readDocument} = require('./save.cjs')
 const fail = (code, message) => { throw new ProjectError(code, message) }
 // What the player installs besides the tiles (GamePlayer.cs), where a game has one file of it.
 const besides = ['characters', 'items']
+// And those of which it takes any number: the lists of playtest goals, to pick from.
+const several = ['goals']
 
 /** Takes an opened game into a folder that is there and empty: rules.ts and
  * world.json, which with the tiles make its server, and in project/ what its
@@ -26,17 +28,24 @@ function snapshot(project, folder) {
     return text
   }
   const own = rulesOf(project), at = name => path.join(folder, name), paths = {rules: at('rules.ts'), world: at('world.json'), tiles: at('project/tiles.json')}
-  const shown = {tiles: read(project.files.tiles)}, left = []
+  const world = read(project.files.world), shown = {tiles: read(project.files.tiles)}, left = []
+  const listing = {tiles: 'tiles.json'}
   for (const kind of besides) {
     const files = project.documents.filter(d => d.document === kind).map(d => d.file)
-    if (files.length === 1) shown[kind] = read(files[0])
+    if (files.length === 1) { shown[kind] = read(files[0]); listing[kind] = kind + '.json' }
     else if (files.length) left.push(`${kind}: ${files.join(', ')} (it takes one file)`)
   }
+  for (const kind of several) project.documents.filter(d => d.document === kind).forEach(({file}, i) => {
+    shown[`${kind}-${i + 1}`] = read(file)
+    listing[kind] = [...listing[kind] ?? [], `${kind}-${i + 1}.json`]
+  })
+  // Which game this is, as it is: another as soon as anything of it is.
+  const version = createHash('sha256').update(JSON.stringify([own.hash, world, listing, shown])).digest('hex').slice(0, 12)
   fs.writeFileSync(paths.rules, own.bytes)
-  fs.writeFileSync(paths.world, read(project.files.world))
+  fs.writeFileSync(paths.world, world)
   fs.mkdirSync(at('project'))
   for (const [kind, text] of Object.entries(shown)) fs.writeFileSync(at(`project/${kind}.json`), text)
-  fs.writeFileSync(at('project/game.json'), JSON.stringify({format: 1, ...Object.fromEntries(Object.keys(shown).map(kind => [kind, kind + '.json']))}) + '\n')
+  fs.writeFileSync(at('project/game.json'), JSON.stringify({format: 1, version, ...listing}) + '\n')
   return {
     ...paths, left, rulesHash: own.hash,
     /** Throws unless the engine takes the game as it was taken. trust: as for check. The hash is the

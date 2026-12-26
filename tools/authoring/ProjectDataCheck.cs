@@ -1,9 +1,9 @@
 // The editor's data on its own, without Unity: what it leaves alone, what a
 // change changes, and what can be told about a game. Run by check.sh with
-//   ProjectDataCheck GAME_DIRECTORY DESCRIPTION OUT CASES
+//   ProjectDataCheck GAME_DIRECTORY DESCRIPTION OUT UNTOUCHED CASES...
 // where the description is what project/open.cjs says of the directory. It
-// writes one edited file in OUT for check.sh to compare on its own. CASES is
-// project/cases/tile.json, which the save is held to as well.
+// writes one edited file in OUT for check.sh to compare on its own. The cases are
+// those in project/cases, which the save is held to as well.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -24,8 +24,9 @@ static class ProjectDataCheck
         Json();
         Small();
         Whole(args[0], File.ReadAllText(args[1]));
-        Cases(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
-        Kept(File.ReadAllText(args[1]), File.ReadAllText(args[4]));
+        Kept(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
+        Lists(File.ReadAllText(args[1]));
+        foreach (var cases in args.Skip(4)) Cases(File.ReadAllText(args[1]), File.ReadAllText(cases));
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
         Console.WriteLine("PASS editor data: " + checks + " checks on " + Path.GetFileName(args[0]));
         return 0;
@@ -234,7 +235,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -273,24 +274,68 @@ static class ProjectDataCheck
         Console.WriteLine("  " + shown + " records shown whole, " + changed + " kinds changed and taken back");
     }
 
-    // What is said of a tile, field by field, is what the save says of it.
+    // What is said of a record, field by field, is what the save says of it.
     static void Cases(string description, string cases)
     {
         var all = new JsonText(cases);
         var good = all.Root["good"];
-        Func<string, ProjectData> game = tiles => new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => "{\"format\":2,\"definitions\":[" + tiles + "]}");
-        var fine = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
-        That(fine.Problems().Count == 0, "good tiles");
+        string kind = all.Root["kind"].Text;
+        Func<ProjectData> game = () => Holding(description, kind, all, all.Root["document"], good.Members.Select(m => m.Value));
+        var type = game().TypeOf(kind);
+        That(type.Saves && game().Records(type).Count == good.Members.Count, "a game with each " + kind);
+        That(game().Problems().Count == 0, "a good " + kind + ": " + string.Join("; ", game().Problems().Select(x => x.Text)));
         foreach (var c in all.Root["bad"].Members.Select(m => m.Value))
         {
-            var p = game(string.Join(",", good.Members.Select(m => all.Raw(m.Value))));
-            var tile = p.Find("tile", good[c["tile"].Text]["id"].Text);
+            var p = game();
+            var record = p.Find(kind, type.Shape == "record" ? "" : good[c[kind].Text][type.Key].Text);
             string field = c["field"].Text;
-            if (c["value"] == null) p.Remove(tile, P(field)); else p.Set(tile, P(field), all.Raw(c["value"]));
+            if (c["value"] == null) p.Remove(record, P(field)); else p.Set(record, P(field), all.Raw(c["value"]));
             var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
-            string what = c["tile"].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
+            string what = c[kind].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
         }
+    }
+    // A list that says of what format it is, that has an end, and of which a game has a few.
+    static void Lists(string description)
+    {
+        Func<int, string> many = n => "{\"format\":1,\"milestone\":\"m\",\"version\":1,\"title\":\"Many\",\"goals\":[" + string.Join(",", Enumerable.Range(0, n).Select(i => "{\"id\":\"g" + i + "\",\"title\":\"t\",\"kind\":\"observation\"}")) + "]}";
+        Func<string, string, ProjectData> game = (a, b) => new ProjectData("{\"name\":\"Lists\",\"documents\":[{\"document\":\"goals\",\"file\":\"a\"},{\"document\":\"goals\",\"file\":\"b\"}],\"manifest\":\"m\",\"authored\":[\"a\",\"b\"],\"generated\":[],\"types\":" + Types(description) + "}", f => f == "a" ? a : b);
+        var p = game(many(63), many(64).Replace("Many", "Full"));
+        Same(p.Find("goal-list", "", "b").Name, "Full", "each list by its title");
+        That(p.Find("goal", "g3", "b").File == "b" && p.Find("goal", "g3").File == "a", "a goal of that list");
+        That(p.Problems().Count == 0, "as many as there can be");
+        That(Refused(() => p.Duplicate(p.Find("goal", "g1", "b"))) == "There can be at most 64 of these.", "and no more");
+        var more = p.Duplicate(p.Find("goal", "g1", "a"));
+        That(more.Key == "g1-copy" && more.File == "a" && p.Problems().Count == 0, "one more in the other");
+        p.Undo();
+        That(Refused(() => p.Delete(p.Find("goal", "g1"))).Contains("can't be taken out") && Refused(() => p.Duplicate(p.Find("goal-list", ""))) == "There is one of these.", "none is taken out");
+        // By an event now, which it has to say; then by the tester again, and it can go.
+        p.Set(p.Find("goal", "g1"), P("kind"), "\"event\"");
+        That(p.Problems().Single().Text == "This is needed." && Form.Of(p, p.Find("goal", "g1")).Single(r => r.Problem != null).Label == "Event", "the event is asked for");
+        p.Set(p.Find("goal", "g1"), P("event"), "\"\"");
+        That(p.Problems().Single().Text == "This can't be empty." && !Form.Of(p, p.Find("goal", "g1")).Single(r => r.Label == "Event").CanRemove, "and has to say something");
+        p.Set(p.Find("goal", "g1"), P("event"), "\"door\"");
+        That(p.Problems().Count == 0, "now it is right");
+        p.Set(p.Find("goal", "g1"), P("kind"), "\"observation\"");
+        That(p.Problems().Single().Text == "This is only for kind event." && Form.Of(p, p.Find("goal", "g1")).Single(r => r.Label == "Event").CanRemove, "it is for the other kind, and can go");
+        p.Remove(p.Find("goal", "g1"), P("event"));
+        That(p.Problems().Count == 0, "and is gone");
+        That(game(many(65), many(1)).Problems().Single().Text == "There can be at most 64 of these.", "one too many");
+        // The game takes the whole list or none of it, so one that was wrong before counts once its file is changed.
+        p = game(many(3).Replace("\"g2\",\"title\":\"t\"", "\"g2\",\"title\":\"\""), many(1));
+        That(!p.Counts(p.Find("goal", "g2")), "nothing is changed yet");
+        p.Set(p.Find("goal", "g1"), P("title"), "\"now\"");
+        That(p.Counts(p.Find("goal", "g2")) && p.Counts(p.Find("goal-list", "", "a")) && !p.Counts(p.Find("goal-list", "", "b")), "all in the file that was changed");
+        p = game(many(1).Replace("\"format\":1", "\"format\":2"), many(1));
+        That(p.Locked(p.Find("goal", "g0", "a")).Contains("isn't in format 1") && p.Locked(p.Find("goal-list", "", "a")) != null && p.Locked(p.Find("goal", "g0", "b")) == null, "another format is only looked at");
+    }
+    // A game of one file, with these records of a kind and what else is in it.
+    static ProjectData Holding(string description, string kind, JsonText from, JsonNode document, IEnumerable<JsonNode> records)
+    {
+        var type = new JsonText(description).Root["types"]["types"].Members.Select(m => m.Value).First(t => t["id"].Text == kind);
+        Func<JsonNode, string> inside = o => string.Join(",", o.Members.Select(m => JsonText.Quote(m.Key) + ":" + from.Raw(m.Value)));
+        string text = "{" + inside(document) + "," + (type["shape"].Text == "record" ? inside(records.Single()) : JsonText.Quote(type["at"].Members[0].Value.Text) + ":[" + string.Join(",", records.Select(from.Raw)) + "]") + "}";
+        return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => text);
     }
     // And what nobody described stays, by the same cases as in the save.
     static void Kept(string description, string cases)

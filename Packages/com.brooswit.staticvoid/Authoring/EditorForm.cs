@@ -156,6 +156,8 @@ namespace StaticVoid.Authoring
             if (problem != null) y += C.Words(under, y, wide, problem, Look.Small, Look.Bad) + 3;
             string why = row.Locked != null && row.Locked != above ? row.Locked : null;
             if (why != null) y += C.Words(under, y, wide, why, Look.Small, Look.Note) + 3;
+            // What is too long for its field is there to be read as a whole.
+            if (f.Long && row.Value?.Kind == JsonKind.String && C.S.Wide(row.Value.Text, Look.Text) > control.W - 16) y += C.Words(under, y, wide, row.Value.Text, Look.Small, Look.Ink) + 3;
             if (f.Help != "") y += C.Words(under, y, wide, f.Help, Look.Small, Look.Dim) + 3;
             return Math.Max(y, start + high) + 5;
         }

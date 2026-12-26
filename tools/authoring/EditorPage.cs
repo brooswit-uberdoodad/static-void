@@ -108,6 +108,8 @@ class Page : ISurface
         {
             if (drawn[i].Fill) continue;
             var at = Part(drawn[i]);
+            // A field that is typed in cuts off what is too long.
+            if (drawn[i].Box.Equals(edited)) at = at.Meet(edited);
             if (at.W < 1 || at.H < 1) continue;
             if (!drawn.Skip(i + 1).Any(o => o.Fill && Covers(Part(o), at))) yield return (drawn[i], at);
         }
@@ -177,7 +179,7 @@ class Page : ISurface
     /// Types over what is there, a letter at a time.
     public void Type(string text)
     {
-        for (int i = 1; i <= text.Length; i++) { typing = text.Substring(0, i); Pass(); }
+        for (int i = Math.Min(1, text.Length); i <= text.Length; i++) { typing = text.Substring(0, i); Pass(); }
         Then();
     }
     public void Hit(EditorKey k) { key = k; Then(); }

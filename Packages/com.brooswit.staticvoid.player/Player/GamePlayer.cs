@@ -1,26 +1,30 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Networking;
 
 namespace StaticVoid.Player
 {
     /// Plays the game whose data lies beside its page (project/play.cjs puts it
-    /// there). It is built once and knows no game: the tiles, characters and
-    /// items that a game of its own would have built in are asked for as it
-    /// starts. The world comes from the server, as for every game.
+    /// there). It is built once and knows no game: the tiles, characters,
+    /// items and playtest goals that a game of its own would have built in are
+    /// asked for as it starts. The world comes from the server, as for every game.
     ///
     /// It has what the engine draws. What a game draws by itself isn't here:
     /// tiles without a shape, its art, its sounds and its own rules for play.
     public sealed class GamePlayer : MonoBehaviour
     {
         /// What there is of a game, in project/game.json: the files beside it, or nothing.
-        [Serializable] sealed class Listing { public int format; public string tiles, characters, items; }
+        [Serializable] sealed class Listing { public int format; public string version, tiles, characters, items; public string[] goals; }
         const int Format = 1;
         const float Far = 600;
 
         StaticVoidFirstPerson player;
         string problem;
+        PlaytestGoals goals;
+        // The player's own look speed, while the goals are up and the mouse is for them.
+        float? turning;
 
         void Awake()
         {
@@ -52,9 +56,11 @@ namespace StaticVoid.Player
             var game = Read(text);
             if (game == null) { problem = "There is no game beside this page that this version can play."; yield break; }
             string tiles = null, characters = null, items = null;
+            var lists = new List<TextAsset>();
             yield return Ask(folder + game.tiles, t => tiles = t);
             if (!string.IsNullOrEmpty(game.characters)) yield return Ask(folder + game.characters, t => characters = t);
             if (!string.IsNullOrEmpty(game.items)) yield return Ask(folder + game.items, t => items = t);
+            foreach (string file in game.goals ?? Array.Empty<string>()) yield return Ask(folder + file, t => lists.Add(new TextAsset(t)));
             if (tiles == null) { problem = "The game's tiles can't be read."; yield break; }
 
             var ground = Resources.Load<Material>("StaticVoidPlayerGround");
@@ -62,6 +68,9 @@ namespace StaticVoid.Player
             // there is still a world to walk in, so it goes on and says so.
             if (!string.IsNullOrEmpty(game.characters)) Take("characters", characters, set => StaticVoidCharacters.Install(set, ground));
             if (!string.IsNullOrEmpty(game.items)) Take("items", items, set => StaticVoidInventory.Install(set));
+            if (lists.Count < (game.goals ?? Array.Empty<string>()).Length) Say("Not all of the game's playtest goals can be read.");
+            // Progress is for the game as it is now: after an edit the goals begin again, as its world does.
+            if (lists.Count > 0) goals = PlaytestGoals.Install(lists.ToArray(), string.IsNullOrEmpty(game.version) ? null : game.version);
             StaticVoidSessionMenu.Install(new TextAsset(tiles), Vector3.forward, null, null, ground);
         }
         static Listing Read(string text)
@@ -74,6 +83,7 @@ namespace StaticVoid.Player
             }
             catch (ArgumentException) { return null; }
         }
+        void Say(string text) => problem = (problem == null ? "" : problem + "\n") + text;
         void Take(string what, string text, Action<TextAsset> install)
         {
             try
@@ -84,7 +94,7 @@ namespace StaticVoid.Player
             catch (Exception e)
             {
                 Debug.LogWarning("The game's " + what + ": " + e);
-                problem = (problem == null ? "" : problem + "\n") + "The game's " + what + " can't be shown: " + e.Message;
+                Say("The game's " + what + " can't be shown: " + e.Message);
             }
         }
         static IEnumerator Ask(string address, Action<string> gave)
@@ -118,7 +128,10 @@ namespace StaticVoid.Player
             else if (had) { had = false; Cursor.lockState = CursorLockMode.None; }
             // The mouse is the game's from a click on, to look further round than the
             // window is wide, and is back for a screen that needs it, which has turned look off.
-            bool wants = player.isActiveAndEnabled && player.look;
+            bool up = goals != null && goals.Open;
+            if (up && turning == null) { turning = player.lookSpeed; player.lookSpeed = 0; }
+            else if (!up && turning != null) { player.lookSpeed = turning.Value; turning = null; }
+            bool wants = player.isActiveAndEnabled && player.look && !up;
             if (!wants && Cursor.lockState == CursorLockMode.Locked) Cursor.lockState = CursorLockMode.None;
             else if (wants && Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked) Cursor.lockState = CursorLockMode.Locked;
         }

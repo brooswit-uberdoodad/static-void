@@ -214,7 +214,10 @@ async function plays(win, dir, health = 3) {
   assert.match(at.search, /^\?online=host&server=127\.0\.0\.1:\d+&database=game$/)
   assert.match(await (await own(win, 'index.html')).text(), /StaticVoidNetworkReady/)
   assert.equal(await (await own(win, 'project/tiles.json')).text(), tiles.toString())
-  assert.equal((await (await own(win, 'project/game.json')).json()).tiles, 'tiles.json')
+  const listing = await (await own(win, 'project/game.json')).json(), goals = path.join(dir, 'data/goals.json')
+  assert.equal(listing.tiles, 'tiles.json')
+  assert.deepEqual(listing.goals, fs.existsSync(goals) ? ['goals-1.json'] : undefined)
+  if (listing.goals) assert.equal(await (await own(win, 'project/goals-1.json')).text(), fs.readFileSync(goals, 'utf8'))
   assert.deepEqual(await (await fetch(`http://${server}/game`)).json(), {hash: createHash('sha256').update(tiles).digest('hex'), health})
   // Its own server, and nothing else: not even the editor's files.
   assert.deepEqual([`ws://${server}/v1`, win.link, 'http://127.0.0.1:1/', 'https://example.com/'].map(url => win.webContents.passes(url)), [true, false, false, false])
@@ -227,7 +230,13 @@ const over = async server => { for (let i = 0; ; i++) { try { await fetch(`http:
 const rules = (dir, change) => { const f = path.join(dir, 'rules.ts'); fs.writeFileSync(f, change(fs.readFileSync(f, 'utf8'))) }
 
 test('Load in the start screen: it asks before the rules run, plays the game as it is, and goes back', simulated, async () => {
-  const dir = game(), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
+  const list = {format: 1, milestone: 'a', version: 1, goals: [{id: 'door', title: 'Open a door', kind: 'event', event: 'door'}]}
+  const goals = (d, count) => fs.writeFileSync(path.join(d, 'data/goals.json'), JSON.stringify({...list, goals: [{...list.goals[0], count}]}))
+  const dir = game(d => {
+    goals(d)
+    const file = path.join(d, 'static-void.json'), manifest = JSON.parse(fs.readFileSync(file))
+    fs.writeFileSync(file, JSON.stringify({...manifest, authored: [...manifest.authored, 'data/goals.json']}))
+  }), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
   const no = await ask(win, 'POST', '/load', {path: dir})
   assert.equal(no.status, 409)
   assert.match(no.body.problem, /Pocket Yard isn’t played, because that runs its rules \(rules\.ts\)/)
@@ -255,6 +264,8 @@ test('Load in the start screen: it asks before the rules run, plays the game as 
   assert.deepEqual([e.trusted.length, print(dir)], [2, before])
   key(win, 'F5', {shift: true})
   await linked(win)
+  // A goal that was edited since is in what is played next.
+  goals(dir, 2)
   rules(dir, text => text.replace(/initialPlayerHealth\s*=\s*\d+/, 'initialPlayerHealth = 7'))
   assert.deepEqual((await ask(win, 'POST', '/load', {path: dir})).body, {})
   server = await plays(win, dir, 7)
@@ -370,12 +381,17 @@ test('telemetry: off nobody hears of it, and local times both the editor and wha
     assert.deepEqual([path.basename(seen.preload), seen.policy, seen.passes, seen.other], ['preload.cjs', true, true, false])
     assert(fs.existsSync(seen.preload))
     assert.equal(JSON.parse(decodeURIComponent(seen.given[0].split('=')[1])).endpoint, to)
-    for (let i = 0; !c.about().batches; i++) { assert(i < 60, 'nothing came'); await new Promise(r => setTimeout(r, 50)) }
-    await c.turn()
-    const about = c.about(), [{groups}] = about.windows, count = Object.fromEntries(groups[0].series.map(s => [s.name, s.count]))
-    assert.deepEqual([about.batches, groups.length, groups[0].surface], [1, 1, 'editor'])
+    // On a slow computer it takes long enough for what was measured to come in more than one part.
+    const names = ['mount', 'save', 'preview'].map(n => 'sv.editor.' + n)
+    const all = () => c.about().windows.flatMap(w => w.groups), counts = () => names.map(n => all().flatMap(g => g.series).filter(s => s.name === n).reduce((sum, s) => sum + s.count, 0))
     // The user's no to the first F5 is no preview.
-    assert.deepEqual([count['sv.editor.mount'], count['sv.editor.save'], count['sv.editor.preview']], [1, 2, 1])
+    const expected = [1, 2, 1]
+    for (let i = 0; counts().some((n, i) => n < expected[i]); i++) { assert(i < 60, `only ${counts()} came`); await new Promise(r => setTimeout(r, 50)); await c.turn() }
+    // And no more, nor from anybody else.
+    await new Promise(r => setTimeout(r, 500))
+    await c.turn()
+    const about = c.about()
+    assert.deepEqual([counts(), [...new Set(all().map(g => g.surface))], about.refused, about.ignored], [expected, ['editor'], 0, 0])
     for (const word of ['yard', 'my game', 'tiles', path.basename(scratch)]) assert(!JSON.stringify(about).toLowerCase().includes(word.toLowerCase()), word)
   } finally { delete process.env.STATIC_VOID_TELEMETRY; delete process.env.STATIC_VOID_TELEMETRY_ENDPOINT; await c.close() }
 })

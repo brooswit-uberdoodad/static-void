@@ -218,6 +218,14 @@ namespace StaticVoid.Authoring
                 Say("Not saved. " + c.Type.Label + " " + NameOf(r) + ": " + problem.Text, true);
                 return;
             }
+            foreach (var r in Data.Types.Where(t => t.Saves).SelectMany(t => Data.Records(t)).Where(Data.Counts))
+            {
+                var problem = Data.Problems(r).FirstOrDefault();
+                if (problem == null) continue;
+                Go(r, problem.Path);
+                Say("Not saved. " + r.Type.Label + " " + NameOf(r) + ", which was there already: " + problem.Text + " The game takes all of " + r.File + " or nothing.", true);
+                return;
+            }
             var files = Data.Unsaved();
             saving = true;
             Say("Saving and checking…");
@@ -236,7 +244,7 @@ namespace StaticVoid.Authoring
                 // Where the answer is lost, nobody knows whether it was saved.
                 if (a.Code == "lost") { Say(a.Problem, true); return; }
                 Say("Not saved. " + a.Problem, true);
-                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(Data.Find(p.type, p.key), p.path); Say("Not saved. " + a.Problem, true); }
+                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(Data.Find(p.type, p.key, p.file), p.path); Say("Not saved. " + a.Problem, true); }
                 else if (a.Code == "changed") Ask("The files were changed by something else", a.Problem + " Opening the game again shows what they are now, and drops what you changed here.", "Open again", () => { Say(""); Open(); });
             });
         }

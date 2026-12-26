@@ -2,8 +2,8 @@
 """The engine's own source, said so that Mono's C# compiler can read it, for the
 editor's checks. Unity never sees this; it compiles the files as they are.
 
-Mono's compiler knows no local functions, no taking a pair apart in a foreach
-and no `>>` after a pair, and it stumbles over pairs in other places too. Each is said in older words that mean the same (see
+Mono's compiler knows no local functions, no taking a pair apart in a foreach,
+no `??=` and no `>>` after a pair, and it stumbles over pairs in other places too. Each is said in older words that mean the same (see
 Older in AppStubs.cs), on the same line, so a line number is still right.
 Anything else it can't read stays, and stops the check.
 
@@ -51,6 +51,7 @@ def older(text):
             continue
         line = re.sub(r"foreach \(var \((\w+), (\w+)\) in (.*)\)( if .*)?$",
                       r"foreach (var pair in \3) if (Older.Of(pair, out var \1, out var \2))\4", line)
+        line = re.sub(r"^( *)([\w.]+) \?\?= ", r"\1\2 = \2 ?? ", line)
         for new, old in WORDS:
             line = line.replace(new, old)
         lines[i] = line

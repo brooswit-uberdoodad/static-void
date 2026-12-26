@@ -1,8 +1,8 @@
 'use strict'
 // Opens the directory of a Static Void game: finds its manifest, resolves the
 // files it names and lists its other data by what is in it. It only reads, and
-// runs nothing of the game's. inventory.cjs and check.cjs open games through
-// this file. Nothing else does yet: see README.md for what is still to be.
+// runs nothing of the game's. Whatever opens a game does it through
+// this file: README.md has what does.
 const fs = require('node:fs')
 const path = require('node:path')
 
