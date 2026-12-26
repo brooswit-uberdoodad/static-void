@@ -12,11 +12,14 @@ namespace StaticVoid.Authoring
     public static class Untouched
     {
         const string Stays = "Nothing can check this field, so it has to stay as it was.";
-        static bool Record(FieldType f, JsonNode v) => f?.Kind == "record" && v?.Kind == JsonKind.Object;
+        static bool Record(FieldType f, JsonNode v) => (f?.Kind == "record" || f?.Kind == "signs") && v?.Kind == JsonKind.Object;
         static bool List(FieldType f, JsonNode v) => f?.Kind == "list" && v?.Kind == JsonKind.Array;
         // A field that is described and still not to be changed is as one that isn't.
-        static IEnumerable<FieldType> Known(FieldType f) => f.Fields.Where(x => x.Fixed == "");
-        static IEnumerable<string> Strange(FieldType f, JsonNode v) => v.Members.Select(m => m.Key).Where(k => Known(f).All(x => x.Key != k)).Distinct().OrderBy(k => k, StringComparer.Ordinal);
+        // Where each name in it stands for the same kind of thing, all that are there are known.
+        static IEnumerable<(string Key, FieldType Of)> Known(FieldType f, JsonNode v, JsonNode other = null) => f.Kind == "signs"
+            ? v.Members.Concat(other == null ? new List<JsonMember>() : other.Members).Select(m => m.Key).Distinct().Select(k => (k, f.Of)) : f.Fields.Where(x => x.Fixed == "").Select(x => (x.Key, x));
+        static IEnumerable<string> Strange(FieldType f, JsonNode v) => f.Kind == "signs" ? Enumerable.Empty<string>()
+            : v.Members.Select(m => m.Key).Where(k => f.Fields.All(x => x.Key != k || x.Fixed != "")).Distinct().OrderBy(k => k, StringComparer.Ordinal);
 
         /// A value however it is spaced, with its numbers as they are written.
         static string All(JsonNode v)
@@ -39,9 +42,11 @@ namespace StaticVoid.Authoring
         static string Hidden(FieldType f, JsonNode v)
         {
             List<string> all;
+            // Those are records of their own, and looked at as such.
+            if (f?.Kind == "records" && v?.Kind == JsonKind.Array) return null;
             if (Record(f, v))
             {
-                all = Known(f).Select(x => (x.Key, Hidden(x, v[x.Key]))).Where(x => x.Item2 != null).Select(x => JsonText.Quote(x.Item1) + ":" + x.Item2).ToList();
+                all = Known(f, v).Select(x => (x.Key, Hidden(x.Of, v[x.Key]))).Where(x => x.Item2 != null).Select(x => JsonText.Quote(x.Item1) + ":" + x.Item2).ToList();
                 all.AddRange(Strange(f, v).Select(k => JsonText.Quote(k) + "=" + All(v[k])));
             }
             else if (List(f, v)) all = v.Members.Select(m => Hidden(f.Of, m.Value)).Where(h => h != null).OrderBy(h => h, StringComparer.Ordinal).ToList();
@@ -50,7 +55,7 @@ namespace StaticVoid.Authoring
         }
         /// A value without any of it.
         static string Plain(FieldType f, JsonNode v) =>
-            v == null ? "" : Record(f, v) ? "{" + string.Join(",", Known(f).Where(x => v[x.Key] != null).Select(x => JsonText.Quote(x.Key) + ":" + Plain(x, v[x.Key]))) + "}"
+            v == null ? "" : Record(f, v) ? "{" + string.Join(",", Known(f, v).Where(x => v[x.Key] != null).Select(x => JsonText.Quote(x.Key) + ":" + Plain(x.Of, v[x.Key]))) + "}"
             : List(f, v) ? "[" + string.Join(",", v.Members.Select(m => Plain(f.Of, m.Value))) + "]" : v.Holds ? "null" : All(v);
 
         /// The path to the first of it in a value of a field, or null if all of
@@ -60,7 +65,7 @@ namespace StaticVoid.Authoring
             if (Hidden(f, v) == null) return null;
             if (Record(f, v))
             {
-                foreach (var x in Known(f)) { var at = First(x, v[x.Key]); if (at != null) return at.Prepend(x.Key).ToArray(); }
+                foreach (var x in Known(f, v)) { var at = First(x.Of, v[x.Key]); if (at != null) return at.Prepend(x.Key).ToArray(); }
                 return new[] { Strange(f, v).First() };
             }
             for (int i = 0; List(f, v); i++) { var at = First(f.Of, v.Members[i].Value); if (at != null) return at.Prepend(Step(i)).ToArray(); }
@@ -83,10 +88,10 @@ namespace StaticVoid.Authoring
         }
         static void Look(FieldType f, JsonNode a, JsonNode b, string[] path, List<(string[], string)> all)
         {
-            if (Same(a, b)) return;
+            if (Same(a, b) || f.Kind == "records" && a?.Kind == JsonKind.Array && b?.Kind == JsonKind.Array) return;
             if (Record(f, a) && Record(f, b))
             {
-                foreach (var x in Known(f)) Look(x, a[x.Key], b[x.Key], path.Append(x.Key).ToArray(), all);
+                foreach (var x in Known(f, a, b)) Look(x.Of, a[x.Key], b[x.Key], path.Append(x.Key).ToArray(), all);
                 foreach (var k in Strange(f, a).Union(Strange(f, b))) if (!Same(a[k], b[k])) all.Add((path.Append(k).ToArray(), f.Fields.FirstOrDefault(x => x.Key == k)?.Fixed ?? Stays));
             }
             else if (List(f, a) && List(f, b)) Entries(f.Of, a, b, path, all);

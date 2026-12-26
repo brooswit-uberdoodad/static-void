@@ -132,13 +132,25 @@ that hasn't. `not` is for other fields that this one can't be there with,
 also when it is `required` without them. `only` is for a yes or no that can
 only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
 what the record has in that field: a structure is a part of another by its
-name. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
+name. `here` is for one that can only be to a record beside it, as the stairs of
+a tileset are two of its own tiles. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,
 unless it is `written` as `text`, such as `#a0c040`. An `asset` is the name of a
 file of the game's that isn't data, as Unity's `Resources.Load` has it. So far
 that is `sound`, and `openProject` lists those there are (`assets`), and those
 that nothing should name, with why (`unusable`): one that can't be played, or a
-name that several files have. [RESOURCES.md](RESOURCES.md) is where each stands.
+name that several files have. `needs` is for other fields that have to be there
+too, and `given` for one (`key`) that the record this one is in has to have, with
+what to say where it doesn't (`says`). `first` is what a new one has at first,
+`names` what the entries of a list are called where there are always as many, and
+with `nothing` a `record` may be `null` as well.
+
+Records can be in others, with a `*` in their `at`: a tileset has its tiles. There
+the field with them is of kind `records`, and they have forms and checks of their
+own. `signs` is for an object with a field for each sign, one character, and `of`
+says what each holds. A list of text that is `drawn` is rows of those signs, as
+many each way as the field `size` of the record it is in says, by the `signs` in
+another field there. The `view` `drawing` paints them. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.
@@ -172,7 +184,7 @@ read, puts the game with the changes through the check first, and saves all of
 the files or none. It also refuses a save that loses, changes or puts in a field
 that nobody described, wherever that is ([`untouched.cjs`](untouched.cjs)).
 
-**It saves tiles, playtest goals, sounds and what players see of items only, so far.** A
+**It saves only the kinds that have a validator, so far.** A
 kind of data that has no validator in [`validate.cjs`](validate.cjs) is refused, whoever
 asks. [EDITOR.md](EDITOR.md)
 has what can be saved and why, and is about the editor itself.

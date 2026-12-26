@@ -91,7 +91,7 @@ namespace StaticVoid.Authoring
             string name = NameOf(r), type = r.Type.Label;
             bool same = name == type;
             C.Line(new Box(bar.X, head.Y, bar.W, 24), same ? name : type + " " + name, 17, Look.Ink, Align.Left, true);
-            C.Line(new Box(bar.X, head.Y + 23, bar.W, 16), r.File, Look.Small, Look.Off);
+            C.Line(new Box(bar.X, head.Y + 23, bar.W, 16), r.File + (r.Inside ? ", in " + r.HomePath.Last() : ""), Look.Small, Look.Off);
 
             var body = new Box(pane.X, pane.Y + 56, pane.W, pane.H - 56);
             C.S.Fill(new Box(body.X, body.Y - 1, body.W, 1), Look.Line);
@@ -151,7 +151,7 @@ namespace StaticVoid.Authoring
                 if (left > x && left + wide > x + w) { left = x; y += 30; }
                 var box = new Box(left, y + 4, wide, 24);
                 left += wide + 6;
-                string raw = Form.Fresh(Data, row.Field);
+                string raw = Form.Fresh(Data, row.Field, null, Record);
                 bool needed = row.Field.Required;
                 if (Chip("add " + Id(row.Path), box, "+ " + row.Label, false, raw != null, needed)) { C.Leave(); if (Change(row.Path, raw)) Pick(row.Path); }
             }
@@ -171,7 +171,7 @@ namespace StaticVoid.Authoring
             var f = row.Field;
             string id = Id(row.Path);
             if (id == picked) at = y;
-            bool nested = row.Value.Holds && !Chips(row);
+            bool nested = row.Value.Holds && !Chips(row) && !IsDrawn(row);
             if (nested) return Group(row, id, x, y, w, above);
             float start = y;
             float label = Math.Min(LabelWide, w * .36f);
@@ -200,6 +200,8 @@ namespace StaticVoid.Authoring
             return C.Press(id, box);
         }
 
+        // Rows of signs are for the picture beside the form.
+        static bool IsDrawn(FormRow row) => row.Field.DrawnSize != "" && row.Value.Kind == JsonKind.Array;
         // Few values out of a few: all of them, to press.
         static bool Chips(FormRow row) => row.Value.Kind == JsonKind.Array && row.Field.Of?.Kind == "choice" && row.Value.Members.All(m => m.Value.Kind == JsonKind.String && row.Field.Of.Options.Contains(m.Value.Text));
 
@@ -225,7 +227,7 @@ namespace StaticVoid.Authoring
             {
                 var number = words.Left(34, out words);
                 C.Line(number, row.Label, Look.Text, row.Problem != null || row.Rows.Any(Wrong) ? Look.Bad : Look.Dim);
-                if (Colours(row.Value).Cast<int?>().FirstOrDefault() is int rgb) { C.S.Fill(new Box(words.X, y + 7, 14, 14), rgb); words = new Box(words.X + 22, y, words.W - 22, 28); }
+                if ((Colours(row.Value).Cast<int?>().FirstOrDefault() ?? Shown(row)) is int rgb) { C.S.Fill(new Box(words.X, y + 7, 14, 14), rgb); words = new Box(words.X + 22, y, words.W - 22, 28); }
                 if (shut) C.Line(words, Short(row), Look.Small, Look.Dim);
             }
             y += 30;
@@ -235,8 +237,32 @@ namespace StaticVoid.Authoring
             if (row.Field.Help != "") y += C.Words(x, y, w, row.Field.Help, Look.Small, Look.Dim) + 4;
             if (shut) return y;
             float from = y;
+            if (row.Field.Kind == "records") y = Those(row, x + 16, y, w - 16);
             y = Rows(row.Rows, x + 16, y, w - 16, row.Locked ?? above);
-            if (row.CanAdd)
+            // One that may as well be nothing, as a sign for an empty cell.
+            if (row.Field.Nothing && row.Locked == null && row.Stays == null && Untouched.First(row.Field, row.Value) == null)
+            {
+                if (Chip("nothing " + id, new Box(x + 16, y + 2, Math.Min(w - 16, C.S.Wide("Make it nothing", Look.Small) + 24), 24), "Make it nothing", false)) { C.Leave(); Change(row.Path, "null"); }
+                y += 32;
+            }
+            if (row.CanAdd && row.Field.Kind == "records")
+            {
+                var type = Data.TypeOf(row.Field.To);
+                var box = new Box(x + 16, y + 2, Math.Min(w - 16, C.S.Wide(New(type), Look.Small) + 24), 24);
+                if (Chip("add to " + id, box, New(type), false)) { C.Leave(); ResourceRecord to = null; if (Try(() => to = Data.AddIn(Record, row.Path, type))) Go(to); return y + 36; }
+                y += 32;
+            }
+            else if (row.CanAdd && row.Field.Kind == "signs")
+            {
+                if (Chip("add to " + id, new Box(x + 16, y + 2, Math.Min(w - 16, C.S.Wide("+ Add", Look.Small) + 24), 24), "+ Add", false))
+                {
+                    C.Leave();
+                    var path = row.Path.Append(Form.FreeSign(Data, Record, row.Field, row.Value)).ToArray();
+                    if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path);
+                }
+                y += 32;
+            }
+            else if (row.CanAdd)
             {
                 var box = new Box(x + 16, y + 2, Math.Min(w - 16, C.S.Wide("+ Add", Look.Small) + 24), 24);
                 if (Chip("add to " + id, box, "+ Add", false)) { C.Leave(); if (Try(() => Data.AddTo(Record, row.Path, Another(row)))) Pick(row.Path.Append(n.ToString(CultureInfo.InvariantCulture)).ToArray()); }
@@ -246,6 +272,19 @@ namespace StaticVoid.Authoring
             if (y > from) C.S.Fill(new Box(x + 4, from, 1, y - from - 4), Look.Line);
             return y + 4;
         }
+        // Records that are in this one, each to go to.
+        float Those(FormRow row, float x, float y, float w)
+        {
+            foreach (var r in Data.In(Record, Data.TypeOf(row.Field.To)))
+            {
+                var line = new Box(x, y, w, 24);
+                y += 24;
+                if (!C.Shows(line)) continue;
+                if (C.Item("in " + string.Join("/", r.Path), line, false)) Go(r);
+                C.Line(line.In(6, 0), NameOf(r), Look.Text, Look.Accent);
+            }
+            return y;
+        }
         static bool Wrong(FormRow row) => row.Problem != null || row.Rows.Any(Wrong);
         // Like the last one, which is most often nearer to what is wanted than
         // an empty one, unless it has something that nobody described.
@@ -253,11 +292,14 @@ namespace StaticVoid.Authoring
         {
             var last = list.Value.Members.Count == 0 ? null : list.Value.Members[list.Value.Members.Count - 1].Value;
             bool like = last != null && last.Kind == JsonKind.Object && (list.Field.Of == null || Untouched.First(list.Field.Of, last) == null);
-            return like || list.Field.Of == null ? null : Form.Fresh(Data, list.Field, list.Value);
+            return like || list.Field.Of == null ? null : Form.Fresh(Data, list.Field, list.Value, Record);
         }
         // The entries after one that is gone have other numbers now.
         void Gone(string[] path) { string list = Id(path.Take(path.Length - 1).ToArray()) + "/"; open.RemoveWhere(o => o.StartsWith(list, StringComparison.Ordinal)); picked = null; }
-        static string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => r.Label.ToLowerInvariant() + " " + r.Value.Text));
+        string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + r.Value.Text));
+        // What an entry looks like where that is up to the record it names.
+        int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
+        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds ? null : Data.For(Record, row.To, row.Field.Here).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
 
         // ---- one value
 
@@ -268,6 +310,20 @@ namespace StaticVoid.Authoring
             var v = row.Value;
             bool free = row.Locked == null;
             if (Chips(row)) return ChipRow(row, id, box);
+            if (IsDrawn(row))
+            {
+                int size = ProjectData.DrawnSize(Record, row.Field);
+                C.Line(box, (size != row.Value.Members.Count ? row.Value.Members.Count + " rows" : size + " by " + size + " cells") + ", drawn in the picture", Look.Text, Look.Dim);
+                return 0;
+            }
+            if (v.Kind == JsonKind.Null && f.Kind == "record")
+            {
+                var it = box.Left(70, out box);
+                C.Line(it, "nothing", Look.Text, Look.Off);
+                string raw = free ? Form.Fresh(Data, f, null, Record) : null;
+                if (raw != null && Chip("something " + id, new Box(box.X, box.Y + 2, Math.Min(box.W, C.S.Wide("Make it something", Look.Small) + 24), 24), "Make it something", false)) { C.Leave(); if (Change(row.Path, raw)) Pick(row.Path); }
+                return 0;
+            }
             if (row.To != null) { Reference(row, id, box); return 0; }
             if (!free)
             {
@@ -378,7 +434,7 @@ namespace StaticVoid.Authoring
         static string Empty(FormRow row) => row.Field.None == "" ? "None" : row.Field.None;
         void Reference(FormRow row, string id, Box box)
         {
-            var to = Data.Records(row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
+            var to = To(row);
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
             string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? Form.Spoken(row.Value.Text) : row.Value.Text;

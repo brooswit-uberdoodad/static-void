@@ -6,7 +6,7 @@ the engine's own rules decide what is valid. It knows no game.
 
 **Now there is** a start screen that asks which game to open, and for that game
 its data, saving, the whole window with its lists, forms and pickers, a picture
-to drag boxes in, and beside it the tile as the engine draws it. In the desktop
+to drag boxes in, one to paint a building's tiles in, and beside it the tile as the engine draws it. In the desktop
 app **Load** plays a game in the same window. Elsewhere what it saved
 can be played by a command of its own (below).
 
@@ -209,7 +209,8 @@ see sounds, characters or what players see of items at all, and says nothing of 
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
 | Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | World settings, structures, spawn lists, mounts and where they stand | yes, the same | the server refuses what it can't run, and every save asks it. It says so of the first thing only, and lets by what does nothing or not what it seems to, so their descriptions have each limit as well and say it at the field. [`cases/world.json`](cases/world.json) has what is left to the server, such as a structure that is a part of itself. What a creature is, only the game's rules and models know, so a misspelt one isn't found |
-| The rest of the world pack: building tilesets and their tiles, camps, called creatures, towns and all that is in them | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
+| Building tilesets and their tiles | yes, the same | the server leaves out what a drawing has a sign for that nothing says anything of, and heights where there are no storeys. So here each sign has to stand for something, a drawing is as large as the tileset's tiles, and what only towers have needs the height of a storey. Which tiles fit beside each other, and whether any building at all comes of them, only the server finds out, and it says nothing of a structure that it can't build: it isn't there. Load shows that |
+| The rest of the world pack: camps, called creatures, towns and all that is in them | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
 | Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a `.wav`, `.mp3` or `.ogg` in a folder called `Resources`, and the only one there of its name. Whether it is the right clip only ears can tell: the editor doesn't play it, but Load in the desktop app does |
 | What players see of items: their names, colours and tooltips, equipment slots, conditions, gathering spots, traders, looks of areas on the ground, default keys, and the settings of the inventory | yes, the same | only the client reads them, and it never says that one is wrong: a colour that it can't read is grey, a key that there isn't is the engine's own, and of two things in one place it takes one. So their descriptions have which keys, actions and slots there are, how a colour is written, what a number is cut to, and what only one of a kind can have. Whether the game's rules have such an item, slot or condition, and give the backpack as many places, isn't looked at |
 | Usable items, characters, props | no | nothing checks them |
@@ -222,7 +223,11 @@ saved worlds and a game's code may go by it. A new one can until it is saved: a
 mount or a spawn list has its name at the top of its form for as long, if
 nothing goes by it yet. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
-kind. Default keys and looks of areas can all go, as the engine has its own for
+kind. A building's tiles are told apart in their own tileset only: two may each
+have a wall. One can be taken out unless the stairs go by it or it is the last,
+and a sign as soon as nothing is drawn with it. A tile that is wrong because its
+tileset changed is found when that is saved, and the other way round, though
+nobody touched it. Default keys and looks of areas can all go, as the engine has its own for
 them. That counts when one is checked: with Pick up on X and nothing said of Drop,
 which the engine has on X, a new player would do both at once, so X is refused
 until Drop has another. So is taking Drop's out again after that, and a quick

@@ -15,6 +15,9 @@ const known = f => f.fields.filter(x => !x.fixed)
 const strange = (f, v) => Object.keys(v).filter(k => !known(f).some(x => x.key === k)).sort()
 const isRecord = (f, v) => f?.kind === 'record' && isObject(v)
 const isList = (f, v) => f?.kind === 'list' && Array.isArray(v)
+// Under any name, each the same: as a record that has just these fields.
+const isSigns = (f, v) => f?.kind === 'signs' && isObject(v)
+const each = (f, ...all) => ({kind: 'record', fields: [...new Set(all.flatMap(v => Object.keys(v)))].map(key => ({...f.of, key, fixed: undefined}))})
 
 /** A file's data to compare: as JSON.parse has it, but a number that it would
  * change, like 1.0 or one of twenty digits, is as it is written. */
@@ -24,6 +27,9 @@ const exact = text => JSON.parse(text.replace(/^\uFEFF/, ''), (key, value, {sour
 /** All in a value that nobody described, or undefined: wherever in a list it is. */
 function hidden(f, v) {
   let all
+  if (isSigns(f, v)) return hidden(each(f, v), v)
+  // Its entries are records of their own, which are looked at by themselves.
+  if (f?.kind === 'records' && Array.isArray(v)) return undefined
   if (isRecord(f, v)) all = [...known(f).map(x => [x.key, hidden(x, own(v, x.key))]).filter(([, h]) => h), ...strange(f, v).map(k => [k, 'as', v[k]])]
   else if (isList(f, v)) all = v.map(e => hidden(f.of, e)).filter(h => h).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
   else all = holds(v) ? ['as', v] : []
@@ -31,6 +37,7 @@ function hidden(f, v) {
 }
 /** The path to the first of it. Empty: the value itself isn't what it should be. */
 function first(f, v) {
+  if (isSigns(f, v)) return first(each(f, v), v)
   if (isRecord(f, v)) {
     for (const x of known(f)) if (hidden(x, own(v, x.key))) return [x.key, ...first(x, v[x.key])]
     return strange(f, v).slice(0, 1)
@@ -40,7 +47,7 @@ function first(f, v) {
   return [String(i), ...first(f.of, v[i])]
 }
 /** A value without any of it. */
-const plain = (f, v) => isRecord(f, v) ? known(f).map(x => [x.key, plain(x, own(v, x.key))]).filter(([, p]) => p !== undefined)
+const plain = (f, v) => isSigns(f, v) ? plain(each(f, v), v) : isRecord(f, v) ? known(f).map(x => [x.key, plain(x, own(v, x.key))]).filter(([, p]) => p !== undefined)
   : isList(f, v) ? v.map(e => plain(f.of, e)) : holds(v) ? null : v
 
 const stays = "Nothing can check this field, so it has to stay as it was."
@@ -54,6 +61,7 @@ function untouched(f, before, after) {
   const added = (f, v, path) => { const at = first(f, v); if (at.length) say([...path, ...at], stays) }
   const look = (f, a, b, path) => {
     if (same(a, b)) return
+    if (isSigns(f, a) && isSigns(f, b)) return look(each(f, a, b), a, b, path)
     if (isRecord(f, a) && isRecord(f, b)) {
       for (const x of known(f)) look(x, own(a, x.key), own(b, x.key), [...path, x.key])
       for (const k of new Set([...strange(f, a), ...strange(f, b)])) if (!same(own(a, k), own(b, k))) say([...path, k], f.fields.find(x => x.key === k)?.fixed ?? stays)
