@@ -56,7 +56,8 @@ async function page(target) {
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
     return result.value
   }
-  return {target, run, close: () => send('Page.close'),
+  // A page that closes may be gone before it says so.
+  return {target, run, close: () => send('Page.close').catch(() => {}),
     /** What the editor asks, from its own page and with its key. */
     ask: (method, url, body) => run(`fetch(${JSON.stringify(url)}, {method: '${method}', headers: {'x-static-void-key': location.hash.slice(1)}${body === undefined ? '' : ', body: ' + JSON.stringify(JSON.stringify(body))}})
       .then(async r => ({status: r.status, body: await r.json()}))`),

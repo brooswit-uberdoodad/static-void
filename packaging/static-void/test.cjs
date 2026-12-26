@@ -390,12 +390,17 @@ test('telemetry: off nobody hears of it, and local times both the editor and wha
     assert.deepEqual([path.basename(seen.preload), seen.policy, seen.passes, seen.other], ['preload.cjs', true, true, false])
     assert(fs.existsSync(seen.preload))
     assert.equal(JSON.parse(decodeURIComponent(seen.given[0].split('=')[1])).endpoint, to)
-    for (let i = 0; !c.about().batches; i++) { assert(i < 60, 'nothing came'); await new Promise(r => setTimeout(r, 50)) }
-    await c.turn()
-    const about = c.about(), [{groups}] = about.windows, count = Object.fromEntries(groups[0].series.map(s => [s.name, s.count]))
-    assert.deepEqual([about.batches, groups.length, groups[0].surface], [1, 1, 'editor'])
+    // On a slow computer it takes long enough for what was measured to come in more than one part.
+    const names = ['mount', 'save', 'preview'].map(n => 'sv.editor.' + n)
+    const all = () => c.about().windows.flatMap(w => w.groups), counts = () => names.map(n => all().flatMap(g => g.series).filter(s => s.name === n).reduce((sum, s) => sum + s.count, 0))
     // The user's no to the first F5 is no preview.
-    assert.deepEqual([count['sv.editor.mount'], count['sv.editor.save'], count['sv.editor.preview']], [1, 2, 1])
+    const expected = [1, 2, 1]
+    for (let i = 0; counts().some((n, i) => n < expected[i]); i++) { assert(i < 60, `only ${counts()} came`); await new Promise(r => setTimeout(r, 50)); await c.turn() }
+    // And no more, nor from anybody else.
+    await new Promise(r => setTimeout(r, 500))
+    await c.turn()
+    const about = c.about()
+    assert.deepEqual([counts(), [...new Set(all().map(g => g.surface))], about.refused, about.ignored], [expected, ['editor'], 0, 0])
     for (const word of ['yard', 'my game', 'tiles', path.basename(scratch)]) assert(!JSON.stringify(about).toLowerCase().includes(word.toLowerCase()), word)
   } finally { delete process.env.STATIC_VOID_TELEMETRY; delete process.env.STATIC_VOID_TELEMETRY_ENDPOINT; await c.close() }
 })
