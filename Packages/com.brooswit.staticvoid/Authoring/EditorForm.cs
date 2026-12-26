@@ -181,10 +181,13 @@ namespace StaticVoid.Authoring
             if (nested) return Group(row, id, x, y, w, above);
             float start = y;
             float label = Math.Min(LabelWide, w * .36f);
-            float tall = C.S.Tall(row.Label, Look.Text, label - 10), high = Math.Max(Look.Row, tall + 10);
+            // What it stands in place of, as that is told apart by its colour too.
+            var from = Alone(f) && row.To != null ? Data.Records(row.To).FirstOrDefault(r => r.Key == row.Path.Last()) : null;
+            float past = from != null && Dot(from, x, y + 1) ? 24 : 0;
+            float tall = C.S.Tall(row.Label, Look.Text, label - 10 - past), high = Math.Max(Look.Row, tall + 10);
             var line = new Box(x, y, w, high);
             if (here && C.Shows(line)) C.S.Fill(new Box(x - 10, y, 3, high - 4), Look.Accent);
-            C.Words(x, y + (Look.Row - C.S.Tall("x", Look.Text, 1000)) / 2, label - 10, row.Label, Look.Text, row.Locked == null ? Look.Ink : Look.Dim);
+            C.Words(x + past, y + (Look.Row - C.S.Tall("x", Look.Text, 1000)) / 2, label - 10 - past, row.Label, Look.Text, row.Locked == null ? Look.Ink : Look.Dim);
             var control = new Box(x + label, y + 1, w - label - RemoveWide, Look.Row - 2);
             y += Math.Max(Look.Row, Control(row, id, control));
             if (row.CanRemove && Cross("remove " + id, new Box(x + w - RemoveWide + 4, start + 1, RemoveWide - 4, Look.Row - 2))) { C.Drop(); Try(() => Data.Remove(Record, row.Path)); }
@@ -308,7 +311,7 @@ namespace StaticVoid.Authoring
         string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + (r.Field.Kind == "choice" ? r.Field.Say(r.Value.Text) : r.Value.Text)));
         // What an entry looks like where that is up to the record it names.
         int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
-        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds || row.Field.Split != "" ? null : Data.Choices(Record, row.Field, row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r).Contains(row.Value.Text));
+        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds || row.Field.Split != "" ? null : Data.Choices(Record, row.Field, row.To, row.Path.Last()).FirstOrDefault(r => ProjectData.Calls(row.Field, r).Contains(row.Value.Text));
 
         // ---- one value
 
@@ -445,6 +448,14 @@ namespace StaticVoid.Authoring
             }
             return y + 28 - box.Y;
         }
+        /// The colour that a record is known by, in a row of the form, if it has one.
+        bool Dot(ResourceRecord r, float x, float y)
+        {
+            if (!Swatch(r, out int rgb)) return false;
+            var dot = new Box(x, y + (Look.Row - 2 - 16) / 2, 16, 16);
+            if (C.Shows(dot)) { C.S.Fill(dot, rgb); C.Frame(dot, Look.Line); }
+            return true;
+        }
         static string Empty(FormRow row) => row.Field.None == "" ? "None" : row.Field.None;
         void Reference(FormRow row, string id, Box box)
         {
@@ -456,6 +467,7 @@ namespace StaticVoid.Authoring
             if (to != null && to.Title == "" && name == to.Key) name = to.Type.Label + " " + name;
             if (row.Locked != null) C.Line(box, name, Look.Text, Look.Dim);
             else if (C.Button("pick " + id, box, name + "  ▼")) { C.Leave(); picked = id; PickRecord(row); }
+            if (to != null && row.Locked == null) Dot(to, box.X + 8, box.Y);
             if (to != null && C.Button("go " + id, go, "Go")) Go(to);
         }
     }

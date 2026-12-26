@@ -47,11 +47,25 @@ function wrongIn(f, value) {
   }
 }
 
+/** Whether two records of a kind can stand for each other: with the same in some
+ * fields, or in those of a part of them ("ledge.base"), a list in any order, and
+ * in others both with something or both without. What is in a field that means
+ * nothing for such a record, as the height of a floor, is as good as not there.
+ * As Like in the editor's ProjectData.cs. */
+function areLike(fields, a, b, {same, has}) {
+  const at = (r, path) => {
+    const [key, ...inner] = path.split('.'), {when = {}} = fields.find(f => f.key === key)
+    return Object.entries(when).every(([k, values]) => values.includes(r[k])) ? inner.reduce((v, k) => v?.[k], r[key]) : undefined
+  }
+  const said = v => Array.isArray(v) ? JSON.stringify(v.map(String).sort()) : v
+  return same.every(k => said(at(a, k)) === said(at(b, k))) && has.every(k => !at(a, k) === !at(b, k))
+}
+
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
  * known: {any: kind => whether the game has records of it at all; record: (kind, key, by, as, place, split) => whether there is such a record, or one that
- * has it in a field of those in by, or, with as, only one that has it there: as one of a list or, with split, between two of those; asset: (kind, name) => whether there is such a file, or why it can't be used}.
+ * has it in a field of those in by, or, with as, only one that has it there: as one of a list or, with split, between two of those; like: (kind, key, other, {same, has}) => whether two of its records are alike in that; asset: (kind, name) => whether there is such a file, or why it can't be used}.
  * home: the record that this one is in, or itself: what is drawn has the size and
  * the signs that home says (drawn), and some fields are only for some homes
  * (given). place: whose records those in this one or beside it are (here). A reference with
@@ -75,7 +89,9 @@ function described(type, record, known, home = record, place) {
     }
   }
   // Whether something can go by a name: one of the few there always are, one as they are written, or a record of the game's, if it has any of those.
-  const isKey = (keys, key) => key !== '' && (keys.options?.includes(key) || keys.pattern && new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, [], keys.as, keys.here && place, keys.split))
+  const isKey = (keys, key) => key !== '' && (keys.options?.includes(key) || keys.pattern && new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, [], keys.as, keys.here && place, keys.split)
+    // A tile is 4 in its own file, and "4" where something goes by it.
+    || !keys.as && String(Number(key)) === key && known.record(keys.to, Number(key), [], undefined, keys.here && place))
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
@@ -84,6 +100,7 @@ function described(type, record, known, home = record, place) {
       for (const [sign, e] of Object.entries(value)) {
         if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? f.keys.options ? `The game has no ${sign || 'place without a name'} to put this in.` : `There is no ${f.keys.what ?? f.keys.to.replaceAll('-', ' ')} ${sign}.` : 'Each of these goes by one sign, such as a letter.')
         look(f.of, e, [...path, sign])
+        if (f.of.like && known.fits(f.of.to, e, f.of.where ?? {}) && !known.like(f.of.to, sign, e, f.of.like)) say([...path, sign], f.of.fits)
       }
       if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
     }
@@ -91,6 +108,7 @@ function described(type, record, known, home = record, place) {
     const whose = f.in && type.fields.find(o => o.key === f.in), within = whose && JSON.stringify([record[f.in]])
     if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place), f.split))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
+    else if (f.another && value === record[type.key]) say(path, `This can't be the ${type.label.toLowerCase()} itself.`)
     else if (f.where && !(f.other ?? []).includes(value) && !known.fits(f.to, value, f.where, f.here && place)) say(path, f.fits)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
@@ -175,6 +193,9 @@ const validators = {
   'town-unit': described,
   'called-unit': described,
   study: described,
+  // Whether a tile is the same to touch as another, to the last of its ledges, and
+  // whether a town has whom it takes to live, are the server's to say.
+  town: described,
   // Where work can be done, what a room has to be called and what a town can come by
   // go by the structure and all the other buildings, so those are the server's to say.
   'town-building': described,
@@ -205,4 +226,4 @@ const validators = {
 }
 const saves = id => Object.hasOwn(validators, id)
 
-module.exports = {validators, saves, described, wrongIn}
+module.exports = {validators, saves, described, wrongIn, areLike}

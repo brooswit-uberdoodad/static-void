@@ -570,8 +570,28 @@ namespace StaticVoid.Authoring
         static string Said(ResourceRecord r, string field) => r.Node.Kind == JsonKind.Object ? r.Node[field]?.Text : null;
         /// The kinds of record that a reference may be to.
         IEnumerable<ResourceType> Kinds(FieldType f) => f.Or.Prepend(f.To).Select(TypeOf).Where(t => t != null);
-        /// The records that a field of this one may say the key of.
-        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o) && Fits(f, o)).ToList();
+        /// The records that a field of this one may say the key of. sign: what goes by another record to that field, if anything does.
+        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to, string sign = null) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o) && Fits(f, o) && !(f.Another && o.Is(r)) && Like(f, sign, o)).ToList();
+        /// Whether a record can stand for the one that this goes by.
+        internal bool Like(FieldType f, string sign, ResourceRecord to)
+        {
+            if (sign == null || f.Same.Length + f.Has.Length == 0) return true;
+            var from = Records(to.Type).FirstOrDefault(o => o.Key == sign);
+            return from != null && from.Node.Kind == JsonKind.Object && to.Node.Kind == JsonKind.Object &&
+                f.Same.All(k => Plain(Counted(from, k)) == Plain(Counted(to, k))) && f.Has.All(k => Empty(Counted(from, k)) == Empty(Counted(to, k)));
+        }
+        /// What a record has in a field, or in one of a part of it ("ledge.base"), or null
+        /// also where that means nothing for such a record, as the height of a floor.
+        static JsonNode Counted(ResourceRecord r, string path)
+        {
+            var steps = path.Split('.');
+            var field = r.Type.Fields?.FirstOrDefault(x => x.Key == steps[0]);
+            return field != null && !Meant(field, r.Node) ? null : r.Node.At(steps);
+        }
+        // What two values have to have alike to be the same: a number however it is written, and a list in any order.
+        static string Plain(JsonNode n) => n == null ? null : n.Kind == JsonKind.Array ? "[" + string.Join(",", n.Members.Select(m => Plain(m.Value)).OrderBy(x => x, StringComparer.Ordinal)) + "]"
+            : n.TryNumber(out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : n.Kind + " " + n.Text;
+        static bool Empty(JsonNode n) => n == null || n.Kind == JsonKind.Null || n.Text == "" || n.Text == "false" || n.TryNumber(out double d) && d == 0;
         internal static bool Fits(FieldType f, ResourceRecord to) => f.Where.All(w => w.Value.Contains(Said(to, w.Key) ?? ""));
         /// Whether any name will do, as nothing here says which there are.
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
@@ -590,7 +610,7 @@ namespace StaticVoid.Authoring
             if (keys.Said.ContainsKey(key)) return keys.Say(key);
             if (keys.As != "") return key;
             var one = Named(keys).FirstOrDefault(r => r.Key == key);
-            if (one == null || one.Title == "") return key;
+            if (one == null || one.Title == "") return one != null && Numbered(one) ? one.Type.Label + " " + key : key;
             return Named(keys).Any(r => r != one && r.Title == one.Title) ? one.Title + " (" + key + ")" : one.Title;
         }
         /// What a field may say for a record that it refers to: its key, or what the
@@ -783,10 +803,12 @@ namespace StaticVoid.Authoring
                     if (f.Keys != null) { if (!IsKey(r, f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + (f.Keys.What != "" ? f.Keys.What : f.Keys.To.Replace('-', ' ')) + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
                     else if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
+                    if (TypeOf(f.Of.To) is ResourceType its && Records(its).FirstOrDefault(o => o.Key == e.node.Text) is ResourceRecord stands && Fits(f.Of, stands) && !Like(f.Of, e.step, stands)) say(one, f.Of.Fits);
                 }
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
             }
             else if (f.Kind == "ref" && !There(r, f, value.Text, value.Kind == JsonKind.Number)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + (f.What != "" ? f.What : string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ')) + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + (f.In == "" ? "" : " in " + r.Node[f.In]?.Text) + ".");
+            else if (f.Another && value.Text == r.Key) say(at, "This can't be the " + r.Type.Label.ToLowerInvariant() + " itself.");
             else if (f.Where.Count > 0 && !f.Other.Contains(value.Text) && TypeOf(f.To) is ResourceType to && !Records(to).Any(o => o.Key == value.Text && Within(r, f, o) && Fits(f, o))) say(at, f.Fits);
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }

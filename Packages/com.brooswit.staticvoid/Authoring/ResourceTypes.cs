@@ -82,6 +82,10 @@ namespace StaticVoid.Authoring
         /// Of a reference: only to one that has one of these in each of these fields, and what to say of any other.
         public readonly Dictionary<string, string[]> Where = new Dictionary<string, string[]>();
         public string Fits = "";
+        /// Of a reference that something goes by another record of its kind to: what the two have the same of, and what both have or neither.
+        public string[] Same = { }, Has = { };
+        /// A reference that can't be to the record it is in.
+        public bool Another;
         public string WhenKey;
         public string[] WhenValues = { };
         /// What a new record has here at first, by what it has in another field of its own.
@@ -98,6 +102,7 @@ namespace StaticVoid.Authoring
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
+            f.Another = Yes(n, "another"); if (n["like"] != null) { f.Same = Texts(n["like"]["same"]); f.Has = Texts(n["like"]["has"]); }
             f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]); f.AsMany = Text(n, "asMany"); f.Named = Yes(n, "named"); f.OtherNumber = n["other"] != null && n["other"].Members.Exists(m => m.Value.Kind == JsonKind.Number);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }

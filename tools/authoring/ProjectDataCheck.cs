@@ -31,11 +31,13 @@ static class ProjectDataCheck
         {
             // Those of one kind, or of a few in a game with these items and sounds.
             var all = new JsonText(File.ReadAllText(cases));
+            if (all.Root["alike"] != null) { Looks(File.ReadAllText(args[1]), all); continue; }
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
             if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); Plans(File.ReadAllText(args[1])); }
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-structure") Scopes(File.ReadAllText(args[1]), all);
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-tileset") TownTiles(File.ReadAllText(args[1]), all);
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-wall-pattern") WallPatterns(File.ReadAllText(args[1]), all);
+            if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town") Towns(File.ReadAllText(args[1]), all);
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -246,7 +248,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -412,7 +414,56 @@ static class ProjectDataCheck
         while (p.CanUndo != null) p.Undo();
         Same(p.TextOf("t"), was, "all taken back");
     }
+    // Which tiles a town's own look can have for which: what is offered, and what is told of any other. test.cjs holds the engine to the same.
+    static void Looks(string description, JsonText cases)
+    {
+        const string world = "{\"format\": 1, \"towns\": {\"towns\": [{\"name\": \"ember\", \"paint\": {}}]}}";
+        var p = new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"i\"},{\"document\":\"world\",\"file\":\"t\"}],\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}",
+            f => f == "t" ? world : "{\"format\": 2, \"definitions\": " + cases.Raw(cases.Root["tiles"]) + "}");
+        var of = p.TypeOf("town").Fields.Single(f => f.Key == "paint").Of;
+        foreach (var group in cases.Root["alike"].Members.Select(m => m.Value.Members.Select(o => o.Value.Text).ToList()))
+            foreach (string one in group)
+            {
+                Same(string.Join(" ", p.Choices(p.Find("town", "ember"), of, p.TypeOf("tile"), one).Select(r => r.Key)), string.Join(" ", group), "tiles for " + one);
+                foreach (var other in p.Records(p.TypeOf("tile")))
+                {
+                    p.Set(p.Find("town", "ember"), P("paint", one), other.Key);
+                    That(p.Problems(p.Find("town", "ember")).Any(x => x.Text == of.Fits && x.Path.SequenceEqual(P("paint", one))) != group.Contains(other.Key), one + " as " + other.Key);
+                    p.Undo();
+                }
+            }
+    }
     // What stands along the sides of a tileset's tiles: each by its name in it, and all of it is one map by the words on those sides.
+    static void Towns(string description, JsonText all)
+    {
+        // Tiles that are like 4 but for one thing each, and one that is like it in all but its name.
+        const string tiles = "{\"format\": 2, \"definitions\": [{\"id\": 1}, {\"id\": 2}, {\"id\": 4, \"shape\": \"block\", \"height\": 1, \"rgb\": 1}, {\"id\": 6, \"shape\": \"floor\"}, {\"id\": 7, \"shape\": \"block\", \"height\": 1, \"name\": \"Ash\"}, "
+            + "{\"id\": 8, \"shape\": \"block\", \"height\": 2}, {\"id\": 9, \"shape\": \"block\", \"height\": 1, \"capRgb\": 5}, {\"id\": 10, \"shape\": \"block\", \"height\": 1, \"capRgb\": 6}, {\"id\": 11, \"shape\": \"block\", \"height\": 1, \"ledge\": {\"sides\": [\"n\"], \"base\": 0, \"height\": 0.5}}]}";
+        all = new JsonText(all.Raw(all.Root).Replace(all.Raw(all.Root["beside"]["tiles"]), tiles));
+        var towns = all.Root["kinds"].Members[0].Value["good"];
+        var p = Holding(description, "town", all, all.Root["document"], towns.Members.Select(m => m.Value));
+        string was = p.TextOf("t");
+        var type = p.TypeOf("town");
+        Func<string, FieldType> field = key => type.Fields.Single(f => f.Key == key);
+        Func<string> wrong = () => string.Join("; ", p.Problems().Where(x => x.Record.File == "t").Select(x => x.Record.Type.Id + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
+        ResourceRecord ember = p.Find("town", "ember"), tide = p.Find("town", "tide");
+        Func<string, string> like = sign => string.Join(" ", p.Choices(ember, field("paint").Of, p.TypeOf("tile"), sign).Select(r => r.Key));
+        Same(string.Join(", ", new[] { "4", "6", "9", "11", "1", "77" }.Select(like)), "4 7, 6, 9 10, 11, , ", "what each tile can look like");
+        Same(string.Join(" ", p.Choices(ember, field("enemies").Of, type).Select(r => r.Key)), "tide", "at war with any but itself");
+        p.Set(ember, P("paint", "4"), "7");
+        Same(wrong(), "", "one of those");
+        p.Set(p.Find("town", "ember"), P("paint", "4"), "8");
+        Same(wrong().Substring(0, 60), "town ember paint/4: This must have the same shape and height", "and none of the others");
+        p.Undo(); p.Undo();
+        That(p.UsedBy(p.Find("tile", "4")).Any(r => r.Is(ember)) && p.UsedBy(tide).Any(r => r.Is(ember)), "who goes by what");
+        var more = p.Duplicate(ember);
+        Same(wrong() + more.Key + " " + string.Join(" ", p.In(more, p.TypeOf("town-unit")).Select(r => r.Key)), "ember-copy hand ranger", "one more like it, with its own people");
+        p.Set(more, P("name"), "\"dusk\"");
+        That(p.CanMake(type) && p.Duplicate(p.Find("town", "dusk")) != null && !p.CanMake(type), "4 of them, and no more");
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("t"), was, "all taken back");
+    }
+
     static void WallPatterns(string description, JsonText all)
     {
         var walls = all.Root["kinds"].Members[0].Value["good"];
