@@ -19,17 +19,26 @@ const {openProject, ProjectError} = require('./open.cjs')
 
 const server = path.join(__dirname, '../network/world')
 
+// The engine's own files are the same in every check, and turning them into JavaScript takes a good part of one.
+const compiled = new Map()
+/** source as JavaScript. name: the file it is, of which only the newest text is kept. */
+function javascript(name, source) {
+  if (compiled.get(name)?.source !== source) {
+    const ts = require('typescript')
+    compiled.set(name, {source, js: ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText})
+  }
+  return compiled.get(name).js
+}
+
 /** Writes the server for a game into an empty folder: src as a build has it, check as JavaScript. */
 function prepare(out, paths) {
-  const ts = require('typescript')
   const {stage} = require(path.join(server, 'stage.cjs'))
   const {hash} = stage(out, {rules: paths.rules, world: paths.world, catalog: paths.tiles})
   const src = path.join(out, 'src'), js = path.join(out, 'check')
   fs.mkdirSync(js)
   fs.writeFileSync(path.join(js, 'package.json'), '{"type":"commonjs"}\n')
   for (const name of fs.readdirSync(src)) if (name !== 'index.ts')
-    fs.writeFileSync(path.join(js, name.replace(/\.ts$/, '.js')), ts.transpileModule(fs.readFileSync(path.join(src, name), 'utf8'),
-      {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText)
+    fs.writeFileSync(path.join(js, name.replace(/\.ts$/, '.js')), javascript(name, fs.readFileSync(path.join(src, name), 'utf8')))
   return hash
 }
 

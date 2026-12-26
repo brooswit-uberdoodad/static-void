@@ -30,6 +30,8 @@ namespace StaticVoid.Authoring
         readonly IHost host;
         string root = "", failed, said = "";
         bool copy, opening, saving, saidBad;
+        // How long the save that is under way has taken.
+        readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
         string trust;
 
         // What is listed.
@@ -286,6 +288,15 @@ namespace StaticVoid.Authoring
             C.S.Fill(foot, Look.Panel);
             C.S.Fill(new Box(foot.X, foot.Y, foot.W, 1), Look.Line);
             string text = said;
+            if (saving)
+            {
+                // It takes seconds, and longer on a busy computer: that it goes on is to be seen.
+                double time = since.Elapsed.TotalSeconds;
+                float w = Math.Min(160, foot.W / 3);
+                C.S.Fill(new Box(foot.X + (foot.W - w) * (float)(.5 - .5 * Math.Cos(time * 2)), foot.Y, w, 2), Look.Accent);
+                C.Line(foot.In(12, 0), "Saving: the engine checks the whole game with your changes" + (time < 1 ? "" : ", " + (int)time + " s so far") + ". Your files stay as they are until it agrees.", Look.Small, Look.Ink);
+                return;
+            }
             if (text == "") text = copy ? "You're working on a copy. The game it was made from stays as it is." : "This is the game itself, not a copy.";
             C.Line(foot.In(12, 0), text, Look.Small, said != "" && saidBad ? Look.Bad : said != "" ? Look.Good : Look.Dim);
         }

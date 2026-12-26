@@ -69,7 +69,9 @@ sealed class Link : IHost, IDisposable
         later.Enqueue(() => answer(HostMessages.Saved(said)));
     }
     int passes;
-    public void Pass() { if (later.Count > 0 && ++passes % 3 == 0) later.Dequeue()(); }
+    /// Whether what it answers is kept back, as where a check takes long.
+    public bool Slow;
+    public void Pass() { if (!Slow && later.Count > 0 && ++passes % 3 == 0) later.Dequeue()(); }
     public void Dispose() { host.StandardInput.Close(); if (!host.WaitForExit(5000)) host.Kill(); }
 }
 
@@ -251,7 +253,26 @@ static class EditorCheck
         That(p.Sees("Not saved. The rules weren't run.") && data.Changed, "no means no");
         p.Hit(EditorKey.Save);
         Wait(p);
+        link.Slow = true;
         p.Press("Trust them and save");
+        Wait(p);
+        const string under = "Saving: the engine checks the whole game with your changes";
+        // The host here only gives its answer once it has it, so some seconds may have gone by already.
+        That(p.Sees(under + "*") && p.Sees("Saving…"), "it says that it is saving: " + p.All());
+        System.Threading.Thread.Sleep(1050);
+        p.Pass();
+        var sofar = System.Text.RegularExpressions.Regex.Match(p.All(), under + @", (\d+) s so far\. Your files stay as they are until it agrees\.");
+        That(sofar.Success, "and for how long: " + p.All());
+        System.Threading.Thread.Sleep(1050);
+        p.Pass();
+        That(!p.Sees(sofar.Value) && p.Sees(under + "*"), "which goes on: " + p.All());
+        int asked = link.Saves;
+        p.Hit(EditorKey.Save);
+        p.Hit(EditorKey.Undo);
+        Wait(p);
+        That(link.Saves == asked && data.Changed, "nothing else happens until it is done");
+        Picture(p, game, "7-saving");
+        link.Slow = false;
         Wait(p);
         That(p.Sees("Saved *") && p.Sees("No changes"), "it is saved: " + p.All());
         Picture(p, game, "8-saved");
