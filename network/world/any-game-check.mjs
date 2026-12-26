@@ -1,0 +1,75 @@
+// The one world server for every game, for real: puts two games in front of the
+// built bundle, publishes each into a SpacetimeDB of its own the way the desktop
+// app does, and joins each as a player's client would.
+//   node network/world/any-game-check.mjs BUILD OVERLAY
+// BUILD: what `STATIC_VOID_ANY_GAME=1 network/world/build.sh BUILD` made.
+// OVERLAY: what `node tools/build-network-overlay.mjs BUILD OVERLAY` made of it.
+// SPACETIMEDB_283 and STATIC_VOID_SDK_ROOT as for build.sh. It runs the rules
+// of the example game, and needs no Unity and nothing from the network.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import {createRequire} from 'node:module'
+import {fileURLToPath, pathToFileURL} from 'node:url'
+
+const [build, overlay] = process.argv.slice(2).map(p => path.resolve(p))
+const {SPACETIMEDB_283: bin, STATIC_VOID_SDK_ROOT: sdk} = process.env
+if (!build || !overlay || !bin || !sdk) throw Error('Usage: SPACETIMEDB_283=… STATIC_VOID_SDK_ROOT=… node network/world/any-game-check.mjs BUILD OVERLAY')
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), load = createRequire(import.meta.url)
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'any-game-check-'))
+// any-game.cjs finds typescript where its caller does, as in the app.
+const {gameText} = (() => { process.env.NODE_PATH = sdk; load('node:module').Module._initPaths(); return load('./any-game.cjs') })()
+const {openProject} = load(path.join(root, 'project/open.cjs')), {localServer} = load(path.join(root, 'packaging/desktop/app/server.cjs'))
+const client = name => import(pathToFileURL(path.join(overlay, 'network/client', name + '.js')))
+const {DbConnection} = await client('index'), {observeV1} = await client('observeV1')
+const bundle = fs.readFileSync(path.join(build, 'dist/bundle.js'), 'utf8')
+
+const freePort = () => new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => resolve(port)) }) })
+const soon = (what, promise, seconds = 60) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(Error(`${what}: not within ${seconds} s`)), seconds * 1000).unref())])
+
+/** Publishes a game's directory and gives what its first player sees on joining. */
+async function played(name, dir) {
+  const {paths} = openProject(dir), {hash, text} = gameText({rules: fs.readFileSync(paths.rules), world: fs.readFileSync(paths.world), catalog: fs.readFileSync(paths.tiles)})
+  const module = path.join(scratch, name + '.js'), said = []
+  fs.writeFileSync(module, text + bundle)
+  const server = localServer({bin, module, worlds: path.join(scratch, 'worlds'), database: 'a-game', log: (...words) => said.push(words.join(' '))})
+  const port = await freePort()
+  try {
+    await server.start('127.0.0.1', port)
+    let connection
+    try {
+      const frame = await soon('the ground around the player', new Promise((resolve, reject) => {
+        connection = DbConnection.builder().withUri(`ws://127.0.0.1:${port}`).withDatabaseName('a-game')
+          .onConnectError((_, error) => reject(error)).onDisconnect((_, error) => reject(error ?? Error('Disconnected')))
+          .onConnect(async made => {
+            try {
+              await made.reducers.joinRoomV1({roomId: 'alpha', intent: 'host'})
+              observeV1(made, 'alpha', text => resolve(JSON.parse(text)), () => reject(Error('The player was let go')))
+            } catch (error) { reject(error) }
+          }).build()
+      }))
+      return {hash, frame}
+    } finally { connection?.disconnect() }
+  } catch (error) { throw Error(`${name}: ${error.message}\n${said.join('\n')}`, {cause: error}) } finally { await server.stop() }
+}
+
+try {
+  const yard = path.join(root, 'project/examples/pocket-yard'), other = path.join(scratch, 'other yard')
+  fs.cpSync(yard, other, {recursive: true})
+  const change = (file, edit) => { const at = path.join(other, 'data', file), it = JSON.parse(fs.readFileSync(at)); edit(it); fs.writeFileSync(at, JSON.stringify(it, null, 2)) }
+  change('world.json', world => { world.seeds = [23, 29]; world.terrain.amplitude = 5 })
+  change('tiles.json', tiles => { tiles.definitions[0].rgb = 0x123456 })
+  const [a, b] = await Promise.all([played('pocket-yard', yard), played('other-yard', other)])
+  for (const {hash, frame} of [a, b]) {
+    assert.equal(frame.chunks.length, 9)
+    // The player refuses ground that was made of other tiles than it has.
+    for (const chunk of frame.chunks) assert.equal(chunk.catalog, hash)
+  }
+  assert.notEqual(a.hash, b.hash)
+  const ground = ({frame}) => JSON.stringify(frame.chunks.map(({catalog, seed, roomId, ...rest}) => rest).sort((p, q) => p.cx - q.cx || p.cz - q.cz))
+  assert.notEqual(ground(a), ground(b))
+  console.log('PASS one server build plays two games, each on its own ground and tiles')
+} finally { fs.rmSync(scratch, {recursive: true, force: true}) }
+process.exit()

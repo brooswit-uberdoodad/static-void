@@ -1,0 +1,46 @@
+# Builds the world server that is one for every game, as network/world/build.sh
+# does with STATIC_VOID_ANY_GAME=1, and plays two games on it. It has no
+# secrets, deploys nothing and publishes only to servers on its own machine.
+name: One world server for every game
+on:
+  pull_request:
+    paths: ["network/**", "project/**", "packaging/desktop/app/server.cjs", "tools/build-network-overlay.mjs", ".github/workflows/any-game.yml"]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: "any-game-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SPACETIMEDB_283: ${{ github.workspace }}/../spacetime
+      STATIC_VOID_SDK_ROOT: ${{ github.workspace }}/network/world/node_modules
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: {node-version: 22}
+      - name: Tools of the build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which bwrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm ci --ignore-scripts --prefix network/world
+          mkdir "$SPACETIMEDB_283"
+          curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/spacetime.tgz" \
+            https://github.com/clockworklabs/SpacetimeDB/releases/download/v2.8.3/spacetime-x86_64-unknown-linux-gnu.tar.gz
+          # build.sh checks what is in it.
+          tar xzf "$RUNNER_TEMP/spacetime.tgz" -C "$SPACETIMEDB_283" spacetimedb-cli spacetimedb-standalone
+      - name: The same declarations and data as a game's own build
+        run: NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/any-game.test.cjs
+      - name: Build it once
+        run: STATIC_VOID_ANY_GAME=1 network/world/build.sh "$RUNNER_TEMP/any"
+      - name: Pocket Yard's own build has the same client
+        run: |
+          yard=$GITHUB_WORKSPACE/project/examples/pocket-yard
+          STATIC_VOID_RULES=$yard/rules.ts STATIC_VOID_WORLD=$yard/data/world.json STATIC_VOID_CATALOG=$yard/data/tiles.json network/world/build.sh "$RUNNER_TEMP/own"
+          diff -r "$RUNNER_TEMP/any/client" "$RUNNER_TEMP/own/client"
+      - name: Play two games on it
+        run: |
+          node tools/build-network-overlay.mjs "$RUNNER_TEMP/any" "$RUNNER_TEMP/overlay"
+          node network/world/any-game-check.mjs "$RUNNER_TEMP/any" "$RUNNER_TEMP/overlay"
