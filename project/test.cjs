@@ -20,6 +20,7 @@ const {copyProject, readDocument, saveProject} = require('./save.cjs')
 const {games} = require('./games.cjs')
 const {host, KEY} = require('./host.cjs')
 const {playable} = require('./play.cjs')
+const {snapshot} = require('./snapshot.cjs')
 const {pretend, digest} = require('../tools/authoring/pretend.cjs')
 const registry = require('./resource-types.json')
 
@@ -864,6 +865,10 @@ function plays(dir) {
   assert.deepEqual(JSON.parse(fs.readFileSync(at('module.js'))), [trust, digest(project.paths.world), hash])
   const listing = JSON.parse(fs.readFileSync(at('web/project/game.json')))
   assert.equal(listing.format, 1)
+  // Every list of playtest goals there is, by whatever name.
+  const lists = project.documents.filter(d => d.document === 'goals').map(d => d.file)
+  assert.deepEqual(listing.goals, lists.length ? lists.map((_, i) => `goals-${i + 1}.json`) : undefined)
+  lists.forEach((file, i) => assert.equal(digest(at('web/project/' + listing.goals[i])), digest(path.join(project.root, file))))
   for (const kind of ['tiles', 'characters', 'items']) {
     const its = project.documents.find(d => d.document === kind)
     assert.equal(listing[kind], its && kind + '.json')
@@ -880,6 +885,29 @@ function plays(dir) {
   assert.deepEqual(fs.readdirSync(folder).sort(), ['app', 'copy', 'player', 'spacetime'])
 }
 test('an edited copy is made playable, with its own tiles in the page and the server', () => plays(copy()))
+
+test('an edited goal is in what is played, and that is another game than before', () => {
+  const list = {format: 1, milestone: 'a', version: 1, goals: [{id: 'door', title: 'Open a door', kind: 'event', event: 'door', mine: [1]}]}, files = ['data/any name.json', 'data/zz.json']
+  const project = openProject(copy(d => {
+    files.forEach((f, i) => fs.writeFileSync(path.join(d, f), JSON.stringify({...list, milestone: 'a' + i}, null, 1)))
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(...files) })
+  }))
+  const taken = () => {
+    const folder = fs.mkdtempSync(path.join(scratch, 'taken ')), read = name => fs.readFileSync(path.join(folder, 'project', name), 'utf8')
+    snapshot(openProject(project.root), folder)
+    const {version, ...listing} = JSON.parse(read('game.json'))
+    assert.deepEqual(listing, {format: 1, tiles: 'tiles.json', goals: ['goals-1.json', 'goals-2.json']})
+    assert.deepEqual(listing.goals.map(read), files.map(f => fs.readFileSync(path.join(project.root, f), 'utf8')))
+    return {version, second: JSON.parse(read('goals-2.json'))}
+  }
+  const old = taken()
+  assert.equal(taken().version, old.version)
+  const was = readDocument(project, files[1]), text = was.replace('"event": "door",', '"event": "door", "count": 2,')
+  assert.deepEqual(saveProject(project, [{file: files[1], was, text}], {trust: rulesOf(project).hash}).problems ?? [], [])
+  const now = taken()
+  assert.notEqual(now.version, old.version)
+  assert.deepEqual(now.second.goals, [{...list.goals[0], count: 2}])
+})
 
 test('what is not made playable says why, and leaves nothing', () => {
   const dir = copy(), folder = fs.mkdtempSync(path.join(scratch, 'play ')), seen = [], pretence = pretend(folder, seen), out = path.join(folder, 'app')
@@ -903,7 +931,9 @@ test('what is not made playable says why, and leaves nothing', () => {
   const twice = openProject(dir)
   twice.documents.push({document: 'items', file: 'data/tiles.json'}, {document: 'items', file: 'data/world.json'})
   assert.match(playable(twice, {...pretence, out, trust: rulesOf(twice).hash}).left[0], /^items: data\/tiles\.json, data\/world\.json/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'web/project/game.json'))), {format: 1, tiles: 'tiles.json'})
+  const {version, ...listing} = JSON.parse(fs.readFileSync(path.join(out, 'web/project/game.json')))
+  assert.match(version, /^[0-9a-f]{12}$/)
+  assert.deepEqual(listing, {format: 1, tiles: 'tiles.json'})
 
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'play.cjs'), ...args], {encoding: 'utf8', env: {...process.env, SPACETIMEDB_283: pretence.spacetime}})
   for (const args of [[], [dir], [dir, '--player', 'x'], [dir, '--player', 'x', '--out'], [dir, '--player', 'x', '--out', 'y', 'z']]) assert.equal(run(...args).status, 2)

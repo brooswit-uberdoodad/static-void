@@ -28,8 +28,8 @@ const build = path.join(scratch, 'unity/out')
 fs.mkdirSync(path.join(build, 'Build'), {recursive: true})
 for (const f of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(build, 'Build', f), 'the ' + f)
 /** The player, as tools/assemble-browser.mjs leaves it. */
-const web = path.join(scratch, 'web')
-for (const [f, text] of [['index.html', '<script>window.StaticVoidNetworkReady = 1</script>'], ['Build/out.wasm', 'the player'], ['TemplateData/StaticVoidNetwork/network/client/index.js', 'the client']]) {
+const web = path.join(scratch, 'web'), unity = more => `<head><title>It</title></head><body><div id="unity-container"><canvas id="unity-canvas"></canvas></div>${more}</body>`
+for (const [f, text] of [['index.html', unity('<script>window.StaticVoidNetworkReady = 1</script>')], ['Build/out.wasm', 'the player'], ['TemplateData/StaticVoidNetwork/network/client/index.js', 'the client']]) {
   fs.mkdirSync(path.dirname(path.join(web, 'game', f)), {recursive: true})
   fs.writeFileSync(path.join(web, 'game', f), text)
 }
@@ -214,7 +214,10 @@ async function plays(win, dir, health = 3) {
   assert.match(at.search, /^\?online=host&server=127\.0\.0\.1:\d+&database=game$/)
   assert.match(await (await own(win, 'index.html')).text(), /StaticVoidNetworkReady/)
   assert.equal(await (await own(win, 'project/tiles.json')).text(), tiles.toString())
-  assert.equal((await (await own(win, 'project/game.json')).json()).tiles, 'tiles.json')
+  const listing = await (await own(win, 'project/game.json')).json(), goals = path.join(dir, 'data/goals.json')
+  assert.equal(listing.tiles, 'tiles.json')
+  assert.deepEqual(listing.goals, fs.existsSync(goals) ? ['goals-1.json'] : undefined)
+  if (listing.goals) assert.equal(await (await own(win, 'project/goals-1.json')).text(), fs.readFileSync(goals, 'utf8'))
   assert.deepEqual(await (await fetch(`http://${server}/game`)).json(), {hash: createHash('sha256').update(tiles).digest('hex'), health})
   // Its own server, and nothing else: not even the editor's files.
   assert.deepEqual([`ws://${server}/v1`, win.link, 'http://127.0.0.1:1/', 'https://example.com/'].map(url => win.webContents.passes(url)), [true, false, false, false])
@@ -227,7 +230,13 @@ const over = async server => { for (let i = 0; ; i++) { try { await fetch(`http:
 const rules = (dir, change) => { const f = path.join(dir, 'rules.ts'); fs.writeFileSync(f, change(fs.readFileSync(f, 'utf8'))) }
 
 test('Load in the start screen: it asks before the rules run, plays the game as it is, and goes back', simulated, async () => {
-  const dir = game(), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
+  const list = {format: 1, milestone: 'a', version: 1, goals: [{id: 'door', title: 'Open a door', kind: 'event', event: 'door'}]}
+  const goals = (d, count) => fs.writeFileSync(path.join(d, 'data/goals.json'), JSON.stringify({...list, goals: [{...list.goals[0], count}]}))
+  const dir = game(d => {
+    goals(d)
+    const file = path.join(d, 'static-void.json'), manifest = JSON.parse(fs.readFileSync(file))
+    fs.writeFileSync(file, JSON.stringify({...manifest, authored: [...manifest.authored, 'data/goals.json']}))
+  }), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
   const no = await ask(win, 'POST', '/load', {path: dir})
   assert.equal(no.status, 409)
   assert.match(no.body.problem, /Pocket Yard isn’t played, because that runs its rules \(rules\.ts\)/)
@@ -255,6 +264,8 @@ test('Load in the start screen: it asks before the rules run, plays the game as 
   assert.deepEqual([e.trusted.length, print(dir)], [2, before])
   key(win, 'F5', {shift: true})
   await linked(win)
+  // A goal that was edited since is in what is played next.
+  goals(dir, 2)
   rules(dir, text => text.replace(/initialPlayerHealth\s*=\s*\d+/, 'initialPlayerHealth = 7'))
   assert.deepEqual((await ask(win, 'POST', '/load', {path: dir})).body, {})
   server = await plays(win, dir, 7)
@@ -336,6 +347,48 @@ test('from the editor and back: unsaved changes are asked about, and what is sav
   await linked(win)
   assert.deepEqual((await ask(win, 'GET', '/game')).body, {none: true})
   await gone(e)
+})
+
+test('telemetry: off nobody hears of it, and local times both the editor and what is played, for this one address', simulated, async () => {
+  const c = require('../../telemetry/collector.cjs').collector({versions: ['1.4.2']}), to = `http://127.0.0.1:${await c.listen(0)}/v1/metrics`, dir = game()
+  /** Edits, plays and closes; what the player's page was let do. */
+  const session = async () => {
+    const e = await started([dir, '--edit'], electron({trusts: [0, 1]})), win = e.windows[0]
+    await edited(win, dir)
+    key(win, 'F5')
+    await shows(win, /wait/)
+    await linked(win)
+    assert.equal((await ask(win, 'GET', '/game')).body.project.root, dir)
+    key(win, 'F5')
+    await shows(win, player)
+    const {preload, additionalArguments} = win.options.webPreferences, policy = (await own(win, 'index.html')).headers.get('Content-Security-Policy')
+    const seen = {preload, given: additionalArguments, policy: policy.includes(to), passes: win.webContents.passes(to), other: win.webContents.passes(to + '?a')}
+    await plays(win, dir)
+    key(win, 'F5', {shift: true})
+    await linked(win)
+    assert.equal(win.webContents.passes(to), false, 'the editor has its own')
+    win.close()
+    return seen
+  }
+  try {
+    process.env.STATIC_VOID_TELEMETRY_ENDPOINT = to
+    assert.deepEqual(await session(), {preload: undefined, given: undefined, policy: false, passes: false, other: false})
+    await new Promise(r => setTimeout(r, 1500))
+    assert.equal(c.about().batches, 0)
+    process.env.STATIC_VOID_TELEMETRY = 'local'
+    fs.cpSync(yard, dir, {recursive: true})
+    const seen = await session()
+    assert.deepEqual([path.basename(seen.preload), seen.policy, seen.passes, seen.other], ['preload.cjs', true, true, false])
+    assert(fs.existsSync(seen.preload))
+    assert.equal(JSON.parse(decodeURIComponent(seen.given[0].split('=')[1])).endpoint, to)
+    for (let i = 0; !c.about().batches; i++) { assert(i < 60, 'nothing came'); await new Promise(r => setTimeout(r, 50)) }
+    await c.turn()
+    const about = c.about(), [{groups}] = about.windows, count = Object.fromEntries(groups[0].series.map(s => [s.name, s.count]))
+    assert.deepEqual([about.batches, groups.length, groups[0].surface], [1, 1, 'editor'])
+    // The user's no to the first F5 is no preview.
+    assert.deepEqual([count['sv.editor.mount'], count['sv.editor.save'], count['sv.editor.preview']], [1, 2, 1])
+    for (const word of ['yard', 'my game', 'tiles', path.basename(scratch)]) assert(!JSON.stringify(about).toLowerCase().includes(word.toLowerCase()), word)
+  } finally { delete process.env.STATIC_VOID_TELEMETRY; delete process.env.STATIC_VOID_TELEMETRY_ENDPOINT; await c.close() }
 })
 
 test('a world plays in one window at a time', simulated, async () => {
@@ -528,13 +581,24 @@ test('what is packaged: all of it named, with the server\'s own typescript, and 
   assert.throws(() => layOut(other, {...all, build: scratch}), /Missing .*out\.wasm/)
   // A player or a server that is one game's own would play that, whatever is opened.
   assert.throws(() => layOut(other, {...all, web: scratch}), /isn't what tools\/assemble-browser\.mjs made/)
-  const taken = path.join(scratch, 'web of a game'), its = path.join(scratch, 'server of a game')
+  // The page is Unity's own, and only its size is changed.
+  const its = fs.readFileSync(path.join(web, 'game/index.html'), 'utf8'), page = fs.readFileSync(path.join(installed, 'player/index.html'), 'utf8')
+  assert.equal(page.replace(/<style>[^]*?<\/style>\n/, ''), its)
+  assert.match(page, /#unity-canvas \{[^}]*width: 100% !important; height: 100% !important/)
+  const strange = path.join(scratch, 'web with another page')
+  fs.cpSync(web, strange, {recursive: true})
+  for (const change of [t => t.replace('id="unity-canvas"', ''), t => t.replace('</head>', ''), t => t + '</head>']) {
+    fs.writeFileSync(path.join(strange, 'game/index.html'), change(its))
+    assert.throws(() => layOut(other, {...all, web: strange}), /isn't the one that Unity makes/)
+  }
+  assert(!fs.existsSync(other))
+  const taken = path.join(scratch, 'web of a game'), strict = path.join(scratch, 'server of a game')
   fs.cpSync(web, taken, {recursive: true})
   fs.mkdirSync(path.join(taken, 'game/project'))
   assert.throws(() => layOut(other, {...all, web: taken}), /has a game in it/)
-  fs.mkdirSync(path.join(its, 'dist'), {recursive: true})
-  fs.writeFileSync(path.join(its, 'dist/bundle.js'), 'a game')
-  assert.throws(() => layOut(other, {...all, server: its}), /isn't the world server for any game/)
+  fs.mkdirSync(path.join(strict, 'dist'), {recursive: true})
+  fs.writeFileSync(path.join(strict, 'dist/bundle.js'), 'a game')
+  assert.throws(() => layOut(other, {...all, server: strict}), /isn't the world server for any game/)
   assert(!fs.existsSync(other))
   assert(!fs.existsSync(path.join(installed, 'project/test.cjs')))
 })

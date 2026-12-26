@@ -12,7 +12,10 @@ const path = require('node:path')
 /** Runs in the player's page, with nothing of what is here. */
 async function play() {
   window.played = {}
-  const say = more => { Object.assign(window.played, more); document.body.innerText = 'In place of the player:\n' + JSON.stringify(window.played, null, 2) }
+  // Over the page, which stays: its canvas is measured.
+  const over = document.body.appendChild(document.createElement('pre'))
+  over.style.cssText = 'position: fixed; left: 20px; top: 20px; margin: 0; color: #fff'
+  const say = more => { Object.assign(window.played, more); over.textContent = 'In place of the player:\n' + JSON.stringify(window.played, null, 2) }
   try {
     await window.StaticVoidNetworkReady
     const asked = new URLSearchParams(location.search), me = 'stand-in', bridge = window.StaticVoidSpacetimeBridge
@@ -33,8 +36,16 @@ function standIns(out) {
   const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(out, file)), {recursive: true}); fs.writeFileSync(path.join(out, file), text) }
   put('editor/Build/out.loader.js', 'var createUnityInstance = async () => ({})\n')
   put('player/index.html', `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>In place of the player</title></head><body>
+<html lang="en-us"><head><meta charset="utf-8"><title>In place of the player</title>
+<style>#unity-container { position: absolute } #unity-container.unity-desktop { left: 50%; top: 50%; transform: translate(-50%, -50%) }</style>
+</head><body>
+<div id="unity-container" class="unity-desktop">
+  <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+  <div id="unity-footer">Its buttons</div>
+</div>
 <script>
+  document.querySelector("#unity-canvas").style.width = "960px";
+  document.querySelector("#unity-canvas").style.height = "600px";
   var script = document.createElement("script");
   script.src = "Build/out.loader.js";
   document.body.appendChild(script);

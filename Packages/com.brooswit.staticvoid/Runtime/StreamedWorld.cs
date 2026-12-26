@@ -249,6 +249,7 @@ namespace StaticVoid
 
         public void ApplyWindow(string json)
         {
+            long began = Probes.Begin();
             // Missing position fields must not silently select the origin.
             var frame = new Frame { x = int.MinValue, z = int.MinValue };
             try { JsonUtility.FromJsonOverwrite(json,frame); }
@@ -270,6 +271,8 @@ namespace StaticVoid
             }
             ShowTowns();
             while (recut.Count > 0) CutNext();
+            Probes.End(Probe.WorldWindow, began);
+            Probes.Finish(Probe.NetFirstWindow);
             Positioned?.Invoke(frame.x,frame.z);
             WindowApplied?.Invoke(new WorldWindow { RoomId = frame.roomId, X = frame.x, Z = frame.z, Seed = seed, Chunks = frame.chunks });
         }
@@ -278,6 +281,7 @@ namespace StaticVoid
         // the trees that have been felled (StreamedTowns.cs).
         void Place(ChunkData chunk)
         {
+            long began = Probes.Begin();
             var key = new Vector2Int(chunk.cx,chunk.cz);
             sent.Add(key,chunk);
             chunk = Cleared(chunk);
@@ -335,6 +339,7 @@ namespace StaticVoid
             walls.Add(key,wall);
             towers.Add(key,Columns(chunk));
             Stumps(chunk,tile.transform);
+            Probes.End(Probe.WorldChunk, began);
             Placed?.Invoke(chunk,tile.transform,definitions);
         }
 
@@ -566,6 +571,7 @@ namespace StaticVoid
             foreach (var k in recut) { key = k; break; }
             recut.Remove(key);
             if (!cache.TryGetValue(key, out var owned) || !owned.tile) return;
+            long began = Probes.Begin();
             var ground = heights[key];
             var cut = GroundCut.Of(Size, (x, z) =>
             {
@@ -628,6 +634,7 @@ namespace StaticVoid
             owned.tile.GetComponent<MeshFilter>().sharedMesh = drawn ? drawn : owned.mesh;
             Uncut(key);
             if (drawn) cuts.Add(key, drawn);
+            Probes.End(Probe.WorldGround, began);
         }
 
         void Uncut(Vector2Int key)

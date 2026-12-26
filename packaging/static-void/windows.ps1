@@ -4,6 +4,7 @@
 #   -Do pick -Text FOLDER    in the folder window: types it and presses Select Folder
 #   -Do press -Text NAME     presses a button of the message that is up, and says what that says
 #   -Do key -Text KEYS       presses keys in the one window that the app has, as SendKeys writes them
+#   -Do size -Text W,H       makes the one window that the app has that wide and high, its frame included
 #   -Do close                closes the one window that the app has, as its X does
 #   -Do shoot -Text FILE     a picture of the screen
 param([Parameter(Mandatory)][int]$App, [Parameter(Mandatory)][string]$Do, [string]$Text, [int]$Seconds = 20)
@@ -13,7 +14,8 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.For
 Add-Type -Namespace StaticVoid -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessage(System.IntPtr window, uint message, System.IntPtr w, string text);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
-[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr window, int x, int y, int width, int height, bool paint);'
 $auto = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
 
@@ -82,6 +84,10 @@ switch ($Do) {
       [void][StaticVoid.Native]::SetForegroundWindow($handle)
     } 'window of the app in front')
     [System.Windows.Forms.SendKeys]::SendWait($Text)
+  }
+  'size' {
+    $width, $height = $Text -split ',' | ForEach-Object { [int]$_ }
+    if (-not [StaticVoid.Native]::MoveWindow([IntPtr](Find-Window).Current.NativeWindowHandle, 10, 10, $width, $height, $true)) { throw "The window can't be made $Text" }
   }
   'close' {
     $window = Find-Window

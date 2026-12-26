@@ -8,6 +8,7 @@ const {fork} = require('node:child_process')
 const {begin, besides} = require('./begin.cjs')
 const {gamePage} = require('./address.cjs')
 const {SCHEME, page, reaches} = require('./pages.cjs')
+const {forPage} = require('./telemetry.cjs')
 
 const WAIT = 'staticvoid://app/wait.html'
 
@@ -23,13 +24,18 @@ function start({app, BrowserWindow, Menu, dialog, protocol}) {
   // One app, with as many windows as wanted: a second start is one more window.
   if (!app.requestSingleInstanceLock(first)) return app.quit()
   let windows = 0
+  // Off unless whoever starts the app asks for it (telemetry/README.md). files.cjs has the editor's part.
+  const telemetry = forPage()
+  if (telemetry.refused && telemetry.refused !== 'off') console.warn(`Telemetry stays off: ${telemetry.refused}.`)
   const goes = new Map() // by window: what the menu does there
 
   /** how: as begin.cjs has it. Without, the start screen asks. */
   function open(how = {}) {
     const win = new BrowserWindow({width: 1400, height: 900, minWidth: 900, minHeight: 600, title: 'Static Void', backgroundColor: '#17191c',
       // A session of its own that is never written down: the key to its game is in its address.
-      webPreferences: {partition: 'window-' + ++windows, sandbox: true, contextIsolation: true, nodeIntegration: false}})
+      webPreferences: {partition: 'window-' + ++windows, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        // It hands the player's page the settings of telemetry, and no other page anything.
+        ...telemetry.to && {preload: path.join(__dirname, 'preload.cjs'), additionalArguments: ['--static-void-telemetry=' + encodeURIComponent(telemetry.text)]}}})
     const contents = win.webContents
     let link, closed = false
     let playing // {port, database, folder} while it plays a game, of which the page may reach the server
@@ -40,12 +46,12 @@ function start({app, BrowserWindow, Menu, dialog, protocol}) {
     contents.session.setPermissionRequestHandler((_contents, permission, answer) => answer(playing !== undefined && permission === 'pointerLock'))
     contents.session.webRequest.onBeforeRequest({urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']}, ({url}, answer) => {
       let ok = false
-      try { ok = playing ? reaches(url, `127.0.0.1:${playing.port}`) : link !== undefined && new URL(url).origin === new URL(link).origin } catch {}
+      try { ok = playing ? reaches(url, `127.0.0.1:${playing.port}`, telemetry.to) : link !== undefined && new URL(url).origin === new URL(link).origin } catch {}
       answer({cancel: !ok})
     })
     contents.session.protocol.handle('staticvoid', request => page(request,
       file => file === 'wait.html' ? __dirname : !playing ? undefined : file.startsWith('project/') ? playing.folder : path.join(__dirname, 'player'),
-      playing && `127.0.0.1:${playing.port}`))
+      playing && `127.0.0.1:${playing.port}`, playing && telemetry.to))
     // The page says that it has changes that aren't saved (project/app/page.js).
     contents.on('will-prevent-unload', event => {
       const go = dialog.showMessageBoxSync(win, {type: 'warning', message: 'Some changes aren’t saved.', detail: stays ? 'They are lost if you leave the editor.' : 'They are lost if you close the window.',

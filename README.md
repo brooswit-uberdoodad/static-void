@@ -44,7 +44,8 @@ milestone as data (`Resources/PlaytestGoals.json`) and add `PlaytestGoals` to
 its scene. The panel is opt-in (press G or the Goals button, then Start
 tracking). Goals of kind `event` are ticked only by events the engine or game
 raises for things that really happened; goals of kind `observation` are the
-tester's own explicit answer, with an optional note. Progress is kept on that
+tester's own explicit answer, with an optional note. `PlaytestGoals.Install`
+takes several lists too, which the tester then picks from. Progress is kept on that
 device for that build and list, and the tester copies or downloads a report
 with the build, milestone, seeds seen and each goal's result and evidence.
 Nothing is sent anywhere and no player identity is recorded. The runner never
@@ -58,6 +59,10 @@ games raise their own with
 `PlaytestEvents.Raise`. A sample list is in
 [Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
 and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
+
+**Performance telemetry.** Off by default. Whoever runs a game or the editor
+can turn on numbers about frames, streaming, joins, server ticks and loading,
+kept by a small collector on the same computer. See [telemetry](telemetry/README.md).
 
 **Rigged voxel characters.** A game can draw other players, its creature and
 the local player's first-person arms as rigged voxel characters instead of

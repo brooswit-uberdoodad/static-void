@@ -149,6 +149,7 @@ namespace StaticVoid
 
         void Build(string key)
         {
+            long began = Probes.Begin();
             var sent = waiting[key].built;
             var shape = Shape(waiting[key]);
             waiting.Remove(key);
@@ -174,6 +175,7 @@ namespace StaticVoid
             Cut(drawn, true);
             Renderer(tile, mesh, land);
             tiles.Add(key, drawn);
+            Probes.End(Probe.WorldFarMesh, began);
         }
 
         static readonly List<Vector3> corners = new List<Vector3>();

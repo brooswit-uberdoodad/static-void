@@ -20,6 +20,8 @@ namespace UnityEngine
     {
         public string name = "";
         internal bool gone;
+        public static void DontDestroyOnLoad(Object o) { }
+        public static T FindAnyObjectByType<T>() where T : Component => GameObject.All.Where(o => o.activeInHierarchy).SelectMany(o => o.parts).OfType<T>().FirstOrDefault();
         static readonly List<Object> leaving = new List<Object>();
         public static implicit operator bool(Object o) => !ReferenceEquals(o, null) && !o.gone;
         public static bool operator ==(Object a, Object b) => (bool)a == (bool)b && (!(bool)a || ReferenceEquals(a, b));
@@ -46,6 +48,9 @@ namespace UnityEngine
                 return;
             }
         }
+        bool awake;
+        /// Its object is there and active: from then on it is awake.
+        internal void Wake() { if (!awake) { awake = true; Tell("Awake"); } if ((this as Behaviour)?.enabled != false) Tell("OnEnable"); }
         internal override void Go() { if (gameObject.activeInHierarchy) Tell("OnDisable"); Tell("OnDestroy"); base.Go(); gameObject.parts.Remove(this); }
     }
     public class Behaviour : Component { public bool enabled = true; public bool isActiveAndEnabled => enabled && gameObject.activeInHierarchy; }
@@ -89,7 +94,7 @@ namespace UnityEngine
         public GameObject(string name = "") { this.name = name; transform = new Transform { gameObject = this }; All.Add(this); }
         /// While a component is made, Unity allows it little.
         internal static bool Making;
-        public T AddComponent<T>() where T : Component, new() { Making = true; T c; try { c = new T { gameObject = this, name = name }; } finally { Making = false; } parts.Add(c); c.Tell("Awake"); return c; }
+        public T AddComponent<T>() where T : Component, new() { Making = true; T c; try { c = new T { gameObject = this, name = name }; } finally { Making = false; } parts.Add(c); if (activeInHierarchy) c.Wake(); return c; }
         public T GetComponent<T>() where T : Component => parts.OfType<T>().FirstOrDefault();
         IEnumerable<GameObject> Under() => new[] { this }.Concat(transform.children.SelectMany(c => c.gameObject.Under()));
         public T[] GetComponentsInChildren<T>() where T : Component => Under().Where(o => o.activeInHierarchy).SelectMany(o => o.parts.OfType<T>()).ToArray();
@@ -98,7 +103,7 @@ namespace UnityEngine
             if (activeSelf == on) return;
             var were = Under().Where(o => o.activeInHierarchy).ToList();
             activeSelf = on;
-            foreach (var o in on ? Under().Where(o => o.activeInHierarchy).ToList() : were) foreach (var c in o.parts.ToArray()) c.Tell(on ? "OnEnable" : "OnDisable");
+            foreach (var o in on ? Under().Where(o => o.activeInHierarchy).ToList() : were) foreach (var c in o.parts.ToArray()) if (on) c.Wake(); else c.Tell("OnDisable");
         }
         internal override void Go()
         {
@@ -123,7 +128,7 @@ namespace UnityEngine
     {
         public static bool isPlaying = true, runInBackground;
         public static RuntimePlatform platform = RuntimePlatform.LinuxPlayer;
-        public static string absoluteURL = "";
+        public static string absoluteURL = "", version = "1", buildGUID = "", persistentDataPath = Path.GetTempPath();
     }
     public static class Debug
     {
@@ -132,6 +137,14 @@ namespace UnityEngine
         public static void LogWarning(object o) => Said.Add("" + o);
         public static void LogError(object o) => Said.Add("" + o);
         public static void LogException(Exception e) => Said.Add("" + e);
+    }
+    public sealed class SerializeField : Attribute { }
+    public static class PlayerPrefs
+    {
+        internal static readonly Dictionary<string, string> Kept = new Dictionary<string, string>();
+        public static string GetString(string key, string other) => Kept.TryGetValue(key, out var had) ? had : other;
+        public static void SetString(string key, string text) => Kept[key] = text;
+        public static void Save() { }
     }
     public static class Resources { public static T Load<T>(string path) where T : Object => new[] { "editor/App", "player/Player" }.Any(p => File.Exists("Packages/com.brooswit.staticvoid." + p + "/Resources/" + path + ".mat")) ? new Material { name = path } as T : null; }
     public sealed class TextAsset : Object
@@ -146,7 +159,10 @@ namespace UnityEngine
     {
         public static T FromJson<T>(string json) where T : new() { object o = new T(); Into(o, Read(json)); return (T)o; }
         public static void FromJsonOverwrite(string json, object o) => Into(o, Read(json));
-        public static string ToJson(object o) => throw new NotSupportedException("nothing is written as JSON here");
+        public static string ToJson(object o) => o == null ? "\"\"" : o is string s ? JsonText.Quote(s) : o is bool b ? (b ? "true" : "false")
+            : o.GetType().IsPrimitive ? Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture)
+            : o is IEnumerable all ? "[" + string.Join(",", all.Cast<object>().Select(ToJson)) + "]"
+            : "{" + string.Join(",", o.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public).Select(f => JsonText.Quote(f.Name) + ":" + ToJson(f.GetValue(o)))) + "}";
         static JsonNode Read(string json) { try { return new JsonText(json).Root; } catch (FormatException e) { throw new ArgumentException(e.Message); } }
         static void Into(object o, JsonNode from)
         {
@@ -175,6 +191,7 @@ namespace UnityEngine
                 return list;
             }
             object o = Activator.CreateInstance(t);
+            if (o is IList any) { foreach (object one in (Array)Of(t.GetGenericArguments()[0].MakeArrayType(), n)) any.Add(one); return any; }
             Into(o, n);
             return o;
         }
@@ -402,7 +419,7 @@ namespace UnityEngine
     // ---- the immediate GUI
 
     public enum EventType { MouseDown, MouseUp, MouseMove, MouseDrag, KeyDown, KeyUp, ScrollWheel, Repaint, Layout, Ignore, Used }
-    public enum KeyCode { None, Return, KeypadEnter, Escape, Tab, UpArrow, DownArrow, PageUp, PageDown, F, S, Y, Z, A }
+    public enum KeyCode { None, Return, KeypadEnter, Escape, Tab, UpArrow, DownArrow, PageUp, PageDown, F, G, S, Y, Z, A }
     public sealed class Event
     {
         public static Event current;
@@ -435,6 +452,7 @@ namespace UnityEngine
     public sealed class GUIStyle
     {
         public GUIStyle() { if (GameObject.Making) throw new Exception("a style made with a component, before its Awake"); }
+        public GUIStyle(GUIStyle from) : this() { font = from.font; }
         public Font font;
         public bool richText = true, wordWrap;
         public TextClipping clipping;
@@ -447,7 +465,7 @@ namespace UnityEngine
         public float CalcHeight(GUIContent c, float width) { Ready(); return GUI.At.Tall(c.text, fontSize, width); }
         internal void Check() => Ready();
     }
-    public sealed class GUISkin : Object { public Font font = new Font(); }
+    public sealed class GUISkin : Object { public Font font = new Font(); public readonly GUIStyle button = new GUIStyle(), box = new GUIStyle(); }
     /// Who the window is for (AppCheck.cs, PlayCheck.cs), in dots.
     public interface IDraws
     {
@@ -470,12 +488,23 @@ namespace UnityEngine
         static string next = "", named = "";
         internal static bool All;
         public static GUISkin skin { get { if (At == null) throw new Exception("GUI.skin outside of OnGUI"); return own; } }
+        /// The button that is pressed in this pass, by how its words begin.
+        internal static string Press;
+        public static bool Button(Rect at, string text)
+        {
+            if (Shown) At.Label("\n[" + text + "]");
+            if (Press == null || Event.current.type != EventType.MouseUp || !text.StartsWith(Press, StringComparison.Ordinal)) return false;
+            Press = null;
+            Event.current.Use();
+            return true;
+        }
         internal static void Pass(IDraws at, Event e, Action draw)
         {
             At = at; Event.current = e; next = named = "";
             from.Clear(); from.Push(Vector2.zero);
             try { draw(); if (from.Count != 1) throw new Exception("GUI.EndClip wasn't called"); }
             finally { At = null; Event.current = null; }
+            if (GUILayout.Within != 0) throw new Exception("a group wasn't ended");
         }
         static Rect In(Rect r) => new Rect(r.x + from.Peek().x, r.y + from.Peek().y, r.width, r.height);
         static bool Shown => Event.current.type == EventType.Repaint;
@@ -517,10 +546,28 @@ namespace UnityEngine
             return text;
         }
     }
+    public sealed class GUILayoutOption { }
+    /// In Unity's own look, one under the other. Where anything lies isn't worked out.
+    public static class GUILayout
+    {
+        internal static int Within;
+        public static GUILayoutOption Width(float width) => null;
+        public static void BeginArea(Rect at, GUIStyle style) => Within++;
+        public static void EndArea() => Within--;
+        public static void BeginHorizontal() => Within++;
+        public static void EndHorizontal() => Within--;
+        public static Vector2 BeginScrollView(Vector2 at) { Within++; return at; }
+        public static void EndScrollView() => Within--;
+        public static void Label(string text) => GUI.Label(default(Rect), "\n" + text);
+        public static bool Button(string text, params GUILayoutOption[] how) => GUI.Button(default(Rect), text);
+        public static bool Button(string text, GUIStyle style) => GUI.Button(default(Rect), text);
+        public static string TextField(string text, int most) => text;
+    }
     public sealed class TextEditor { public void SelectAll() { GUI.All = true; } }
     public static class GUIUtility
     {
         public static int keyboardControl;
+        public static string systemCopyBuffer = "";
         static readonly TextEditor editor = new TextEditor();
         public static object GetStateObject(Type t, int control) { if (control == 0) throw new Exception("no field has the keys"); return editor; }
     }
