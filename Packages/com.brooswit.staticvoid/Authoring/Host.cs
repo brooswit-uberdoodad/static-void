@@ -47,6 +47,8 @@ namespace StaticVoid.Authoring
         public bool Loads;
         /// Why the game that this was started with isn't open, or "".
         public string Problem = "";
+        /// The folder that it was started with, and that nobody has opened yet, or "".
+        public string At = "";
     }
 
     /// A folder on the way to a game, and what is in it.
@@ -109,7 +111,7 @@ namespace StaticVoid.Authoring
             var d = new JsonText(json).Root;
             return new KnownGames
             {
-                Picks = FieldType.Yes(d, "picks"), Loads = FieldType.Yes(d, "loads"), Problem = FieldType.Text(d, "started"),
+                Picks = FieldType.Yes(d, "picks"), Loads = FieldType.Yes(d, "loads"), Problem = FieldType.Text(d, "started"), At = FieldType.Text(d, "at"),
                 Recent = d["recents"].Members.Select(m => new RecentGame
                 {
                     Path = FieldType.Text(m.Value, "path"), Name = FieldType.Text(m.Value, "name"), Copy = FieldType.Yes(m.Value, "copy"), Days = Number(m.Value["days"]),

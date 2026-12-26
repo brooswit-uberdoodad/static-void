@@ -34,7 +34,7 @@ layOut(installed, {build, typescript, version})
 delete process.env.NODE_PATH
 require('node:module').Module._initPaths()
 process.env.STATIC_VOID_HOME = path.join(scratch, 'home of mine')
-const {start, directoryIn, plain} = require(path.join(installed, 'windows.cjs'))
+const {start, plain} = require(path.join(installed, 'windows.cjs')), {begin, besides, FILE} = require(path.join(installed, 'begin.cjs'))
 
 let made = 0
 /** A game in a folder with spaces. */
@@ -48,10 +48,10 @@ const print = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
   .map(f => path.relative(dir, f) + ' ' + createHash('sha256').update(fs.readFileSync(f)).digest('hex')).join('\n')
 
 /** Electron as far as the app uses it, with a user who gives these answers. */
-function electron({first = true, picks = [], closes = []} = {}) {
+function electron({first = true, picks = [], closes = [], beside = installed} = {}) {
   const e = {windows: [], said: [], asked: [], quits: 0, menu: null}
   apps.push(e)
-  const app = Object.assign(new EventEmitter(), {isPackaged: true, whenReady: async () => {}, quit: () => { e.quits++ }, requestSingleInstanceLock: data => { e.lock = data; return first }})
+  const app = Object.assign(new EventEmitter(), {isPackaged: true, getPath: name => { assert.equal(name, 'exe'); return path.join(beside, 'Static Void') }, whenReady: async () => {}, quit: () => { e.quits++ }, requestSingleInstanceLock: data => { e.lock = data; return first }})
   class BrowserWindow extends EventEmitter {
     constructor(options) {
       super()
@@ -141,29 +141,126 @@ test('started alone: a folder from the computer\'s own window, a copy of it chan
 
 test('started with a directory: that game, or why not', async () => {
   const dir = game()
-  let e = await started([dir])
+  let e = await started([dir, '--edit'])
   assert.equal((await ask(e.windows[0], 'GET', '/game')).body.project.root, dir)
+  assert(!('at' in (await ask(e.windows[0], 'GET', '/recents')).body))
   await gone(e)
-  e = await started([dir + ' that moved'])
+  const before = print(dir)
+  e = await started([dir, '--edit-copy'])
+  const {project, copy} = (await ask(e.windows[0], 'GET', '/game')).body
+  assert.deepEqual([copy, project.root.startsWith(process.env.STATIC_VOID_HOME)], [true, true])
+  await edited(e.windows[0], project.root)
+  assert.equal(print(dir), before)
+  await gone(e)
+  e = await started([dir + ' that moved', '--edit'])
   assert.deepEqual((await ask(e.windows[0], 'GET', '/game')).body, {none: true})
-  assert.match((await ask(e.windows[0], 'GET', '/recents')).body.started, /no folder at .*that moved/)
+  const {started: why, at} = (await ask(e.windows[0], 'GET', '/recents')).body
+  assert.match(why, /no folder at .*that moved/)
+  assert.equal(at, undefined, 'or it would say so twice')
   await gone(e)
   assert.deepEqual(e.said, [])
+  // Without what to do with it the start screen asks that, and with loading it says that it can't yet.
+  for (const [args, says] of [[[dir], undefined], [['--load', dir], /can’t load games yet/]]) {
+    e = await started(args)
+    assert.deepEqual((await ask(e.windows[0], 'GET', '/game')).body, {none: true})
+    const {at, started: why} = (await ask(e.windows[0], 'GET', '/recents')).body
+    assert.equal(at, dir)
+    if (says) assert.match(why, says); else assert.equal(why, undefined)
+    assert.equal((await ask(e.windows[0], 'POST', '/open', {path: dir})).status, 200)
+    assert.deepEqual(Object.keys((await ask(e.windows[0], 'GET', '/recents')).body).sort(), ['loads', 'picks', 'recents'], 'it is over once a game is open')
+    await gone(e)
+  }
 })
 
 test('a file with Windows line ends keeps them', async () => {
   const dir = game(d => { const f = path.join(d, 'data/tiles.json'); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replaceAll('\n', '\r\n')) })
-  const e = await started([dir])
+  const e = await started([dir, '--edit'])
   await edited(e.windows[0], dir)
   const text = fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8')
   assert.equal(text.split('\r\n').length, text.split('\n').length)
   await gone(e)
 })
 
+/** A folder with the program in it, and a file beside that if there is one. */
+const handedOut = file => {
+  const dir = path.join(scratch, `handed out ${++made}`)
+  fs.mkdirSync(dir)
+  if (file !== undefined) fs.writeFileSync(path.join(dir, FILE), typeof file === 'string' ? file : JSON.stringify(file))
+  return dir
+}
+
+test('a file beside the program: its game is opened, wherever the program is started from', async () => {
+  const dir = handedOut({directory: 'games/pocket yard', mode: 'edit'}), inside = path.join(dir, 'games/pocket yard')
+  fs.cpSync(yard, inside, {recursive: true})
+  const roots = []
+  for (const [args, beside] of [[[], dir], [[inside, '--edit'], installed], [['--edit', inside], dir]]) {
+    const e = await started(args, electron({beside}))
+    roots.push((await ask(e.windows[0], 'GET', '/game')).body.project.root)
+    await gone(e)
+  }
+  // By the start screen it is the same.
+  const e = await started([], electron({picks: [inside]})), {path: picked} = (await ask(e.windows[0], 'POST', '/pick', {})).body
+  roots.push((await ask(e.windows[0], 'POST', '/open', {path: picked, copy: false})).body.project.root)
+  await gone(e)
+  assert.deepEqual(roots, [inside, inside, inside, inside])
+
+  // Both are moved elsewhere together. Then the game alone goes.
+  const moved = path.join(scratch, 'moved away')
+  fs.renameSync(dir, moved)
+  const there = await started([], electron({beside: moved}))
+  assert.equal((await ask(there.windows[0], 'GET', '/game')).body.project.root, path.join(moved, 'games/pocket yard'))
+  await gone(there)
+  fs.renameSync(path.join(moved, 'games'), path.join(moved, 'other'))
+  const lost = await started([], electron({beside: moved}))
+  assert.match((await ask(lost.windows[0], 'GET', '/recents')).body.started, /no folder at .*moved away.games.pocket yard/)
+  await gone(lost)
+})
+
+test('what the command line says goes before the file, and what is wrong with the file is said', () => {
+  const at = (file, ...args) => { const beside = handedOut(file); return [begin(args, {beside, from: '/work', platform: 'linux'}), beside] }
+  const both = {directory: '../my game', mode: 'load'}
+  let [how, beside] = at(both)
+  assert.deepEqual(how, {directory: path.join(beside, '../my game'), mode: 'load'})
+  ;[how, beside] = at(both, '--edit')
+  assert.deepEqual(how, {directory: path.join(beside, '../my game'), mode: 'edit'})
+  assert.deepEqual(at(both, 'other')[0], {directory: '/work/other', mode: 'load'})
+  assert.deepEqual(at(both, 'other', '--edit-copy')[0], {directory: '/work/other', mode: 'edit-copy'})
+  assert.deepEqual(at({directory: '/games/one'})[0], {directory: '/games/one'})
+  assert.deepEqual(at({})[0], {})
+  assert.deepEqual(at('\uFEFF{"directory": "/one", "mode": "edit"}')[0], {directory: '/one', mode: 'edit'})
+  assert.match(at({mode: 'edit'})[0].problem, /which game/)
+  assert.match(at(undefined, '--load')[0].problem, /which game/)
+  for (const [wrong, words] of [
+    ['{"directory": "C:\\My Games\\yard"}', /isn't JSON\. A \\ in a path is written as \\\\ there/], ['{', /isn't JSON\.$/], ['[]', /has to be \{/], ['null', /has to be \{/],
+    [{folder: 'x'}, /"folder", which means nothing there/], [{directory: 5}, /"directory" in .* path of a folder/], [{directory: ' '}, /path of a folder/],
+    [{...both, mode: 'play'}, /"mode" in .* "load", "edit" or "edit-copy"/], [{...both, mode: null}, /"mode" in/]]) {
+    const {problem, ...rest} = at(wrong)[0]
+    assert.match(problem, words)
+    assert.deepEqual(rest, {}, 'nothing is guessed from the rest of it')
+    // A command line that says it all needs no file; one that says some of it is not lost.
+    assert.deepEqual(at(wrong, '/one', '--edit')[0], {directory: '/one', mode: 'edit'})
+    assert.deepEqual([at(wrong, '/one')[0].directory, at(wrong, '/one')[0].problem], ['/one', problem])
+  }
+  const odd = handedOut()
+  fs.mkdirSync(path.join(odd, FILE))
+  assert.match(begin([], {beside: odd}).problem, /can't be read/)
+})
+
+test('where the program is, and paths as Windows has them', () => {
+  assert.equal(besides('C:\\My Apps\\Static Void\\Static Void.exe', 'win32'), 'C:\\My Apps\\Static Void')
+  assert.equal(besides('/opt/static void/Static Void', 'linux'), '/opt/static void')
+  assert.equal(besides('/Applications/Static Void.app/Contents/MacOS/Static Void', 'darwin'), '/Applications')
+  const beside = handedOut({directory: 'games/pocket yard', mode: 'edit'}), {directory} = begin([], {beside, platform: 'win32'})
+  assert(directory.endsWith('\\games\\pocket yard'), directory)
+})
+
 test('the directory on a command line', () => {
-  const win = (...args) => directoryIn(args, 'C:\\work', 'win32'), unix = (...args) => directoryIn(args, '/work', 'linux')
+  const beside = handedOut(), read = (args, from, platform) => begin(args, {beside, from, platform}).directory
+  const win = (...args) => read(args, 'C:\\work', 'win32'), unix = (...args) => read(args, '/work', 'linux')
   assert.equal(win('C:\\My Games\\pocket yard'), 'C:\\My Games\\pocket yard')
   assert.equal(win('C:\\My Games\\pocket yard"'), 'C:\\My Games\\pocket yard')
+  // As Windows hands on: "C:\My Games\pocket yard\" --edit
+  assert.deepEqual(begin(['C:\\My Games\\pocket yard" --edit'], {beside, from: 'C:\\work', platform: 'win32'}), {directory: 'C:\\My Games\\pocket yard', mode: 'edit'})
   assert.equal(win('--no-sandbox', 'pocket yard'), 'C:\\work\\pocket yard')
   assert.equal(unix('--no-sandbox', '../a b/'), '/a b')
   for (const f of [win, unix]) for (const none of [[], [''], ['--flag']]) assert.equal(f(...none), undefined)
@@ -171,9 +268,9 @@ test('the directory on a command line', () => {
 
 test('a second start is one more window of the first, with a game of its own', async () => {
   const one = game(), two = game(), other = electron({first: false})
-  await started([two], other, 0)
-  assert.deepEqual([other.lock, other.quits, other.windows.length], [{directory: two}, 1, 0])
-  const e = await started([one])
+  await started([two, '--edit'], other, 0)
+  assert.deepEqual([other.lock, other.quits, other.windows.length], [{directory: two, mode: 'edit'}, 1, 0])
+  const e = await started([one, '--edit'])
   e.app.emit('second-instance', {}, [], '/', other.lock)
   await linked(e.windows[1])
   assert(e.windows[1].focused)

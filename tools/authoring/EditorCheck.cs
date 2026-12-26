@@ -107,6 +107,7 @@ static class EditorCheck
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
         using (var link = new Link(home, "tools/authoring/picks.cjs", root)) Picking(link, game, root);
+        using (var link = new Link(home, "tools/authoring/picks.cjs", root, "only")) Placed(link, game, root);
         That(ugly.Count == 0, "how it looks:\n" + string.Join("\n", ugly));
         var now = Files(root);
         That(original.Count == now.Count && original.All(f => now[f.Key] == f.Value), "the game itself was changed");
@@ -497,6 +498,19 @@ static class EditorCheck
             That(p.Sees("Load") && p.Sees("Edit") && p.Sees("Opened lately"), "at " + size.w);
             Picture(p, game, "a-" + size.w);
         }
+    }
+    /// Started with a game's folder, and not with what to do with it.
+    static void Placed(Link link, string game, string root)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        Wait(p); Wait(p); Wait(p);
+        That(e.Data == null && p.Sees("Work on a copy") && p.Sees("*" + Path.GetFileName(root)) && !p.Sees("Looking…"), "that game is in place, and not open: " + p.All());
+        Picture(p, game, "a-placed");
+        p.Press("Edit"); Wait(p);
+        That(e.Data != null && p.Sees("You're working on a copy.*"), "a copy of it is open: " + p.All());
+        p.Press("Games"); Wait(p); Wait(p);
+        That(p.Sees("Copy in *") && p.Sees("Goes on with this copy.*"), "after that it is the one opened last: " + p.All());
     }
     /// As in a desktop app: with the computer's own window to pick a folder in, and started with a game that isn't there.
     static void Picking(Link link, string game, string root)

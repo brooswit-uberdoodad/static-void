@@ -49,7 +49,14 @@ namespace StaticVoid.Authoring
             this.backTo = backTo;
             this.opened = opened;
             this.back = back;
-            host.Recents(k => { Listed(k); if (recents.Count > 0 && path == "") Choose(recents[0]); else if (recents.Count == 0 && !picks) Browse(); }, p => recentsProblem = p);
+            host.Recents(k =>
+            {
+                Listed(k);
+                if (path != "") return;
+                if (k.At != "") See(k.At);
+                else if (recents.Count > 0) Choose(recents[0]);
+                else if (!picks) Browse();
+            }, p => recentsProblem = p);
         }
 
         void Listed(KnownGames all)
