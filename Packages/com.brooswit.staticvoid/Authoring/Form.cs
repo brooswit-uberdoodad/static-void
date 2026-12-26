@@ -58,7 +58,7 @@ namespace StaticVoid.Authoring
             var row = new FormRow { Path = path, Field = f, Label = label, Value = value, Locked = project.Locked(record, path) };
             if (value == null || !value.Holds) row.To = project.RefersTo(record, path, out row.Others);
             row.Problem = problems.FirstOrDefault(p => p.Path.SequenceEqual(path))?.Text;
-            if (row.Locked == null && value != null && optional) row.Stays = Untouched.Within(f, value);
+            if (row.Locked == null && value != null && optional) row.Stays = Untouched.Within(f, value) ?? project.Lasts(record, path);
             row.CanRemove = row.Locked == null && value != null && optional && row.Stays == null;
             if (value == null) return row;
             if (f.Kind == "signs" && value.Kind == JsonKind.Object)

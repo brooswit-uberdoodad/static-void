@@ -243,13 +243,20 @@ namespace StaticVoid.Authoring
             }
             y += 30;
             if (row.Problem != null) y += C.Words(x, y, w, row.Problem, Look.Small, Look.Bad) + 4;
+            var owed = row.Field.Past != "" ? Data.Owes(Record, row.Path) : null;
+            if (owed != null)
+            {
+                string put = "Add it as it was to \"" + Data.LabelOf(Record, owed.Value.path) + "\"";
+                if (Chip("owed " + id, new Box(x, y + 2, Math.Min(w, C.S.Wide(put, Look.Small) + 24), 24), put, false)) { C.Leave(); Try(() => Data.Pay(Record, row.Path)); return y + 34; }
+                y += 34;
+            }
             if (row.Locked != null && row.Locked != above) y += C.Words(x, y, w, row.Locked, Look.Small, Look.Note) + 4;
-            if (row.Stays != null && !shut) y += C.Words(x, y, w, row.Stays, Look.Small, Look.Note) + 4;
+            if (row.Stays != null && row.Stays != above && !shut) y += C.Words(x, y, w, row.Stays, Look.Small, Look.Note) + 4;
             if (row.Field.Help != "") y += C.Words(x, y, w, row.Field.Help, Look.Small, Look.Dim) + 4;
             if (shut) return y;
             float from = y;
             if (row.Field.Kind == "records") y = Those(row, x + 16, y, w - 16);
-            y = Rows(row.Rows, x + 16, y, w - 16, row.Locked ?? above);
+            y = Rows(row.Rows, x + 16, y, w - 16, row.Locked ?? row.Stays ?? above);
             // One that may as well be nothing, as a sign for an empty cell.
             if (row.Field.Nothing && row.Locked == null && row.Stays == null && Untouched.First(row.Field, row.Value) == null)
             {
@@ -308,7 +315,7 @@ namespace StaticVoid.Authoring
         }
         // The entries after one that is gone have other numbers now.
         void Gone(string[] path) { string list = Id(path.Take(path.Length - 1).ToArray()) + "/"; open.RemoveWhere(o => o.StartsWith(list, StringComparison.Ordinal)); picked = null; }
-        string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + (r.Field.Kind == "choice" ? r.Field.Say(r.Value.Text) : r.Value.Text)));
+        string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Field.Said.ContainsKey(r.Value.Text) && r.Field.Key == "" ? r.Field.Say(r.Value.Text) : r.Label.ToLowerInvariant() + " " + (r.Field.Kind == "choice" ? r.Field.Say(r.Value.Text) : r.Value.Text)));
         // What an entry looks like where that is up to the record it names.
         int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
         ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds || row.Field.Split != "" ? null : Data.Choices(Record, row.Field, row.To, row.Path.Last()).FirstOrDefault(r => ProjectData.Calls(row.Field, r).Contains(row.Value.Text));

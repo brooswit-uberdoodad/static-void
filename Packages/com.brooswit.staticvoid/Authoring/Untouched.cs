@@ -106,6 +106,42 @@ namespace StaticVoid.Authoring
             if (at != null && at.Length > 0) all.Add((path.Concat(at).ToArray(), Stays));
         }
 
+        /// What saved games go by that a change from what was saved would lose:
+        /// lists whose entries go by their places (kept), and what has to be the
+        /// last in another list before it can be anything else (past).
+        public static List<(string[] path, string text)> Lost(FieldType f, JsonNode before, JsonNode after)
+        {
+            var all = new List<(string[], string)>();
+            Lost(f, before, after, new string[0], all);
+            return all;
+        }
+        static void Lost(FieldType f, JsonNode a, JsonNode b, string[] path, List<(string[], string)> all)
+        {
+            if (a == null || Same(a, b)) return;
+            if (f.Kept != "" && List(f, a) && List(f, b))
+            {
+                for (int i = 0; i < a.Members.Count; i++)
+                    if (i >= b.Members.Count) { all.Add((path, f.Kept)); return; }
+                    else if (!Same(As(f, a.Members[i].Value), As(f, b.Members[i].Value))) { all.Add((path.Append(Step(i)).ToArray(), f.Kept)); return; }
+            }
+            else if (f.Kind == "record" && Record(f, a) && Record(f, b))
+                foreach (var x in f.Fields)
+                {
+                    var own = path.Append(x.Key).ToArray();
+                    if (x.Past != "" && a[x.Key] != null && !Same(a[x.Key], b[x.Key]))
+                    {
+                        var had = b[x.Past];
+                        if (had == null || had.Kind != JsonKind.Array || had.Members.Count == 0 || !Same(had.Members[had.Members.Count - 1].Value, a[x.Key])) all.Add((own, x.PastSays));
+                    }
+                    Lost(x, a[x.Key], b[x.Key], own, all);
+                }
+            else if (Lasting(f, a) is FieldType stays) all.Add((path, stays == f ? f.Kept : "This has to stay, as \"" + stays.Label + "\" in it has to."));
+        }
+        static JsonNode As(FieldType f, JsonNode v) => f.KeptBy != "" && v.Kind == JsonKind.Object ? v[f.KeptBy] : v;
+        // The first in a value that has to stay, for one that is taken out whole.
+        static FieldType Lasting(FieldType f, JsonNode v) => f.Kept != "" && List(f, v) && v.Members.Count > 0 ? f
+            : f?.Kind == "record" && Record(f, v) ? f.Fields.Select(x => Lasting(x, v[x.Key])).FirstOrDefault(x => x != null) : null;
+
         sealed class Entry { public JsonNode Node; public int I; public string All, Hidden, Plain; }
         static void Entries(FieldType f, JsonNode a, JsonNode b, string[] path, List<(string[], string)> all)
         {

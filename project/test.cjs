@@ -355,7 +355,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town', 'town-building', 'deposit', 'town-structure', 'town-block', 'tileset', 'tileset-tile', 'town-tileset', 'town-tile', 'town-wall-pattern', 'town-link']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town-rules', 'town', 'town-building', 'deposit', 'town-structure', 'town-block', 'tileset', 'tileset-tile', 'town-tileset', 'town-tile', 'town-wall-pattern', 'town-link']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -539,14 +539,15 @@ test('what players see of items is saved only if the game would show it as it is
 /** What a world has at the place of a kind, set to something else. */
 const placed = (world, type, value) => {
   const all = structuredClone(world)
-  if (type.shape === 'record') { for (const k of type.keys) delete all[k]; return {...all, ...value} }
+  if (type.shape === 'record') { const own = type.at.reduce((at, k) => at[k], all); for (const k of type.keys) delete own[k]; Object.assign(own, value); return all }
   type.at.slice(0, -1).reduce((at, k) => at[k] ??= {}, all)[type.at.at(-1)] = value
   return all
 }
 
-test('what a world is made of is saved only if the server could make it', () => {
+// What a world is made of is saved only if the server could make it.
+const makes = (...names) => () => {
   const file = 'data/world.json'
-  for (const {kind, good, bad, fine = [], in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json'), require('./cases/folk.json'), require('./cases/plans.json'), require('./cases/town-tiles.json'), require('./cases/wall-patterns.json'), require('./cases/towns.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
+  for (const {kind, good, bad, fine = [], in: home, document, beside} of names.map(n => require(`./cases/${n}.json`)).flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
     const type = registry.types.find(t => t.id === kind), of = {...type, at: type.at.map(k => k === '*' ? home : k)}, covered = new Set(), one = type.shape === 'record'
     // As the file has them: its one record, each by its name, or in a row.
     const whole = records => placed(document, of, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
@@ -554,7 +555,7 @@ test('what a world is made of is saved only if the server could make it', () => 
       fs.writeFileSync(path.join(d, file), JSON.stringify(whole(good), null, 1) + '\n')
       fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(beside.items))
       fs.appendFileSync(path.join(d, 'rules.ts'), "export const equipmentSlots: string[] = [], backpackSize = 4, items = {ram: {hand: 'two', worth: 1}};\n")
-      edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(beside.tiles.definitions.at(-1)) })
+      edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(...beside.tiles.definitions.slice(5)) })
     })), before = print(p.root), was = readDocument(p, file), trust = rulesOf(p).hash
     const now = data => saveProject(p, [{file, was, text: JSON.stringify(data, null, 1) + '\n'}], {trust})
     for (const c of bad) {
@@ -569,7 +570,7 @@ test('what a world is made of is saved only if the server could make it', () => 
     }
     for (const f of type.fields.filter(f => f.fixed)) {
       covered.add(f.key)
-      const other = whole(good); delete other[f.key]
+      const other = whole(good); delete type.at.reduce((v, k) => v[k], other)[f.key]
       assert.deepEqual(now(other).problems.map(x => [x.path, x.text]), [[[f.key], f.fixed]])
       assert.equal(print(p.root), before)
     }
@@ -577,7 +578,7 @@ test('what a world is made of is saved only if the server could make it', () => 
     // What else is in the record that these are in stays, as nothing can check it.
     if (kind === 'called-unit') {
       const other = whole(good), rum = structuredClone(other)
-      assert.throws(() => now({...other, towns: {...other.towns, workers: 1}}), e => e.code === 'no-validator' && e.message.includes('Town rules data is different'))
+      assert.throws(() => now({...other, camps: [{name: 'dell'}]}), e => e.code === 'no-validator' && e.message.includes('Camp'))
       // Where no items are listed, only the game's rules say which there are, and any name will do.
       rum.towns.towns[0].called[0].equipment = 'rum'
       fs.writeFileSync(path.join(p.root, 'data/items.json'), JSON.stringify({...beside.items, items: []}))
@@ -609,7 +610,11 @@ test('what a world is made of is saved only if the server could make it', () => 
       assert.equal(readDocument(p, file), text)
     }
   }
-})
+}
+test('a world and who lives in it are saved only if the server could make them', makes('world', 'town', 'folk'))
+test('the plans of buildings and what they are made of are saved only if the server could make them', makes('plans', 'town-tiles', 'wall-patterns'))
+test('towns are saved only if the server could make them', makes('towns'))
+test('the rules of towns are saved only if the server could make them', makes('town-rules'))
 
 test('the first of what a file had no place for is saved in one of its own, under a name that will do', () => {
   const file = 'data/world.json', p = openProject(copy()), trust = rulesOf(p).hash, was = readDocument(p, file)

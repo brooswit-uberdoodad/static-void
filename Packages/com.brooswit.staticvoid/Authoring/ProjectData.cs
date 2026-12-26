@@ -51,7 +51,11 @@ namespace StaticVoid.Authoring
     /// writes no files; whoever has the game's directory does (project/open.cjs).
     public sealed class ProjectData
     {
-        sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved; }
+        sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved;
+            JsonText was;
+            /// As it was when it was last saved.
+            public JsonText Was => was != null && was.Text == Saved ? was : was = new JsonText(Saved);
+        }
         sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); /* Was: before it had another name. */ public ResourceRecord Record, Was; }
 
         public string Name { get; }
@@ -244,7 +248,43 @@ namespace StaticVoid.Authoring
         /// path: why the record can't be taken away or another made of it.
         /// By what the game says of its data, as project/ownership.cjs has it:
         /// what it says nothing of can only be looked at.
-        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path);
+        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path) ?? Kept(r, path, false);
+        /// Why a value in a list whose entries go by their places can't be changed,
+        /// or (whole) why what is there can't be taken out, or null: only what
+        /// the game had when it was last saved.
+        string Kept(ResourceRecord r, string[] path, bool whole)
+        {
+            if (r.Type.Fields == null || path == null) return null;
+            for (int i = 1; i < path.Length; i++)
+            {
+                if (!(FieldAt(r.Type, path.Take(i).ToArray()) is FieldType f) || f.Kept == "" || Stood(r, path.Take(i + 1).ToArray()) == null) continue;
+                if (f.KeptBy == "" || (path.Length == i + 1 ? whole : path[i + 1] == f.KeptBy)) return f.Kept;
+            }
+            if (!whole) return null;
+            return Stood(r, path) is JsonNode was && FieldAt(r.Type, path) is FieldType own ? Untouched.Lost(own, was, null).Select(x => x.text).FirstOrDefault() : null;
+        }
+        /// Why something can't be taken out as saved games go by it, or null.
+        public string Lasts(ResourceRecord r, string[] path) => Kept(r, path, true);
+        /// What a record had somewhere when it was last saved. Only one that goes
+        /// by its key is looked for: another is itself wherever it is.
+        JsonNode Stood(ResourceRecord r, string[] path) => r.Type.Shape == "list" ? null : File(r).Was.Root.At(r.Path)?.At(path);
+        /// Where something that was changed still has to go as it was, or null:
+        /// the list, and what to put there.
+        public (string[] path, string raw)? Owes(ResourceRecord r, string[] path)
+        {
+            if (!(FieldAt(r.Type, path) is FieldType f) || f.Past == "" || !Untouched.Lost(r.Type.Body, Stood(r, new string[0]), r.Node).Any(x => x.path.SequenceEqual(path))) return null;
+            return (path.Take(path.Length - 1).Append(f.Past).ToArray(), File(r).Was.Raw(Stood(r, path)));
+        }
+        /// What a field is called.
+        public string LabelOf(ResourceRecord r, string[] path) => FieldAt(r.Type, path)?.Label ?? Words(path);
+        /// Puts it there.
+        public void Pay(ResourceRecord r, string[] path)
+        {
+            var owed = Owes(r, path);
+            if (owed == null) return;
+            if (r.Node.At(owed.Value.path) == null) Set(r, owed.Value.path, "[" + owed.Value.raw + "]");
+            else AddTo(r, owed.Value.path, owed.Value.raw);
+        }
         /// Without a key: why there can't be another record of the kind.
         string Locked(OpenFile file, ResourceType type, string key, string[] path)
         {
@@ -603,7 +643,7 @@ namespace StaticVoid.Authoring
         IEnumerable<ResourceRecord> Named(FieldType keys) => TypeOf(keys.To) is ResourceType to ? Records(to) : new List<ResourceRecord>();
         IEnumerable<string> Names(ResourceRecord from, FieldType keys) => Named(keys).Where(r => from == null || Within(from, keys, r)).SelectMany(r => Calls(keys, r));
         /// What something could go by that isn't there yet, and what to call it.
-        internal IEnumerable<string> KeysLeft(ResourceRecord from, FieldType keys, JsonNode value) => keys.Options.Concat(Names(from, keys)).Distinct().Where(k => k != "" && value?[k] == null);
+        internal IEnumerable<string> KeysLeft(ResourceRecord from, FieldType keys, JsonNode value) => keys.Options.Concat(Names(from, keys)).Distinct().Where(k => k != "" && value?[k] == null && (keys.Where.Count == 0 || Named(keys).Any(o => o.Key == k && Fits(keys, o))));
         /// Two places may well say the same, two rings for one: then each goes by its key too.
         internal string Called(FieldType keys, string key)
         {
@@ -712,6 +752,7 @@ namespace StaticVoid.Authoring
                 if (to != null && !x.Other.Contains(k.key) && !string.IsNullOrEmpty(k.key) && Find(x.To, k.key) == null) say(k.path, "There is no " + to.Label.ToLowerInvariant() + " " + k.key + ".");
             }
             foreach (var rule in Rules) if (rule.Type == r.Type.Id) rule.Look(this, r, say);
+            if (r.Type.Body != null && r.Type.Shape != "list") foreach (var x in Untouched.Lost(r.Type.Body, Stood(r, new string[0]), r.Node)) say(x.path, x.text);
             return all;
         }
         /// Who has a value of the field that no two of a kind should have alike:
@@ -800,7 +841,7 @@ namespace StaticVoid.Authoring
                 foreach (var e in Entries(value))
                 {
                     var one = at.Append(e.step).ToArray();
-                    if (f.Keys != null) { if (!IsKey(r, f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + (f.Keys.What != "" ? f.Keys.What : f.Keys.To.Replace('-', ' ')) + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
+                    if (f.Keys != null) { if (!IsKey(r, f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + (f.Keys.What != "" ? f.Keys.What : f.Keys.To.Replace('-', ' ')) + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); else if (f.Keys.Where.Count > 0 && !Named(f.Keys).Any(o => o.Key == e.step && Fits(f.Keys, o))) say(one, f.Keys.Fits); }
                     else if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
                     if (TypeOf(f.Of.To) is ResourceType its && Records(its).FirstOrDefault(o => o.Key == e.node.Text) is ResourceRecord stands && Fits(f.Of, stands) && !Like(f.Of, e.step, stands)) say(one, f.Of.Fits);

@@ -13,7 +13,7 @@ const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
 const {validators, saves, wrongIn, areLike} = require('./validate.cjs')
-const {untouched, exact, bodyOf} = require('./untouched.cjs')
+const {untouched, lost, exact, bodyOf} = require('./untouched.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
 // What tools make again, and the history, which a copy to try things in has no use for.
@@ -204,7 +204,7 @@ function one(type, old, records, {say, known, whole, missing}) {
     }
     // Or by one to those in it, such as a tile that its stairs go by.
     else if (JSON.stringify(stood.exact) !== JSON.stringify(exact)) for (const p of check(r)) say(key, p.path, p.text, at)
-    if (!same) for (const p of untouched(bodyOf(type), stood?.exact, exact)) say(key, p.path, p.text, at)
+    if (!same) for (const p of [...untouched(bodyOf(type), stood?.exact, exact), ...lost(bodyOf(type), stood?.exact, exact)]) say(key, p.path, p.text, at)
   })
   // Worlds that were saved, the game's own code and data nobody can check may still go by it.
   for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched(bodyOf(type), o.exact, undefined)) say(o.key, p.path, p.text)
