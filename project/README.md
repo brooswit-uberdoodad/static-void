@@ -150,9 +150,15 @@ with `nothing` a `record` may be `null` as well.
 Records can be in others, with a `*` in their `at`: a tileset has its tiles. There
 the field with them is of kind `records`, and they have forms and checks of their
 own. `signs` is for an object with a field for each sign, one character, and `of`
-says what each holds. A list of text that is `drawn` is rows of those signs, as
+says what each holds. With `keys` its fields are named after records instead, those
+of the kind in `to`, or after the `options` there: a set of gear has an item for
+each place that something is worn or held in, and `min` is how many it has at least. A list of text that is `drawn` is rows of those signs, as
 many each way as the field `size` of the record it is in says, by the `signs` in
-another field there. The `view` `drawing` paints them. [RESOURCES.md](RESOURCES.md) is where each stands.
+another field there. The `view` `drawing` paints them.
+
+What several kinds have alike is written once, in `parts` at the top of the file:
+a price, somebody's skills, a set of gear. A `record` then gives the name of one as
+its `fields`, and a list as its `of`. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.

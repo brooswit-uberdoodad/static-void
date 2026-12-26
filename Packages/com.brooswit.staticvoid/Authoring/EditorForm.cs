@@ -437,7 +437,7 @@ namespace StaticVoid.Authoring
             var to = To(row);
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
-            string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? Form.Spoken(row.Value.Text) : row.Value.Text;
+            string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? row.Field.Say(row.Value.Text) : row.Value.Text;
             if (to != null && to.Title == "" && name == to.Key) name = to.Type.Label + " " + name;
             if (row.Locked != null) C.Line(box, name, Look.Text, Look.Dim);
             else if (C.Button("pick " + id, box, name + "  ▼")) { C.Leave(); picked = id; PickRecord(row); }

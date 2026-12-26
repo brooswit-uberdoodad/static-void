@@ -32,7 +32,7 @@ static class ProjectDataCheck
             // Those of one kind, or of a few in a game with these items and sounds.
             var all = new JsonText(File.ReadAllText(cases));
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
-            if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); }
+            if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); }
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -243,7 +243,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -436,7 +436,7 @@ static class ProjectDataCheck
     // Tiles are in their tileset: they have its size and its signs, and their names are their own.
     static void Studies(string description)
     {
-        const string was = "{\n  \"format\": 1,\n  \"towns\": {\"buildings\": {\"hall\": {}}, \"towns\": [\n    {\"name\": \"ember\", \"units\": [{\"creature\": \"hand\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"hand\", \"wolf\"]},\n      {\"name\": \"boots\", \"at\": \"hall\", \"after\": \"march\", \"cost\": {}, \"seconds\": 1, \"units\": [\"wolf\"]}\n    ]},\n    {\"name\": \"tide\", \"units\": [{\"creature\": \"oar\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"oar\"]}\n    ]}\n  ]}\n}\n";
+        const string was = "{\n  \"format\": 1,\n  \"towns\": {\"buildings\": {\"hall\": {}}, \"towns\": [\n    {\"name\": \"ember\", \"units\": [{\"creature\": \"hand\", \"role\": \"worker\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"club\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"hand\", \"wolf\"]},\n      {\"name\": \"boots\", \"at\": \"hall\", \"after\": \"march\", \"cost\": {}, \"seconds\": 1, \"units\": [\"wolf\"]}\n    ]},\n    {\"name\": \"tide\", \"units\": [{\"creature\": \"oar\", \"role\": \"worker\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"club\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"oar\"]}\n    ]}\n  ]}\n}\n";
         Func<string, ProjectData> game = items => new ProjectData("{\"name\":\"Studies\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"items\",\"file\":\"i\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"i\"],\"generated\":[],\"types\":" + Types(description) + "}", f => f == "w" ? was : items);
         Func<ProjectData, string> told = p => string.Join("; ", p.Problems().Where(x => x.Record.File == "w").Select(x => x.Record.HomePath.Last() + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
         Func<ProjectData, string, string, string, ResourceRecord> of = (p, kind, home, key) => p.Records(p.TypeOf(kind)).Single(r => r.HomePath.Last() == home && r.Key == key);
@@ -464,6 +464,48 @@ static class ProjectDataCheck
         That(more.Key == "boots-copy" && more.HomePath.Last() == "0" && told(u) == "", "one more in its town: " + told(u));
         u.Undo();
         Same(u.TextOf("w"), was, "all taken back");
+    }
+    static void Units(string description)
+    {
+        const string was = "{\n  \"format\": 1,\n  \"towns\": {\"buildings\": {\"hall\": {}}, \"towns\": [\n    {\"name\": \"ember\", \"units\": [\n      {\"creature\": \"hand\", \"role\": \"worker\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"club\", \"gear\": [{\"kit0.mainHand\": \"club\", \"head\": \"cap\"}]}\n    ]}\n  ]}\n}\n";
+        const string slots = "{\"equipmentSlots\":[{\"slot\":\"head\",\"label\":\"Helmet\"},{\"slot\":\"feet\",\"column\":1}],\"items\":[{\"id\":\"club\",\"name\":\"Club\"},{\"id\":\"cap\",\"name\":\"Cap\"}]}";
+        Func<string, ProjectData> game = items => new ProjectData("{\"name\":\"Units\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"items\",\"file\":\"i\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"i\"],\"generated\":[],\"types\":" + Types(description) + "}", f => f == "w" ? was : items);
+        var p = game(slots);
+        Func<ProjectData, ResourceRecord> hand = g => g.Records(g.TypeOf("town-unit")).Single();
+        Func<ProjectData, string> told = g => string.Join("; ", g.Problems(hand(g)).Select(x => string.Join("/", x.Path) + ": " + x.Text));
+        Func<FormRow> gear = () => Form.Of(p, hand(p)).Single(r => r.Label == "Comes with");
+        Same(told(p), "", "one set");
+
+        // What it has, by what people call the place, and one row more for each that has nothing.
+        Same(string.Join(", ", gear().Rows.Single().Rows.Select(r => r.Label + (r.Value == null ? "?" : " " + r.Value.Text))), "Main hand club, Helmet cap, Off hand?, feet?", "places");
+        That(!gear().Rows[0].CanAdd && gear().Rows[0].Rows.All(r => r.To?.Id == "item"), "each picked from the items");
+        p.Set(hand(p), P("gear", "0", "feet"), Form.Fresh(p, gear().Rows[0].Rows[3].Field, null, hand(p)));
+        That(told(p) == "" && gear().Rows[0].Rows.Count == 4 && gear().Rows[0].Rows[2].Value.Text == "club", "one more put on");
+        p.Remove(hand(p), P("gear", "0", "head"));
+        Same(string.Join(", ", gear().Rows[0].Rows.Where(r => r.Value == null).Select(r => r.Label)), "Off hand, Helmet", "and one off");
+        p.Undo();
+        Same(string.Join(" ", p.UsedBy(p.Find("equipment-slot", "head")).Select(r => r.Key)) + " " + string.Join(" ", p.UsedBy(p.Find("item", "cap")).Select(r => r.Key)), "hand hand", "a place and an item that are used");
+        Same(Form.Fresh(p, gear().Field, gear().Value, hand(p)), "{\"kit0.mainHand\": \"club\"}", "one more set");
+
+        // Places are the game's, or as the engine writes those that a player can put things in.
+        p.Set(hand(p), P("gear", "0", "tail"), "\"cap\"");
+        Same(told(p), "gear/0/tail: The game has no tail to put this in.", "no such place");
+        p.Undo();
+        p.Set(hand(p), P("gear", "0", "pack:12"), "\"cap\"");
+        Same(told(p), "", "the backpack");
+        p.Undo();
+        p.Set(hand(p), P("gear", "0"), "{}");
+        Same(told(p), "gear/0: There must be at least 1.", "a set of nothing");
+        p.Undo(); p.Undo();
+        Same(p.TextOf("w"), was, "all taken back");
+        var none = game("{\"items\":[]}");
+        none.Set(hand(none), P("gear", "0", "tail"), "\"cap\"");
+        Same(told(none), "", "nothing says which places there are");
+
+        // Somebody new has a town already, and all that anybody needs.
+        var more = p.Duplicate(hand(p));
+        That(more.Key == "hand-copy" && p.Problems(more).Count == 0, "one more of the same");
+        p.Undo();
     }
     static void Buildings(string description)
     {

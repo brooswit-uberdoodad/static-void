@@ -71,13 +71,18 @@ function described(type, record, known, home = record, place) {
       if (over && ![f, over].some(o => wrongIn(o, holder[o.key])) && Math.fround(holder[f.key]) <= Math.fround(holder[over.key])) say(at, `This must be more than "${over.label}", which is ${holder[over.key]}.`)
     }
   }
+  // Whether something can go by a name: one of the few there always are, one as they are written, or a record of the game's, if it has any of those.
+  const isKey = (keys, key) => key !== '' && (keys.options.includes(key) || new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, []))
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
     if (f.kind === 'record' && value) inside(f.fields, value, path)
-    if (f.kind === 'signs') for (const [sign, e] of Object.entries(value)) {
-      if ([...sign].length !== 1) say([...path, sign], 'Each of these goes by one sign, such as a letter.')
-      look(f.of, e, [...path, sign])
+    if (f.kind === 'signs') {
+      for (const [sign, e] of Object.entries(value)) {
+        if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? `The game has no ${sign || 'place without a name'} to put this in.` : 'Each of these goes by one sign, such as a letter.')
+        look(f.of, e, [...path, sign])
+      }
+      if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
     }
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, f.here && place))) say(path, value === '' ? "This can't be empty." : `There is no ${[f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}.`)
     if (f.kind === 'asset' && value) {
@@ -153,10 +158,12 @@ const validators = {
   ridable: described,
   'placed-ridable': described,
   // checkTowns in towns.ts refuses a town that can't live, and every save asks it.
-  // That a unit is called by nobody, a study comes before the one it is after or
-  // changes nothing, and what a town can come by, are the server's to say. It takes
-  // any name for what a called unit holds, and the description only an item of
-  // the game's, where it has any.
+  // Who can be what, that a unit is called by nobody, a study comes before the one
+  // it is after or changes nothing, and what a town can come by, are the server's to
+  // say. It takes any name for what a unit holds or wears, and the description only
+  // an item of the game's, where it has any. Gear in a place where it doesn't go is
+  // for the check of the whole game to say (check.cjs).
+  'town-unit': described,
   'called-unit': described,
   study: described,
   // The server refuses tilesets that it can't build with (building.ts

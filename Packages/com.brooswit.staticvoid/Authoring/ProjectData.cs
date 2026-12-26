@@ -542,6 +542,19 @@ namespace StaticVoid.Authoring
         /// Whether any name will do, as nothing here says which there are.
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
         bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && Unsaid(f) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && (!f.Here || Together(from, r)));
+        /// Whether something can go by this name.
+        bool IsKey(FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || Fits(key, keys.Pattern) || !Named(keys).Any() || Named(keys).Any(r => r.Key == key));
+        IEnumerable<ResourceRecord> Named(FieldType keys) => TypeOf(keys.To) is ResourceType to ? Records(to) : new List<ResourceRecord>();
+        /// What something could go by that isn't there yet, and what to call it.
+        internal IEnumerable<string> KeysLeft(FieldType keys, JsonNode value) => keys.Options.Concat(Named(keys).Select(r => r.Key)).Distinct().Where(k => k != "" && value[k] == null);
+        /// Two places may well say the same, two rings for one: then each goes by its key too.
+        internal string Called(FieldType keys, string key)
+        {
+            if (keys.Said.ContainsKey(key)) return keys.Say(key);
+            var one = Named(keys).FirstOrDefault(r => r.Key == key);
+            if (one == null || one.Title == "") return key;
+            return Named(keys).Any(r => r != one && r.Title == one.Title) ? one.Title + " (" + key + ")" : one.Title;
+        }
         /// What a field says for a record that it refers to.
         internal static string Calls(FieldType f, ResourceRecord r) => f.As == "" ? r.Key : Said(r, f.As) ?? "";
         /// Records that hold this one's key where a key of its kind belongs.
@@ -574,7 +587,10 @@ namespace StaticVoid.Authoring
             else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
             else if ((f.Kind == "list" || f.Kind == "signs") && f.Of != null)
                 foreach (var e in Entries(node))
+                {
+                    if (f.Keys != null) yield return (f.Keys.To, e.step, path.Append(e.step).ToArray(), "", false);
                     foreach (var k in KeysIn(e.node, f.Of, path.Append(e.step).ToArray())) yield return k;
+                }
         }
         static IEnumerable<(string key, string[] path)> Follow(JsonNode node, string[] at, int from, string[] path)
         {
@@ -714,12 +730,16 @@ namespace StaticVoid.Authoring
             if (what != null) { say(at, what); return; }
             if (f.Kind == "record") { if (value.Kind != JsonKind.Null) Look(r, value, f.Fields, at, say); }
             else if (f.Kind == "signs")
+            {
                 foreach (var e in Entries(value))
                 {
                     var one = at.Append(e.step).ToArray();
-                    if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
+                    if (f.Keys != null) { if (!IsKey(f.Keys, e.step)) say(one, "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
+                    else if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
                 }
+                if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
+            }
             else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }

@@ -62,15 +62,18 @@ namespace StaticVoid.Authoring
             if (value == null) return row;
             if (f.Kind == "signs" && value.Kind == JsonKind.Object)
             {
-                row.CanAdd = row.Locked == null && FreeSign(project, record, f, value) != null;
+                row.CanAdd = row.Locked == null && f.Keys == null && FreeSign(project, record, f, value) != null;
                 foreach (var m in value.Members)
                 {
-                    var one = Row(project, record, f.Of, m.Key == " " ? "space" : m.Key, m.Value, path.Append(m.Key).ToArray(), problems, true);
+                    var one = Row(project, record, f.Of, f.Keys != null ? project.Called(f.Keys, m.Key) : m.Key == " " ? "space" : m.Key, m.Value, path.Append(m.Key).ToArray(), problems, true);
                     // Without it, what is drawn with it is nothing at all.
                     int n = one.CanRemove && !(m.Value.Kind == JsonKind.Null && ProjectData.Blank.Contains(m.Key)) ? project.Drawn(record, f.Key, m.Key) : 0;
                     if (n > 0) { one.CanRemove = false; one.Stays = "It is drawn in " + n + (n == 1 ? " tile" : " tiles") + ", so it can't be taken out."; }
                     row.Rows.Add(one);
                 }
+                // One for each place that has nothing yet, as for a field that isn't there.
+                if (f.Keys != null)
+                    foreach (string key in project.KeysLeft(f.Keys, value)) row.Rows.Add(Row(project, record, f.Of, project.Called(f.Keys, key), null, path.Append(key).ToArray(), problems, true));
             }
             // They have forms of their own.
             else if (f.Kind == "records" && value.Kind == JsonKind.Array) row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max);
@@ -195,7 +198,7 @@ namespace StaticVoid.Authoring
                 case "bool": return "true";
                 // Which other record it would be is for whoever makes it to say.
                 case "list": return f.Min >= 1 && f.Of != null && f.Of.Kind != "ref" && Fresh(project, f.Of, null, of) is string one ? "[" + string.Join(", ", Enumerable.Repeat(one, (int)f.Min)) + "]" : "[]";
-                case "signs": return "{}";
+                case "signs": return f.Keys != null && f.Min >= 1 && Fresh(project, f.Of, null, of) is string it ? "{" + JsonText.Quote(f.Keys.Options[0]) + ": " + it + "}" : "{}";
                 case "records": return f.Min >= 1 && project.TypeOf(f.To) is ResourceType its ? "[" + Fresh(project, its.Fields, new Dictionary<string, string> { [its.Key] = JsonText.Quote("new-" + its.Label.ToLowerInvariant().Replace(' ', '-')) }) + "]" : "[]";
                 case "record": return Fresh(project, f.Fields, new Dictionary<string, string>(), of);
                 case "ref":

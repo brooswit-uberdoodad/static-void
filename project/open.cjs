@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-const registry = require('./resource-types.json')
+const described = require('./resource-types.json')
 const {saves} = require('./validate.cjs')
 // The first is for new games. The second is the pin file that games made
 // before it already have, at their root or one folder down.
@@ -14,6 +14,13 @@ const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
 const roles = ['tiles', 'rules', 'world']
 const skipped = new Set(['node_modules', 'library', 'temp', 'obj', 'logs', 'usersettings', 'build', 'builds'])
 const largest = 32 << 20
+/** Fields as they are to be read: a name in place of a record's fields, or of what a list is of, is one of the parts that several kinds share. */
+const whole = f => {
+  const part = (it, make) => typeof it !== 'string' ? it && make(it) : described.parts[it] ? make(described.parts[it]) : fail('bad-types', `There is no part called ${it}.`)
+  return {...f, ...f.fields && {fields: part(f.fields, l => l.map(whole))}, ...f.of && {of: part(f.of, whole)}}
+}
+const wholeTypes = types => types.map(t => t.fields ? {...t, fields: t.fields.map(whole)} : t)
+const registry = {documents: described.documents, types: wholeTypes(described.types)}
 // What Unity takes as a sound, and what of that a game can be played with here: Unity
 // only has the others in a build that was made with them.
 const audio = /\.(wav|mp3|ogg|aiff?|flac|mod|it|s3m|xm)$/i, played = /\.(wav|mp3|ogg)$/i
@@ -124,7 +131,7 @@ function typesOf(root, manifest) {
   }
   for (const t of all.types) if (!all.documents.some(d => d.id === t.document) || !Array.isArray(t.at) || !['list', 'map', 'record'].includes(t.shape))
     fail('bad-types', `${manifest.types}: ${t.id} must say which document it is in, at what path and in what shape.`)
-  return all
+  return {...all, types: [...registry.types, ...wholeTypes(own.types ?? [])]}
 }
 
 function* dataFiles(root, folder = root, depth = 0) {
@@ -231,4 +238,4 @@ function openProject(directory) {
     paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, unusable, authored, generated, problems}
 }
 
-module.exports = {openProject, soundsOf, alike, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}
+module.exports = {registry, openProject, soundsOf, alike, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}
