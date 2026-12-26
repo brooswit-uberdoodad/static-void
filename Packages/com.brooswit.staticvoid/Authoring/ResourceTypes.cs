@@ -59,6 +59,8 @@ namespace StaticVoid.Authoring
         /// What something goes by here instead of a sign: one of the Options, a
         /// name as Pattern has it, or a record of the kind To, if there are any.
         public FieldType Keys;
+        /// One more of those goes by a record to pick out of all there are, not by one of a few places.
+        public bool Picks => Keys != null && Keys.Options.Length == 0;
         public FieldType[] Fields = { };
         /// Another field of the same record and the values it must have for this one to mean anything.
         public string WhenKey;
@@ -80,13 +82,16 @@ namespace StaticVoid.Authoring
             f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
-            if (n["first"] != null) f.First = n["first"].Kind == JsonKind.String ? JsonText.Quote(n["first"].Text) : n["first"].Text;
+            if (n["first"] != null) f.First = Plain(n["first"]);
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
             var start = n["start"];
             if (start != null && start.Members.Count == 1) { f.StartBy = start.Members[0].Key; foreach (var m in start.Members[0].Value.Members) f.Starts[m.Key] = m.Value.Text; }
             return f;
         }
+        // A value as a new one is written, which is of numbers and words alone.
+        static string Plain(JsonNode n) => n.Kind == JsonKind.String ? JsonText.Quote(n.Text) : n.Kind != JsonKind.Object ? n.Text
+            : "{" + string.Join(", ", n.Members.ConvertAll(m => JsonText.Quote(m.Key) + ": " + Plain(m.Value))) + "}";
         internal static FieldType[] All(JsonNode list) => list == null ? null : list.Members.ConvertAll(m => Read(m.Value)).ToArray();
         internal static string Text(JsonNode n, string key) => n[key]?.Text ?? "";
         internal static bool Yes(JsonNode n, string key) => n[key]?.Text == "true";
@@ -118,6 +123,8 @@ namespace StaticVoid.Authoring
         /// Several may have the same key: it only says what to list them by, and
         /// nothing else in the game goes by it, so that any can be taken out.
         public bool Many;
+        /// The kind that there must be one of before there can be any of this, or null.
+        public string With;
         /// The game has something of its own in place of one that isn't there,
         /// and nothing else goes by it: any can be taken out, the last as well.
         public bool Spare;
@@ -165,7 +172,7 @@ namespace StaticVoid.Authoring
         static ResourceType Each(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), With = FieldType.Text(n, "with"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
             Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"), OnceUnsaid = n["once"] == null ? "" : FieldType.Text(n["once"], "unsaid"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]), Name = Called(n["name"]),
             References = n["refs"] == null ? new Reference[0]

@@ -101,7 +101,8 @@ one of those fields. `many` is for a list whose `key` is only what its records
 are listed by, so that several may have the same: they are told apart by where
 they stand and can be taken out. `spare` is for a kind that the game has
 something of its own in place of and nothing else goes by, so that any of its
-records can be taken out, the last one too. `once` is what no two of them may
+records can be taken out, the last one too. `with` is the kind that there must
+be one of before there can be any of this. `once` is what no two of them may
 have the same of (`fields`), and what to say of it (`says`). Where such a field
 is a list, that goes for each entry of it. With `unsaid` the engine has
 something of its own for every choice of that field that no record is for, which
@@ -143,7 +144,8 @@ that is `sound`, and `openProject` lists those there are (`assets`), and those
 that nothing should name, with why (`unusable`): one that can't be played, or a
 name that several files have. `needs` is for other fields that have to be there
 too, and `given` for one (`key`) that the record this one is in has to have, with
-what to say where it doesn't (`says`). `first` is what a new one has at first,
+what to say where it doesn't (`says`). `first` is what a new one has at first, also
+of several parts (`{"wood": 1}`),
 `names` what the entries of a list are called where there are always as many, and
 with `nothing` a `record` may be `null` as well.
 
@@ -152,12 +154,14 @@ the field with them is of kind `records`, and they have forms and checks of thei
 own. `signs` is for an object with a field for each sign, one character, and `of`
 says what each holds. With `keys` its fields are named after records instead, those
 of the kind in `to`, or after the `options` there: a set of gear has an item for
-each place that something is worn or held in, and `min` is how many it has at least. A list of text that is `drawn` is rows of those signs, as
+each place that something is worn or held in, and `min` is how many it has at least.
+Each place that has nothing yet is there to be filled. Without `options` there can be
+hundreds, as for how many of each item a recipe makes, and one more is picked from a list. A list of text that is `drawn` is rows of those signs, as
 many each way as the field `size` of the record it is in says, by the `signs` in
 another field there. The `view` `drawing` paints them.
 
 What several kinds have alike is written once, in `parts` at the top of the file:
-a price, somebody's skills, a set of gear. A `record` then gives the name of one as
+a price, somebody's skills, a set of gear, a recipe. A `record` then gives the name of one as
 its `fields`, and a list as its `of`. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
