@@ -33,6 +33,7 @@ static class ProjectDataCheck
             var all = new JsonText(File.ReadAllText(cases));
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
             if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); Plans(File.ReadAllText(args[1])); }
+            if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-structure") Scopes(File.ReadAllText(args[1]), all);
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -309,6 +310,36 @@ static class ProjectDataCheck
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
         }
     }
+    // Two tilesets with some of the same names: a plan is offered, and is a user of, what is in its own.
+    static void Scopes(string description, JsonText all)
+    {
+        var plans = all.Root["kinds"].Members[0].Value["good"];
+        Func<ProjectData> game = () => Holding(description, "town-structure", all, all.Root["document"], plans.Members.Select(m => m.Value), null, plans.Members.Select(m => m.Key).ToArray(), null);
+        var p = game();
+        Func<string, string, string, string> offers = (plan, field, to) =>
+        {
+            var f = ProjectData.FieldAt(p.TypeOf("town-structure"), field.Split('/'));
+            return string.Join(" ", p.Choices(p.Find("town-structure", plan), f, p.TypeOf(to)).Select(r => ProjectData.Calls(f, r)).Where(x => x != "").Distinct());
+        };
+        Func<string, string> both = field => string.Join(", ", new[] { "hut", "keep" }.Select(plan => offers(plan, field, field.EndsWith("frame") ? "town-wall-pattern" : field.Contains("links") ? "town-link" : "town-tile")));
+        foreach (string at in new[] { "levels/0/", "basement/" })
+        {
+            Same(both(at + "groups/0"), "room work, room vaults hoist", "groups for " + at);
+            Same(both(at + "rooms/0"), "bench, vault", "rooms for " + at);
+            Same(both(at + "frame"), "wall, wall tower", "walls for " + at);
+        }
+        Same(both("links/0") + "; " + both("basement/links/0"), ", hoist; , hoist", "stairs");
+        Func<string, string, string, string> users = (kind, key, home) => string.Join(" ", p.UsedBy(p.Records(p.TypeOf(kind)).Single(r => r.Key == key && r.HomePath.Last() == home)).Where(r => r.Type.Id == "town-structure").Select(r => r.Key));
+        Same(users("town-wall-pattern", "wall", "hut") + ", " + users("town-wall-pattern", "wall", "stone") + ", " + users("town-tile", "floor", "stone"), "hut works tower steps, , keep", "who uses what");
+        // One that names no tileset there is has that wrong with it, and is offered nothing.
+        p.Set(p.Find("town-structure", "keep"), P("tileset"), "\"barn\"");
+        Same(string.Join("; ", p.Problems().Where(x => x.Record.Key == "keep").Select(x => x.Text)), "There is no town tileset barn.", "only that");
+        Same(offers("keep", "levels/0/frame", "town-wall-pattern"), "", "and nothing is offered");
+        // A new one is made of what is in the tileset that it gets.
+        p = game();
+        var made = p.New(p.TypeOf("town-structure"));
+        That(!p.Problems().Any(x => x.Record.Is(made) && x.Text.Contains(" in ")), "a new one: " + made.Node["tileset"].Text + ", " + string.Join("; ", p.Problems().Select(x => x.Text)));
+    }
     // A list that says of what format it is, that has an end, and of which a game has a few.
     static void Lists(string description)
     {
@@ -580,10 +611,10 @@ static class ProjectDataCheck
 
         // Tiles make up a group, and any of them stands for it.
         p.Set(hut(), P("levels", "0", "groups", "0"), "\"attic\"");
-        Same(told(), "levels/0/groups/0: There is no group of town tiles attic.", "no such group");
+        Same(told(), "levels/0/groups/0: There is no group of town tiles attic in brick.", "no such group");
         p.Set(hut(), P("levels", "0", "groups", "0"), "\"yard\"");
         p.Set(hut(), P("links"), "[\"ladder\", \"lift\"]");
-        Same(told(), "links/1: There is no kind of stairs lift.", "nor such stairs");
+        Same(told(), "links/1: There is no kind of stairs lift in brick.", "nor such stairs");
         while (p.CanUndo != null) p.Undo();
         Same(p.TextOf("w"), was, "all taken back");
 

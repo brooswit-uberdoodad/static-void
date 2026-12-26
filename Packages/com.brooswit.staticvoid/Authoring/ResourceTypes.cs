@@ -58,6 +58,8 @@ namespace StaticVoid.Authoring
         public string[] Or = { };
         /// A reference that may be any name where the game has no such records at all.
         public bool Free;
+        /// The field of the same record that names the one a reference can only be to something in.
+        public string In = "";
         /// Fields of the records a reference is to, any of whose values it may say as well.
         public string[] By = { };
         /// What an entry of a list is.
@@ -85,7 +87,7 @@ namespace StaticVoid.Authoring
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
-            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
+            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
             if (n["first"] != null) f.First = Plain(n["first"]);

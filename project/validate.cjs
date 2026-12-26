@@ -52,7 +52,8 @@ function wrongIn(f, value) {
  * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}.
  * home: the record that this one is in, or itself: what is drawn has the size and
  * the signs that home says (drawn), and some fields are only for some homes
- * (given). place: whose records those in this one or beside it are (here). */
+ * (given). place: whose records those in this one or beside it are (here). A reference with
+ * in is only to what is in the record that this one's field of that name has. */
 function described(type, record, known, home = record, place) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
@@ -84,7 +85,10 @@ function described(type, record, known, home = record, place) {
       }
       if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
     }
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, f.here && place))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}.`)
+    // Only what is in the record that another field names, if there is one of that name: without it, that field is what is wrong.
+    const whose = f.in && type.fields.find(o => o.key === f.in), within = whose && JSON.stringify([record[f.in]])
+    if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place)))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)

@@ -137,7 +137,9 @@ only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
 what the record has in that field: a structure is a part of another by its
 name. Where several records make up one thing by having the same there, as tiles do
 a group, `what` is what to call that, and it is picked by its name, once. `here` is for one that can only be to a record beside it, as the stairs of
-a tileset are two of its own tiles, `or` has the other kinds that it can be to
+a tileset are two of its own tiles. `in` names the field of the same record that says in which
+one it has to be, as a plan's rooms are its `tileset`'s: only those are offered, and one of another
+tileset is refused. `or` has the other kinds that it can be to
 as well, and `free` is for one that may be any name in a game that has none of
 those at all. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,

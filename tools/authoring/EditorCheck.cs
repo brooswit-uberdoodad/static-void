@@ -864,6 +864,24 @@ static class EditorCheck
         Picture(p, game, "16-groups");
         p.Hit(EditorKey.Escape); Wait(p);
 
+        // With a second tileset in the game, only what is in the plan's own is offered, and what isn't is said.
+        var json = new JsonText(was);
+        string its = plan.Node["tileset"].Text, raw = json.Raw(json.Root["towns"]["tilesets"][its]);
+        File.WriteAllText(link.Root + "/" + file, was.Replace(raw, raw + ", \"other\": {\"tileSize\": 4, \"frames\": {\"palisade\": {}}, \"links\": [], \"tiles\": [{\"name\": \"crypt\", \"group\": \"warehouse\", \"room\": \"crypt\"}, {\"name\": \"more\", \"group\": \"" + group + "\"}]}"));
+        var two = new EditorScreen(link);
+        var q = Window(two, link);
+        two.Go(two.Data.Again(plan)); Wait(q);
+        q.Press("Ground floor"); Wait(q);
+        q.Reach("Walls", q.Find("Tileset"));
+        q.Press(group + "*"); Wait(q);
+        That(!q.Sees("warehouse") && (of < 2 || q.Sees(of + " town tiles")), "only its own tileset's groups: " + q.All());
+        Picture(q, game, "16-own-groups");
+        q.Hit(EditorKey.Escape); Wait(q);
+        two.Data.Set(two.Record, new[] { "levels", "0", "groups", "0" }, "\"warehouse\""); Wait(q);
+        That(q.Sees("*There is no group of town tiles warehouse in " + its + ".*"), "a group of the other: " + q.All());
+        Picture(q, game, "16-not-its-group");
+        File.WriteAllText(link.Root + "/" + file, was);
+
         // A door that nothing fits is found by laying the plan out, before anything is saved.
         e.Data.Set(e.Record, new[] { "openings", "0", "socket" }, "\"moat\""); Wait(p);
         That(e.Data.Problems(e.Record).Count == 0, "which only the rules can tell");

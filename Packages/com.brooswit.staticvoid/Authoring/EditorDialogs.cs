@@ -121,7 +121,7 @@ namespace StaticVoid.Authoring
             }
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
                 x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : row.Field.Say((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(r => !row.Field.Here || all.Contains(r))).ToList(),
+                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(all.Contains)).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r) : (string)x) == row.Value.Text,
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }

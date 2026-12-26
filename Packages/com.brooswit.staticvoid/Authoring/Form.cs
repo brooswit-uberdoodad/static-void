@@ -204,7 +204,9 @@ namespace StaticVoid.Authoring
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
-                    var first = to == null ? null : (of == null ? f.Here ? null : project.Records(to) : project.For(of, to, f.Here))?.FirstOrDefault();
+                    // For one that is only being made, out of the first of those that it is to be in, as that is the one it gets.
+                    var first = to == null || of == null && f.Here ? null : of != null ? project.Choices(of, f, to).FirstOrDefault()
+                        : project.Records(to).FirstOrDefault(r => f.In == "" || project.HomeOf(r) is ResourceRecord home && project.Records(home.Type)[0].Is(home));
                     return first == null ? null : KeyOf(first, null, f);
                 default: return null;
             }
