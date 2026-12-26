@@ -310,7 +310,8 @@ namespace StaticVoid.Authoring
             }
             var files = Data.Unsaved();
             saving = true;
-            Say("Saving and checking…");
+            since.Restart();
+            Say("");
             host.Save(root, files, trust, a =>
             {
                 saving = false;

@@ -179,6 +179,13 @@ two games don't mix them up, and only a game that was opened can be saved to.
 Saving runs the game's rules in the engine's check. The window shows them first
 and asks, once for exactly those rules.
 
+A save takes seconds, as the engine checks the whole game each time. Until its
+answer is there, the window says that it is saving and for how long, and takes
+no other change. `tools/authoring/save-time.cjs` measures it for any game. For
+one as large as Prototype Night it was 4 seconds for the first save after the
+start and 2 for each later one, on 4 processors with nothing else to do. A
+computer that is busy with other work takes several times that.
+
 ## What nobody touched stays as it was
 
 A file is kept as text and a change replaces just the piece that it is about

@@ -44,10 +44,17 @@ function readDocument(project, file) {
 const parse = text => JSON.parse(text.replace(/^\uFEFF/, ''))
 /** One record of a kind. Where that is a whole document, only the keys in it that are the kind's. */
 const of = (type, record) => type.shape === 'record' ? Object.fromEntries(type.keys.filter(k => Object.hasOwn(record, k)).map(k => [k, record[k]])) : record
+// A save looks at the same few texts for every kind that is in them. Nobody
+// changes what is read here, and none of it outlives the save (allWrong).
+const texts = new Map()
+const once = (how, text) => {
+  const all = texts.get(how) ?? texts.set(how, new Map()).get(how)
+  return all.get(text) ?? all.set(text, how(text)).get(text)
+}
 /** The records of a kind in a file's text: each with its key, as it is read, and as it is to compare. */
 function recordsIn(type, text) {
-  const written = keyedRecordsOf(type, exact(text))
-  return keyedRecordsOf(type, parse(text)).map(({key, record, ...where}, i) => ({key, ...where, at: i, record: of(type, record), exact: of(type, written[i].record)}))
+  const written = keyedRecordsOf(type, once(exact, text))
+  return keyedRecordsOf(type, once(parse, text)).map(({key, record, ...where}, i) => ({key, ...where, at: i, record: of(type, record), exact: of(type, written[i].record)}))
 }
 /** A record as it is by itself: of a list whose entries are records of their own, only whether it has any. */
 const alone = (type, record) => {
@@ -211,7 +218,7 @@ function knowing(project, then) {
   // Read once, however many ask.
   const kept = (of, key, make) => of.get(key) ?? of.set(key, make()).get(key)
   const all = kind => kept(there, kind, () => project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
-    .flatMap(d => keyedRecordsOf(t, kept(whole, d.file, () => parse(then(d.file)))))))
+    .flatMap(d => keyedRecordsOf(t, kept(whole, d.file, () => once(parse, then(d.file)))))))
   // Whether a value is it, or a list has it, or it is one of several with split between them.
   const has = (value, key, split) => Array.isArray(value) ? value.some(v => has(v, key, split)) : split && typeof value === 'string' ? value.split(split).includes(key) : value === key
   return {
@@ -228,7 +235,7 @@ function knowing(project, then) {
  * the others too where the game takes all that is in such a file or nothing.
  * then: (file) => what that one holds after the save, which may change several. */
 function checked(project, {file, was: before_, text}, then) {
-  const before = exact(before_), after = exact(text), next = parse(text)
+  const before = once(exact, before_), after = once(exact, text), next = once(parse, text)
   const {document} = project.documents.find(d => d.file === file), {label, format, whole} = project.types.documents.find(d => d.id === document)
   const types = project.types.types.filter(t => t.document === document), no = what => fail('no-validator', `${file} can't be saved: ${what}`)
   const nothing = 'Nothing here can tell yet whether a change to it is right, so it can only be looked at.'
@@ -270,11 +277,11 @@ function checked(project, {file, was: before_, text}, then) {
 function clashes(project, was, then) {
   const all = []
   for (const type of project.types.types) if (saves(type.id) && type.once?.unsaid) {
-    const held = text => (type.once.held ?? []).filter(({where}) => !where || project.documents.some(d => d.document === where.document && (!where.at || valuesAt(parse(text(d.file)), where.at).some(Boolean))))
+    const held = text => (type.once.held ?? []).filter(({where}) => !where || project.documents.some(d => d.document === where.document && (!where.at || valuesAt(once(parse, text(d.file)), where.at).some(Boolean))))
     for (const {file} of project.documents.filter(d => d.document === type.document)) {
       const old = recordsIn(type, was(file)), records = recordsIn(type, then(file)), same = new Set(old.map(o => JSON.stringify(o.exact)))
-      const before = new Set(alikeInAll(type, old, parse(was(file)), held(was)).map(p => p.as)), changed = i => i !== undefined && !same.has(JSON.stringify(records[i].exact))
-      for (const p of alikeInAll(type, records, parse(then(file)), held(then))) if (!before.has(p.as) || changed(p.at) || changed(p.other))
+      const before = new Set(alikeInAll(type, old, once(parse, was(file)), held(was)).map(p => p.as)), changed = i => i !== undefined && !same.has(JSON.stringify(records[i].exact))
+      for (const p of alikeInAll(type, records, once(parse, then(file)), held(then))) if (!before.has(p.as) || changed(p.at) || changed(p.other))
         all.push({file, type: type.id, key: String(records[p.at].key ?? ''), path: p.path, text: p.text})
     }
   }
@@ -305,6 +312,19 @@ function adrift(project, changes, was, then) {
   return all
 }
 
+/** What is wrong with changes, going by what kinds of data are described as. Throws for what no save may do. */
+function allWrong(now, changes) {
+  const whose = ownership(now)
+  try {
+    for (const c of changes) ours(now, whose, c)
+    const read = new Map(), was = file => read.get(file) ?? read.set(file, readDocument(now, file)).get(file)
+    const then = file => changes.find(c => c.file === file)?.text ?? was(file)
+    const problems = changes.flatMap(c => checked(now, c, then)).concat(clashes(now, was, then)), said = new Set(problems.map(p => JSON.stringify([p.file, p.type, p.key, p.path, p.text])))
+    problems.push(...adrift(now, changes, was, then).filter(p => !said.has(JSON.stringify([p.file, p.type, p.key, p.path, p.text]))))
+    return problems
+  } finally { texts.clear() }
+}
+
 /** Saves changes, [{file, was, text}]: was is what the file held when it was read.
  * trust: as check wants it. Without it nothing is saved ('untrusted').
  * backup: a folder outside the game that gets the files as they were.
@@ -313,17 +333,13 @@ function adrift(project, changes, was, then) {
  * by key, or by at, which of its kind in the file, where several may have the same. */
 function saveProject(project, changes, {trust, backup} = {}) {
   // Opened again: the folder may be another by now.
-  const now = openProject(project.root), whose = ownership(now)
+  const now = openProject(project.root)
   if (new Set(changes.map(c => c.file)).size !== changes.length) fail('twice', 'A file is there twice.')
   for (const c of changes) {
     if (readDocument(now, c.file) !== c.was) fail('changed', `${c.file} was changed by something else since you opened it. Nothing was saved.`)
     try { parse(c.text) } catch (error) { fail('bad-json', `${c.file} wouldn't be valid JSON: ${error.message}`) }
-    ours(now, whose, c)
   }
-  const read = new Map(), was = file => read.get(file) ?? read.set(file, readDocument(now, file)).get(file)
-  const then = file => changes.find(c => c.file === file)?.text ?? was(file)
-  const problems = changes.flatMap(c => checked(now, c, then)).concat(clashes(now, was, then)), said = new Set(problems.map(p => JSON.stringify([p.file, p.type, p.key, p.path, p.text])))
-  problems.push(...adrift(now, changes, was, then).filter(p => !said.has(JSON.stringify([p.file, p.type, p.key, p.path, p.text]))))
+  const problems = allWrong(now, changes)
   if (problems.length) {
     const [{type, key, path: at, text}] = problems, {label} = now.types.types.find(t => t.id === type)
     return {ok: false, problem: `${label}${key ? ` ${key}` : ''}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}
