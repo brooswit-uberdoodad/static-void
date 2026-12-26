@@ -36,8 +36,42 @@ It downloads SpacetimeDB 2.8.3 and Electron 45.8.2. The Mac build is signed
 ad hoc only. Each game version keeps its own local world: a new module starts a
 fresh one, and older ones stay on disk under the app's data folder.
 
+`electron.sh` puts Electron around an app's folder, here and for Static Void itself below.
+
 `node packaging/desktop/test.cjs` checks the server runner and the join
 addresses without Electron or SpacetimeDB.
+
+## Static Void itself
+
+[static-void](static-void) makes the one desktop app that opens any game's
+directory. It starts by asking which, and whether to load it or to
+[edit](../project/EDITOR.md) it. Loading isn't in it yet, and the start screen
+says so.
+
+```sh
+packaging/static-void/build.sh PLATFORM ARCH EDITOR_BUILD OUT_FILE
+```
+
+- `PLATFORM ARCH`: `win32 x64`, `linux x64`, `darwin arm64` or `darwin x64`. The
+  Mac ones have to be made on a Mac. The others need not be made on their own
+  system, as nothing in them is compiled for it but Electron.
+- `EDITOR_BUILD`: `unity/out` in what [tools/build-editor.sh](../tools/build-editor.sh) made.
+
+`lay-out.cjs` puts together all that it runs: the editor's Unity build, the
+programs in `project/` that read, check and save a game, the world server's
+sources that a save is checked with, and the TypeScript that turns those and the
+game's rules into something to run. That is the package that the server's lock
+file names, by its hash. Electron runs them as Node, so the app must keep
+Electron's `RunAsNode` fuse on, as it is by default.
+
+Each window has a process of its own for a game's files and can reach nothing
+but that. What the editor remembers is in `.static-void` in the user's home, or
+where `STATIC_VOID_HOME` says, so a clean start is a new folder there.
+
+`node packaging/static-void/test.cjs`, with typescript as the server's tests need it,
+lays the app out in a folder with spaces and changes copies of the engine's small
+game through it, without Electron. The windows, the menu, the folder window and
+the packager are the part that only the real app shows.
 
 ## Stand-alone server
 
