@@ -16,6 +16,12 @@ namespace StaticVoid.Authoring
         public string Pattern = "", Says = "";
         /// Why it is only shown: it is described, and still has to stay as it was.
         public string Fixed = "";
+        /// Why what a list had when it was saved stays in its places as it is, and
+        /// the one field of an entry that this is about ("": all of it).
+        public string Kept = "", KeptBy = "";
+        /// The list beside this one that has to end with what this was before it
+        /// can be anything else, and why.
+        public string Past = "", PastSays = "";
         /// The field by which a reference calls a record, where that isn't its key.
         public string As = "";
         /// What stands between several words in that field, where a reference is to any one of them.
@@ -106,6 +112,8 @@ namespace StaticVoid.Authoring
             f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]); f.AsMany = Text(n, "asMany"); f.Named = Yes(n, "named"); f.OtherNumber = n["other"] != null && n["other"].Members.Exists(m => m.Value.Kind == JsonKind.Number);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
+            if (n["kept"] != null) { f.Kept = Text(n["kept"], "says"); f.KeptBy = Text(n["kept"], "by"); }
+            if (n["past"] != null) { f.Past = Text(n["past"], "in"); f.PastSays = Text(n["past"], "says"); }
             if (n["first"] != null) f.First = Plain(n["first"]);
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }

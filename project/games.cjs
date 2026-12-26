@@ -36,12 +36,12 @@ function given(project, copy) {
   return {project: {...project, documents}, files, copy}
 }
 
-/** What became of the editor's {trust, changes}. Never throws for what a user can do something about. */
-function save(root, {trust, changes}, backup) {
+/** What became of the editor's {trust, agree, changes}. Never throws for what a user can do something about. */
+function save(root, {trust, agree, changes}, backup) {
   if (!Array.isArray(changes) || !changes.length || changes.some(c => ['file', 'was', 'text'].some(k => typeof c?.[k] !== 'string'))) fail('bad-request', 'There is nothing to save.')
   try {
-    const {ok, problem, problems} = saveProject(openProject(root), changes, {trust, backup})
-    return {ok, problem, problems}
+    const {hash, ...answer} = saveProject(openProject(root), changes, {trust, agree, backup})
+    return answer
   } catch (error) {
     if (!(error instanceof ProjectError)) throw error
     const answer = {ok: false, code: error.code, problem: error.message}

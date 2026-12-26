@@ -97,4 +97,34 @@ function untouched(f, before, after) {
   return all
 }
 
-module.exports = {untouched, exact, bodyOf}
+/** What saved games go by that a save would lose: [{path, text}].
+ * kept: entries of a list go by their places, so each that was there stays in its
+ * place as it is (by: with that field as it is). past: a field that has to be the
+ * last in another list, as it was, before it can be anything else. */
+function lost(f, before, after) {
+  const all = [], say = (path, text) => { all.push({path, text}) }
+  const as = (f, v) => f.kept.by && isObject(v) ? own(v, f.kept.by) : v
+  // The first in a value that has to stay, for one that is taken out whole.
+  const lasting = (f, v) => isList(f, v) && f.kept && v.length ? f : isRecord(f, v) ? f.fields.map(x => lasting(x, own(v, x.key))).find(x => x) : undefined
+  const look = (f, a, b, path) => {
+    if (a === undefined || same(a, b)) return
+    if (f.kept && isList(f, a) && isList(f, b)) {
+      const i = a.findIndex((v, i) => i >= b.length || !same(as(f, v), as(f, b[i])))
+      if (i >= 0) say(i < b.length ? [...path, String(i)] : path, f.kept.says)
+    } else if (isRecord(f, a) && isRecord(f, b)) for (const x of f.fields) {
+      const was = own(a, x.key), now = own(b, x.key)
+      if (x.past && was !== undefined && !same(was, now)) {
+        const had = own(b, x.past.in)
+        if (!Array.isArray(had) || !same(had.at(-1), was)) say([...path, x.key], x.past.says)
+      }
+      look(x, was, now, [...path, x.key])
+    } else {
+      const stays = lasting(f, a)
+      if (stays) say(path, stays === f ? f.kept.says : `This has to stay, as "${stays.label}" in it has to.`)
+    }
+  }
+  look(f, before, after, [])
+  return all
+}
+
+module.exports = {untouched, lost, exact, bodyOf}

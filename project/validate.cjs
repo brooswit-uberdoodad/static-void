@@ -99,6 +99,7 @@ function described(type, record, known, home = record, place) {
     if (f.kind === 'signs') {
       for (const [sign, e] of Object.entries(value)) {
         if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? f.keys.options ? `The game has no ${sign || 'place without a name'} to put this in.` : `There is no ${f.keys.what ?? f.keys.to.replaceAll('-', ' ')} ${sign}.` : 'Each of these goes by one sign, such as a letter.')
+        else if (f.keys?.where && ![sign, Number(sign)].some(k => known.fits(f.keys.to, k, f.keys.where))) say([...path, sign], f.keys.fits)
         look(f.of, e, [...path, sign])
         if (f.of.like && known.fits(f.of.to, e, f.of.where ?? {}) && !known.like(f.of.to, sign, e, f.of.like)) say([...path, sign], f.of.fits)
       }
@@ -193,6 +194,11 @@ const validators = {
   'town-unit': described,
   'called-unit': described,
   study: described,
+  // towns.ts checkTowns looks at all of them, with outposts.ts, streets.ts and
+  // repute.ts for their parts, and every save asks it. It takes a text where a
+  // number belongs here and there, or a tile that isn't there: the description
+  // doesn't. What saved towns go by is only in the save (lost in untouched.cjs).
+  'town-rules': described,
   // Whether a tile is the same to touch as another, to the last of its ledges, and
   // whether a town has whom it takes to live, are the server's to say.
   town: described,

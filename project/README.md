@@ -167,6 +167,7 @@ of the kind in `to`, or after the `options` there: a set of gear has an item for
 each place that something is worn or held in, and `min` is how many it has at least.
 Each place that has nothing yet is there to be filled. Without `options` there can be
 hundreds, as for how many of each item a recipe makes, and one more is picked from a list.
+A `where` with its `fits` is there as in a `ref`: only a floor has a block to stand in for it.
 They can go by what the records have in a field too, with `as` and `split`. What
 such a field holds may be a key as well that has to be `like` the one that it is named after: the
 `same` in some fields, or in those of a part of them (`ledge.base`), a list in any order, and with
@@ -179,6 +180,19 @@ another field there. The `view` `drawing` paints them, and shows what the engine
 `objects`, `void`, `stations` and `sockets` with them. A list with `asMany` has as many
 entries as that field of the record it is in says, as a wall has a column for each cell of a tile. A type that is of use only beside
 another says so by `with`: a town's tiles are not offered in a game without towns.
+
+Saved rooms may go by what a game had before, so some of it has to stay. With `kept` the
+entries of a list keep their places and what they are, or with `by` only that field of
+theirs, and more can be put after them. `says` is why. With `past` (`in`, `says`) a
+field can be changed if what it was becomes the last entry of the list next to it, as the
+order in which towns build: the editor offers to put it there. Both are held against what the
+file has, so what was added and not saved yet can go again. `lost` in `untouched.cjs` is
+the one for the save, and `Untouched.Lost` the editor's.
+
+What moves a town can't be held like that, so a save asks. `check` says in `loses`
+which towns of saved rooms the server would found anew, or that nobody can tell, and `saveProject` answers
+`{ok: false, code: 'loses', problem, agree}` and writes nothing, unless it got that
+very `agree` ([EDITOR.md](EDITOR.md#towns-that-saved-rooms-would-lose)).
 
 What several kinds have alike is written once, in `parts` at the top of the file:
 a price, somebody's skills, a set of gear, a recipe. A `record` then gives the name of one as

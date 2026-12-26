@@ -49,8 +49,8 @@ namespace StaticVoid.EditorApp
             }, () => failed(NoAnswer)));
         }
 
-        public void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer) =>
-            runs.StartCoroutine(Ask("/save", HostMessages.Saving(root, changes, trust), (status, text) =>
+        public void Save(string root, IList<(string file, string was, string text)> changes, string trust, string agree, Action<SaveAnswer> answer) =>
+            runs.StartCoroutine(Ask("/save", HostMessages.Saving(root, changes, trust, agree), (status, text) =>
             {
                 SaveAnswer a;
                 try { a = HostMessages.Saved(text); }
