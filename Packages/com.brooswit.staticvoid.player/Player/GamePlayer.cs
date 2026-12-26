@@ -8,17 +8,28 @@ namespace StaticVoid.Player
 {
     /// Plays the game whose data lies beside its page (project/play.cjs puts it
     /// there). It is built once and knows no game: the tiles, characters,
-    /// items and playtest goals that a game of its own would have built in are
-    /// asked for as it starts. The world comes from the server, as for every game.
+    /// items, sounds and playtest goals that a game of its own would have built in
+    /// are asked for as it starts. The world comes from the server, as for every game.
     ///
     /// It has what the engine draws. What a game draws by itself isn't here:
-    /// tiles without a shape, its art, its sounds and its own rules for play.
+    /// tiles without a shape, its art, its music and its own rules for play.
     public sealed class GamePlayer : MonoBehaviour
     {
         /// What there is of a game, in project/game.json: the files beside it, or nothing.
-        [Serializable] sealed class Listing { public int format; public string version, tiles, characters, items; public string[] goals; }
+        [Serializable]
+        sealed class Listing
+        {
+            public int format;
+            public string version, tiles, characters, items, movementSounds, combatSounds, gearSounds, useSounds;
+            public string[] goals;
+            public Clip[] clips;
+        }
+        /// A clip that the sounds name, and the file it is in.
+        [Serializable] sealed class Clip { public string name, file; }
         const int Format = 1;
         const float Far = 600;
+        // So many clips are asked for at once.
+        const int Together = 16;
 
         StaticVoidFirstPerson player;
         string problem;
@@ -68,11 +79,51 @@ namespace StaticVoid.Player
             // there is still a world to walk in, so it goes on and says so.
             if (!string.IsNullOrEmpty(game.characters)) Take("characters", characters, set => StaticVoidCharacters.Install(set, ground));
             if (!string.IsNullOrEmpty(game.items)) Take("items", items, set => StaticVoidInventory.Install(set));
+            yield return Sounds(folder, game);
             if (lists.Count < (game.goals ?? Array.Empty<string>()).Length) Say("Not all of the game's playtest goals can be read.");
             // Progress is for the game as it is now: after an edit the goals begin again, as its world does.
             if (lists.Count > 0) goals = PlaytestGoals.Install(lists.ToArray(), string.IsNullOrEmpty(game.version) ? null : game.version);
             StaticVoidSessionMenu.Install(new TextAsset(tiles), Vector3.forward, null, null, ground);
         }
+        /// What is heard, each kind by a table of its own, and the clips that they name.
+        IEnumerator Sounds(string folder, Listing game)
+        {
+            var clips = game.clips ?? Array.Empty<Clip>();
+            int missing = 0;
+            for (int from = 0; from < clips.Length; from += Together)
+            {
+                var asked = new List<UnityWebRequest>();
+                for (int i = from; i < clips.Length && i < from + Together; i++)
+                {
+                    var ask = UnityWebRequestMultimedia.GetAudioClip(folder + clips[i].file, Sort(clips[i].file));
+                    ask.SendWebRequest();
+                    asked.Add(ask);
+                }
+                for (int i = 0; i < asked.Count; i++)
+                {
+                    using (var ask = asked[i])
+                    {
+                        while (!ask.isDone) yield return null;
+                        var clip = ask.result == UnityWebRequest.Result.Success ? DownloadHandlerAudioClip.GetContent(ask) : null;
+                        if (clip != null) { clip.name = clips[from + i].name; SoundClips.Give(clips[from + i].name, clip); }
+                        else { missing++; Debug.LogWarning(clips[from + i].name + " at " + ask.url + ": " + ask.responseCode + " " + ask.error); }
+                    }
+                }
+            }
+            if (missing > 0) Say(missing + " of the game's " + clips.Length + " sounds can't be read.");
+            yield return Heard("movement", folder, game.movementSounds, StaticVoidMovementSounds.Install);
+            yield return Heard("combat", folder, game.combatSounds, StaticVoidCombatSounds.Install);
+            yield return Heard("gear", folder, game.gearSounds, StaticVoidGearSounds.Install);
+            yield return Heard("use", folder, game.useSounds, StaticVoidUseSounds.Install);
+        }
+        IEnumerator Heard(string kind, string folder, string file, Action<TextAsset> install)
+        {
+            if (string.IsNullOrEmpty(file)) yield break;
+            string table = null;
+            yield return Ask(folder + file, t => table = t);
+            Take(kind + " sounds", table, install);
+        }
+        static AudioType Sort(string file) => file.EndsWith(".wav") ? AudioType.WAV : file.EndsWith(".ogg") ? AudioType.OGGVORBIS : AudioType.MPEG;
         static Listing Read(string text)
         {
             if (text == null) return null;
@@ -94,7 +145,7 @@ namespace StaticVoid.Player
             catch (Exception e)
             {
                 Debug.LogWarning("The game's " + what + ": " + e);
-                Say("The game's " + what + " can't be shown: " + e.Message);
+                Say("The game's " + what + " can't be used: " + e.Message);
             }
         }
         static IEnumerator Ask(string address, Action<string> gave)

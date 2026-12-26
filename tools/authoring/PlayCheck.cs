@@ -4,13 +4,17 @@
 // tiles. The engine's session, characters and items only note here what they
 // were given, as they need much more of Unity.
 // A game's playtest goals are shown by the engine's own panel, as it is.
-//   PlayCheck.exe PAGE TILES LIST GOAL LISTS   the titles of a goal that has to be met twice since it was edited, and of its list, and how many lists there are
+// Its sounds are found by what the engine plays them with; which of them is played
+// when is checked elsewhere (tools/world/CombatSoundsCheck.cs).
+//   PlayCheck.exe PAGE TILES LIST GOAL LISTS SOUNDS CLIP FILE   the titles of a goal that has to be met twice since it was
+//     edited, and of its list, and how many lists there are; the sounds of a fight as they were edited, and a clip they name with its file
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using StaticVoid;
 using StaticVoid.Player;
 using UnityEngine;
@@ -28,6 +32,10 @@ namespace StaticVoid
         public static void Take(string what, TextAsset text) { if (what == Refuse) throw new InvalidOperationException("no such " + what); Order.Add(what); All.Add(what, text); }
     }
     public static class StaticVoidCharacters { public static void Install(TextAsset set, Material material) => Given.Take("characters", set); }
+    public static class StaticVoidMovementSounds { public static void Install(TextAsset sounds) => Given.Take("movement sounds", sounds); }
+    public static class StaticVoidCombatSounds { public static void Install(TextAsset sounds) => Given.Take("combat sounds", sounds); }
+    public static class StaticVoidGearSounds { public static void Install(TextAsset sounds) => Given.Take("gear sounds", sounds); }
+    public static class StaticVoidUseSounds { public static void Install(TextAsset sounds) => Given.Take("use sounds", sounds); }
     public static class StaticVoidInventory { public static void Install(TextAsset items) => Given.Take("items", items); }
     public static class StaticVoidSessionMenu
     {
@@ -60,7 +68,7 @@ static class PlayCheck
         Given.Order.Clear(); Given.All.Clear(); Given.Ground = null; Debug.Said.Clear();
         Application.absoluteURL = page;
         var player = new GameObject("Static Void Player").AddComponent<GamePlayer>();
-        for (int i = 0; i < 20; i++) GameObject.Frame();
+        for (int i = 0; i < 60; i++) GameObject.Frame();
         return player;
     }
     static string Says(GamePlayer player)
@@ -135,10 +143,25 @@ static class PlayCheck
         That(said.Contains(goal) && said.Contains("    0 of 2\n") && said.Contains("[Start tracking]"), "another game than that: " + said);
         End();
         player = Start(beside("gone"));
-        That(Says(player) == "Not all of the game's playtest goals can be read." && Goals("Goals ").Contains("\n[x] " + title + "  (") && Given.All.ContainsKey("tiles"), "the lists that are there: " + Says(player));
+        That(Says(player).Contains("Not all of the game's playtest goals can be read.") && Goals("Goals ").Contains("\n[x] " + title + "  (") && Given.All.ContainsKey("tiles"), "the lists that are there: " + Says(player));
+        End();
+        That(Regex.IsMatch(Says(player), @"(^|\n)2 of the game's \d+ sounds can't be read\."), "and the sounds: " + Says(player));
         End();
         player = Start(beside("bare"));
         That(Says(player) == "" && Goals() == null && Given.All.ContainsKey("tiles"), "and a game without any has no panel");
+        End();
+    }
+    static void Heard(string page, string sounds, string clip, string file)
+    {
+        Start(page);
+        That(Given.All["combat sounds"].text == File.ReadAllText(sounds) && Regex.IsMatch(Given.All["combat sounds"].text, "\"volume\": 0.25\\b"), "the sounds are as they were saved");
+        var all = JsonUtility.FromJson<CombatSoundTable>(Given.All["combat sounds"].text).sounds;
+        That(all.Length > 0 && all[0].volume == .25f, "the engine reads them so");
+        var voices = new SoundVoices(new GameObject("session").transform, "combat", 4);
+        voices.Play(all[0].clips[0], Vector3.zero, all[0].volume, 1, 20);
+        var voice = UnityEngine.Object.FindAnyObjectByType<AudioSource>();
+        That(voice && voice.isPlaying && voice.clip.name == clip && voice.volume == .25f, "it plays the clip");
+        That(voice.clip.bytes.SequenceEqual(File.ReadAllBytes(file)), "which is the game's own file");
         End();
     }
     static void End() { foreach (var o in GameObject.All.ToArray()) UnityEngine.Object.Destroy(o); GameObject.Frame(); }
@@ -191,7 +214,7 @@ static class PlayCheck
         {
             Given.Refuse = what;
             player = Start(page);
-            That(Says(player).StartsWith("The game's " + what + " can't be shown: ") && Given.All.ContainsKey("tiles"), "there is a world without its " + what);
+            That(Says(player).StartsWith("The game's " + what + " can't be used: ") && Given.All.ContainsKey("tiles"), "there is a world without its " + what);
             Given.Refuse = null;
             End();
         }
@@ -202,7 +225,8 @@ static class PlayCheck
         That(Says(player).StartsWith("This plays a game from its page") && Given.Order.Count == 0, "no page");
         End();
         Edited(page, args[2], args[3], int.Parse(args[4]));
-        Console.WriteLine("PASS player: " + checks + " checks, given its " + string.Join(", ", had) + ", and " + args[4] + " lists of goals with one edited");
+        Heard(page, args[5], args[6], args[7]);
+        Console.WriteLine("PASS player: " + checks + " checks, given its " + string.Join(", ", had) + ", and " + args[4] + " lists of goals with one edited, and an edited sound");
         return 0;
     }
 }

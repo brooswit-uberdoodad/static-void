@@ -110,8 +110,8 @@ Then, for any game's directory, an edited copy or not:
 
 and **Play solo** in the window that opens. `NEWFOLDER` is the desktop app that
 every game gets (`packaging/desktop`), with the world server built from the game's
-rules, world and tiles, and its tiles, characters, items and every list of
-playtest goals beside the page. It
+rules, world and tiles, and its tiles, characters, items, sounds and every list
+of playtest goals beside the page. It
 needs what the server's build needs ([its README](../network/world/README.md)):
 Linux, `bwrap`, `SPACETIMEDB_283` and `STATIC_VOID_SDK_ROOT`. The game's directory
 is only read. As with every new version of a game, each edit starts in a new
@@ -120,7 +120,13 @@ world of its own, apart from those of the game as it was released.
 It is the engine's runtime and the same server as in the game's own build, but
 only what the engine does with data by itself. What a game does with code or
 Unity files of its own isn't in it: tiles without a `shape`, its models, materials
-and sounds, and controls such as its attacks.
+and music, and controls such as its attacks.
+
+**Sounds** are played by the engine as in the game's own build: its four files of
+them (moving, fighting, gear and used items) as they were saved, with the clips
+that they name. Those have to be `.wav`, `.mp3` or `.ogg`, which a page can play,
+and any other is left out and said. What nothing in the engine does by itself, such
+as an attack that only a game's own controls make, isn't heard from this player.
 
 **Goals** (G) shows a game's playtest goals as they were saved: with several
 lists it asks which, by their titles. Progress is kept for the game as it is, so
@@ -199,7 +205,7 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
 | Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
-| Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a sound file in a folder called `Resources`. Whether it is the right clip only ears can tell, and the editor doesn't play it yet |
+| Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a sound file in a folder called `Resources`. Whether it is the right clip only ears can tell: the editor doesn't play it, but Load in the desktop app does |
 | Items, conditions, usable items, characters, props | no | nothing checks them |
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
 
@@ -264,4 +270,6 @@ makes: what is made up there (`pretend.cjs`) is the player's build, the server's
 and its client's. So that shows that a game's own tiles, the ones that its server
 has, reach the engine, and not that anybody can walk on them. The goals are shown
 by the engine's own panel there, and one that has to be met twice since an edit
-that was saved and opened again is met there in just that way.
+that was saved and opened again is met there in just that way. A sound that was
+edited is played there by the engine's own voices, with the game's own clip and as
+quiet as it was saved. That it can be heard, only Unity in a real window can say.

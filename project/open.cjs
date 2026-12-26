@@ -158,6 +158,18 @@ function folderAt(directory) {
 /** Whether a folder says that it is a game. Whether that opens is another question. */
 function isGame(folder) { try { return Boolean(manifestOf(folder)) } catch { return false } }
 
+/** What Resources.Load calls a file: from the last folder of that name on, without how it ends. */
+const resource = file => /^(?:.*\/)?Resources\/(.+)\.[^.]+$/.exec(file)?.[1]
+/** The sounds of an opened game by what its data calls them, each with its file as it stands in the game: the first, where there are several. */
+function soundsOf(project) {
+  const all = new Map()
+  for (const full of dataFiles(project.root)) if (audio.test(full)) {
+    const file = show(project.root, full), name = resource(file)
+    if (name && !all.has(name)) all.set(name, file)
+  }
+  return all
+}
+
 /** Opens a game's directory, or throws a ProjectError that says what is wrong with it.
  * Reads only. Files are given both as they stand in the game and in full. */
 function openProject(directory) {
@@ -186,8 +198,7 @@ function openProject(directory) {
   const assets = {sound: []}
   for (const full of dataFiles(root)) {
     const file = show(root, full)
-    // As Resources.Load has it: from the last folder of that name on, without how it ends.
-    if (audio.test(file)) { const at = /^(?:.*\/)?Resources\/(.+)\.[^.]+$/.exec(file); if (at) assets.sound.push(at[1]); continue }
+    if (audio.test(file)) { const at = resource(file); if (at) assets.sound.push(at); continue }
     if (taken.has(file) || full === manifestFile || file === manifest.types) continue
     let data
     try { data = JSON.parse(fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '')) }
@@ -200,4 +211,4 @@ function openProject(directory) {
     paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, authored, generated, problems}
 }
 
-module.exports = {openProject, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}
+module.exports = {openProject, soundsOf, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

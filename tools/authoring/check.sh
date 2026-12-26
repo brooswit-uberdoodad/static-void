@@ -20,10 +20,10 @@ mkdir "$out/runtime"
 python3 tools/authoring/older.py "$out/runtime" $(printf 'Packages/com.brooswit.staticvoid/Runtime/%s.cs ' "${runtimeFiles[@]}")
 # What Unity fills in, or the engine's own files leave unused, is no fault here.
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/app.exe" tools/authoring/{AppCheck,AppStubs,EditorPage}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.editor/App/*.cs "$out"/runtime/*.cs & app=$!
-# The game's own runner of playtest goals and its panel: the player has them as they are.
+# The game's own runner of playtest goals, its panel, and what plays its sounds: the player has them as they are.
 mkdir "$out/goals" "$out/panel"
 python3 tools/authoring/older.py "$out/goals" Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs
-python3 tools/authoring/older.py "$out/panel" Packages/com.brooswit.staticvoid/Runtime/PlaytestGoals.cs
+python3 tools/authoring/older.py "$out/panel" Packages/com.brooswit.staticvoid/Runtime/{PlaytestGoals,SoundVoices,CombatEvents}.cs
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/play.exe" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.player/Player/*.cs "$out"/{runtime,goals,panel}/*.cs & play=$!
 # What only a build for the web has is compiled as well. It runs nowhere here, and whether Unity
 # lets a package have what it names is still for Unity to say.

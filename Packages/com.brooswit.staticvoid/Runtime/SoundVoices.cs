@@ -3,6 +3,21 @@ using UnityEngine;
 
 namespace StaticVoid
 {
+    /// The clips of a game that weren't built in with it: whoever plays such a
+    /// game gives them here, by the paths that its sound tables name, before a
+    /// session starts. Any other path is looked for in Resources, as ever.
+    public static class SoundClips
+    {
+        static readonly Dictionary<string, AudioClip> given = new Dictionary<string, AudioClip>();
+
+        public static void Give(string path, AudioClip clip) => given[path] = clip;
+        internal static AudioClip Given(string path)
+        {
+            AudioClip clip;
+            return given.TryGetValue(path, out clip) ? clip : null;
+        }
+    }
+
     /// Plays clips at places in the world, a fixed number at once: what a
     /// character's combat and movement sounds are played with, each with voices
     /// of its own, so a crowd's footsteps never cost a blow its sound.
@@ -118,7 +133,8 @@ namespace StaticVoid
         {
             AudioClip clip;
             if (clips.TryGetValue(path, out clip)) return clip;
-            clip = Resources.Load<AudioClip>(path);
+            clip = SoundClips.Given(path);
+            if (clip == null) clip = Resources.Load<AudioClip>(path);
             if (clip == null) Debug.LogWarning("Static Void " + name + " sounds: no clip at Resources/" + path);
             clips[path] = clip;
             return clip;
