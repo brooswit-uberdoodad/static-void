@@ -78,6 +78,13 @@ export interface GrowthRules {
   gap: number;           // free ground round each, but for the road
   after: number;         // how many works of its plan a town has done before the first
   each: number;          // and how many more before each one after that, until the plan is done
+  /** Homes for those who are to come: once the town's own plan is done, or has no more room, this building goes up before all else out there, round the
+   * hall and then at the outposts, until what the town has laid out has beds for so many percent of its jobs, rounded up. Those are the jobs with a number
+   * of places, where there is no end to the others, and a home somebody has bought has no bed for the town. It goes over `most` and `hall`
+   * for that, but counts for them. Nobody more is raised for it: that goes by the jobs alone. Without this it builds none beyond its orders.
+   * before: buildings of the plan that wait for those homes, where a town lays its plan out along its roads (`natural`): as long as beds are short when
+   * one of them is next, the homes come first, and take the place of those the plan names later. With no room for one the plan goes on. */
+  homes?: {building: string, percent: number, before?: string[]};
 }
 
 const whole = (n: unknown, min: number, max: number) => Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
@@ -101,6 +108,11 @@ export function noGrowth(r: OutpostRules, g: GrowthRules): string | undefined {
   if (!whole(g.most, 1, 16)) return 'outposts grow by a most of 1..16';
   if (!whole(g.near, r.plot, r.apart >> 1)) return 'outposts grow near, from their plot to half of what they are apart';
   if (!whole(g.gap, 1, 8)) return 'outposts grow with a gap of 1..8 cells';
+  if (g.homes !== undefined) {
+    const {building, percent, before, ...more} = g.homes ?? {};
+    if (typeof building !== 'string' || !whole(percent, 1, 400) || Object.keys(more).length) return 'outposts homes are a building, 1..400 percent and what they come before, and nothing else';
+    if (before !== undefined && !(Array.isArray(before) && before.length && new Set(before).size === before.length && before.every(n => typeof n === 'string'))) return 'outposts homes come before one or more buildings, each named once';
+  }
   if (!whole(g.after, 1, 200) || !whole(g.each, 0, 50)) return 'outposts grow after 1..200 works, and each 0..50 more';
   return undefined;
 }

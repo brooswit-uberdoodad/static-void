@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs', 'steps'].map(f => path.join(
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, unpaid, waitingFor} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, bedsNeeded, unpaid, waitingFor} = require(out + '/jobs.js')
 const {attainable} = require(out + '/steps.js')
 
 // ---- What it owns ----
@@ -235,6 +235,29 @@ assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3
   // Out there only those of that very outpost go further, and who is at one counts among those who have the job.
   assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {guard: 1}}), 2); assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 1, guard: 1}}), 2 + 1)
   assert.equal(by([pair, lone(1), up()], {hall: 1}, {hands: 2, posts: 1, places: {club: 2, guard: 1}}), 2 + 3); assert.equal(by([pair, lone(1), up()], all, {hands: 2, posts: 1, places: {club: 1}}), 2 + 1 + 3 + 1)
+}
+
+// How many beds a town needs: one for everybody it has, and one for each place at a job that nobody has and nobody without a job can take.
+{
+  const of = (creature, role, at, more = {}) => ({creature, role, at, cost: {}, seconds: 1, ...more}), none = of('none', 'folk', 'hall'), hand = of('hand', 'worker', 'hall')
+  const club = of('club', 'militia', 'yard', {places: 3}), guard = of('guard', 'guard', 'yard', {places: 2}), sword = of('sword', 'soldier', 'yard'), all = {hall: 1, yard: 1}
+  const by = (jobs, has, stands = all, more = {}) => {
+    const town = {offered: (_, b) => stands[b] ?? 0, met: b => !!stands[b], workers: 2, hands: 2, posts: 0, places: {}, ...more}
+    return bedsNeeded(jobs, town, attainable(jobs, town, 'none'), Object.entries(has).flatMap(([c, n]) => Array.from({length: n}, () => ({creature: c.replace('away ', ''), out: c.startsWith('away ')}))))
+  }
+  const town = [none, hand, club, guard]; assert.equal(by(town, {}), 2 + 3 + 2); assert.equal(by(town, {hand: 2, club: 3, guard: 2}), 7, 'each has theirs')
+  for (let n = 0; n <= 9; n++) assert.equal(by(town, {none: n}), Math.max(7, n), 'who has no job yet can take one')
+  assert.equal(by(town, {hand: 2, none: 2}), 7); assert.equal(by(town, {hand: 2, none: 6}), 8, 'three without a job, and none left over')
+  assert.equal(by(town, {club: 5}), 5 + 2 + 2, 'two more than its places leave the others open'); assert.equal(by(town, {hand: 6, none: 1}), 6 + 5); assert.equal(by(town, {gone: 4}), 4 + 7, 'a job there no longer is')
+  // Seven who fight with no number of places, and seven places nobody has.
+  assert.equal(by([...town, sword], {sword: 7}), 14); assert.equal(by([...town, sword], {sword: 7, none: 7}), 14); assert.equal(by([...town, sword], {sword: 7, none: 8}), 15); assert.equal(by([...town, sword], {}), 7, 'and no end to it asks for no beds')
+  // Places nobody can ever come to ask for none, but whoever is there all the same has a bed.
+  const up = of('up', 'guard', 'yard', {from: ['club'], places: 3}), lone = {...club, places: 1}; assert.equal(by([none, hand, lone, up], {}), 2 + 1); assert.equal(by([none, hand, lone, up], {up: 1}), 1 + 2 + 1)
+  // The master of those who ride has one of their places, and any other one more.
+  const rider = of('rider', 'rider', 'yard', {places: 2, mounts: true}), first = of('first', 'rider', 'yard', {places: 1, master: 'rider', from: ['rider']})
+  assert.equal(by([none, hand, rider, first], {}), 4); assert.equal(by([none, hand, rider, first], {rider: 1, first: 1}), 4); assert.equal(by([none, hand, club, of('chief', 'militia', 'yard', {places: 1, master: 'club', from: ['club']})], {}), 6)
+  // An outpost's places are for those who are out there, and theirs at home are open.
+  const far = {posts: 1, places: {hand: 1, club: 2}}; assert.equal(by(town, {}, all, far), 7 + 3); assert.equal(by(town, {'away hand': 1, 'away club': 2}, all, far), 3 + 7); assert.equal(by(town, {hand: 2, club: 3, guard: 2}, all, far), 7 + 3)
 }
 
 fs.rmSync(out, {recursive: true, force: true})

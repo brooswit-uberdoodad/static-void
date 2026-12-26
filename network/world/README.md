@@ -3255,6 +3255,8 @@ down before they are in there, on its floor.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
+`towns-buys.test.cjs` sells the spare homes of two towns to a player and to somebody of a town, and none that anybody needs,
+nor one that somebody is on the way to a job in or where something paid for isn't done.
 `towns-people-jobs.test.cjs` gives a town of five jobs twice the beds: it stops at five, and one saved with more keeps them all.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
@@ -3308,7 +3310,36 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **A home somebody bought** has a row in the private table `home_owner`: the building, its town, and the character. The town has
   no beds there from then on, so it houses nobody in it and raises nobody for it. It stays theirs while they are away and through a new
   build, and goes back to the town with an owner who is gone for good. Only one that is nobody's and that nobody has a
-  bed in may be given over (`vacant`), so nobody loses theirs. Nothing sells one yet, and older rooms have no such row.
+  bed in may be given over (`vacant`), so nobody loses theirs. Older rooms have no such row.
+- **Buying one** is the intent `buyHome` (`home`, and `gold`, the most they agreed to), the same for a player and somebody of a town.
+  `sales: {homes: 100}` in the game's data turns it on: what a home costs, in percent of what its ground came to and its blocks cost, in gold,
+  goods at what a hundred of them are worth (`hundred`), rounded up. Without `sales` nothing is for sale. What the ground came to is kept when it is
+  paid, in the private table `home_ground`, so a new price for ground changes nothing for what stands. A home from the first day, which nobody
+  paid ground for, or from before that table goes by what ground costs now. With goods in it that the game gives no price, a home isn't sold.
+- **For sale is only a spare one**: a home that is whole and nobody's, that nobody has a bed, grows up or keeps anything in, with no goods or gear of
+  the town's there or meant for it. Nor while somebody is on the way to a job there or has a set put by for one, as in a room saved when that house
+  still had jobs: it is sold once both are done with, or they are dead. The same for anything the town has paid for there and that isn't done (next). A home once bought gives nobody of the town a job either, whatever a later build makes of it.
+  It stays private in any later build, also one that says such a house takes loads, grows, makes or sells something: nobody of the town
+  puts anything down there, takes anything up, picks, works or learns there, the town counts nothing in it as its own, and plans on other
+  buildings for all that. Only the walls are still the town's to mend. The houses nobody bought are what that build says.
+  And only while the beds in the town's other whole buildings are enough (`bedsNeeded`): one for everybody who lives there or is on the way, and one
+  more for each place at a job that nobody has and nobody without a job can take. So seven who fight with no number of places and seven places nobody
+  has are fourteen beds. Places nobody can ever come to keep none free. A job with no number of places keeps no bed free, but a town with one goes on raising people
+  while it has beds, so its homes fill up: give each job its `places` where homes are to be spare.
+- **What a town pays for ahead of time** is written down in the private table `paid_for`: what its people make at a bench, a batch of metal, a piece at a
+  smith's, a mount or a machine, and what a job takes besides the pay, with the building, what it cost and whether that came from what is put by
+  for war. The row goes when the thing is done. Where it can't be done any more, as the town no longer has the building, or it makes no such thing in this
+  build or is somebody's home now, the town has exactly what was paid back, once, where it came from and never in a home, whatever such a thing costs by
+  then; whoever was learning keeps their pay. That goes for a sword at a smithy that is gone too, due or not: nothing is made where there is nothing. In a building
+  that is there, but works no metal any more, it is finished if the game still knows it. Whoever dies learning a job takes what it took with them: that is used up, nothing of it comes back, and the row
+  goes as they do. A row with nothing behind it any more, as in a room saved before that, is crossed out at the town's next look, and gives nothing back.
+  Of what was begun before that table nobody knows what was paid or from where, so nothing is written down or given back for it: it is done as it was begun where
+  that can be, and otherwise it waits as it is, counted as nothing the town will have, and that home unsold, for a build where it can be done. Whoever was
+  learning such a job where there is none any more keeps their pay and looks for another.
+- **They buy it standing in it**, up, no foe of its town, with all of the gold in their own backpack. The town gets exactly what they pay, and
+  the row in `home_owner` is written with it, or nothing happens at all. People of a town never buy one by themselves: towns give them theirs.
+- **A client** reads `homes_in_my_room` (what is for sale and for how much, and what is mine) and `my_things_at_home` (mine alone), and calls
+  `buy_home_intent`, `keep_at_home` and `fetch_from_home`. Nobody is told who bought a home, only that it is no longer for sale.
 - **What is kept in a home** belongs to who put it there, not to the house. `keep` and `fetch` are intents of any character standing in
   the building: on a floor that one can walk to from its rooms without leaving it, so not in the air over it or on its roof; in ruins on
   whatever is left. `keep` only if they may use it (`mayUse`), up to a backpack's worth each. Their own they may fetch back
@@ -3538,6 +3569,18 @@ of the town's gates, and nothing after that asks which it was.
 
 - **What goes up.** The next of `order` whose `needs` stand and that there is room for, at the outpost with fewest round it, `most`
   to each. The first once the town has done `after` works of its plan, and one for every `each` more until that is done.
+- **Homes for the jobs.** `homes: {building: 'house', percent: 150, before: ['mill']}` in `grows` has a town lay out houses until it has beds for that
+  many percent of its jobs, rounded up, one house at a time. Off without it, and a saved town that gets it keeps all it has and builds what is missing.
+  - The jobs are those with a number of places that somebody can come to (`bedsNeeded`), at buildings that stand. A job without `places` has no end, so it can't count.
+  - The beds are those the town has laid out for its own people, up already or not. A house that is broken is mended and counts meanwhile. One somebody bought has no bed for
+    the town, so another goes up.
+  - Nobody is raised for it. People come for the jobs there are, each to a real bed, so the beds over that stay free (and can be bought, `towns.sales`).
+  - They go up once the town's own plan is done, or there is no more ground for it, before anything else of `order`, round the hall first and then at the
+    outposts. They go over `most` and `hall` but count for them.
+  - Where there is room for one at no root, neither at the hall nor at any outpost that stands, none goes up and the town goes on with what is left of its plan
+    and with `order`. After `again` seconds (`outposts.again`), or as long as the looking took if that was longer, once it can pay for one and isn't halfway looking for a place for something else, it looks for a home again; a new outpost is tried at once.
+  - `before`, on natural land alone, names buildings of the town's plan that wait for these homes. Whatever comes earlier in the plan goes up first as it did, and the homes take
+    the place of the houses the plan names later. `building` must be only a home, with beds in its rooms where beds have places. `towns-houses.test.cjs` checks it.
 - **Where.** At the end of a path, off a road that leads from that outpost or hall, by the way that costs least (`streets.ts`, below).
   Its middle is within `near` of the outpost's, which is never more than half of `apart`. `gap` cells round it stay clear of whatever else was built.
 - **In what order.** The way to it first, piece by piece, then the building. As with all a town builds out there, one work at a time.

@@ -211,6 +211,10 @@ export interface TownsDef {
   /** What the ground costs a town: road for each cell of a road, plot for each tile a building or a piece
    * of the wall stands on. Paid once, whole, before the work is begun; what stands on the first day is the town's already. */
   land?: {road?: Price, plot?: Price};
+  /** What a home nobody needs is sold for to whoever comes to live in it: homes is how many percent of what its ground and its blocks
+   * cost the town, 1..1000, so that 100 asks just that. Only one that stands whole, that nobody has a bed in, and that leaves the town
+   * a bed for each of its people and each job with a number of places. Takes folk. Without this no town sells any. */
+  sales?: {homes: number};
   /** How a town gets over what a player did to it, in seconds: it leaves them be `after` so long without another blow from them. Each more of
    * its people they kill doubles that, up to `most`; it remembers as long again. Default: it holds a killing against them for good. */
   forgive?: {after: number, most: number};
@@ -418,6 +422,12 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (what !== 'road' && what !== 'plot') fail('land has no ' + what + ', only road and plot');
     price(p, 'land ' + what);
   }
+  if (def.sales !== undefined) {
+    if (!folk) fail('sales takes folk');
+    const {homes, ...more} = def.sales ?? {} as {homes?: number};
+    if (!whole(homes, 1, 1000) || Object.keys(more).length) fail('sales needs homes, 1..1000 percent of what one cost, and nothing else');
+    if (!Object.keys(def.buildings).some(b => isHome(def, b))) fail('sales needs a building that is only a home');
+  }
   if (def.overburden !== undefined && (!weighty(def) || !whole(def.overburden, 1, 64)))
     fail('overburden needs structural strengths and a damage divisor of 1..64');
   for (const [id, b] of Object.entries(def.blocks ?? {})) {
@@ -532,6 +542,14 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       const why = noGrowth(out, out.grows);
       if (why) fail(why);
       for (const name of out.grows.order) if (!buildings[name] || [def.hall, out.building].includes(name)) fail('outposts grow by buildings other than halls and outposts, not ' + name);
+      if (out.grows.homes) {
+        const {building, before = []} = out.grows.homes, b = buildings[building];
+        if (!folk) fail('outposts homes take folk');
+        if (!b || !isHome(def, building)) fail('outposts homes must be a building that is only a home, not ' + building);
+        for (const name of before) if (!def.natural || name === building || !def.order.includes(name)) fail('outposts homes come before other buildings of the order on natural land, not ' + name);
+        // Where beds have places, one without any would go up for ever and house nobody.
+        if (def.natural && Object.values(buildings).some(o => hasBeds(def, o)) && !hasBeds(def, b)) fail('outposts homes need beds in the rooms of ' + building);
+      }
     }
   }
   if (def.grades !== undefined) {
