@@ -281,7 +281,9 @@ namespace StaticVoid.Authoring
         // ---- saving
 
         /// The files as they are now, if nothing is known to be wrong with what was changed.
-        void Save()
+        void Save() => Save(null);
+        /// agree: what stands for all that saved rooms lose by it, once the user has said that it may go.
+        void Save(string agree)
         {
             if (saving) return;
             if (!Data.Changed) { Say("There is nothing to save."); return; }
@@ -314,7 +316,7 @@ namespace StaticVoid.Authoring
             saving = true;
             since.Restart();
             Say("");
-            host.Save(root, files, trust, a =>
+            host.Save(root, files, trust, agree, a =>
             {
                 saving = false;
                 if (a.Ok)
@@ -322,6 +324,12 @@ namespace StaticVoid.Authoring
                     Data.MarkSaved();
                     made = -1;
                     Say("Saved " + string.Join(", ", files.Select(f => f.file)) + ". The engine takes the game as it is now.");
+                    return;
+                }
+                if (a.Agree != null)
+                {
+                    Say("Not saved.");
+                    Ask("Saved rooms would lose their towns", a.Problem + " Nothing is saved until you say so.", "Save anyway", () => Save(a.Agree));
                     return;
                 }
                 trust = null;

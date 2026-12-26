@@ -616,6 +616,33 @@ test('the plans of buildings and what they are made of are saved only if the ser
 test('towns are saved only if the server could make them', makes('towns'))
 test('the rules of towns are saved only if the server could make them', makes('town-rules'))
 
+test('a save that would found the towns of saved rooms anew is made only by who says that they may go', () => {
+  const file = 'data/world.json', c = require('./cases/town-rules.json'), [{kind, good}] = c.kinds
+  const world = placed(c.document, registry.types.find(t => t.id === kind), Object.values(good)[0])
+  const p = openProject(copy(d => {
+    fs.writeFileSync(path.join(d, file), JSON.stringify(world, null, 1) + '\n')
+    fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(c.beside.items))
+    fs.appendFileSync(path.join(d, 'rules.ts'), "export const equipmentSlots: string[] = [], backpackSize = 4, items = {ram: {hand: 'two', worth: 1}};\n")
+    edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(...c.beside.tiles.definitions.slice(5)) })
+  })), trust = rulesOf(p).hash
+  // As the editor's host does it.
+  const {all} = mine()
+  all.open(p.root)
+  const now = (change, agree) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return all.save(p.root, {trust, agree, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}) }
+  const further = d => { d.towns.distance.min += 20; d.towns.distance.max += 20 }, before = print(p.root), asked = now(further)
+  assert.deepEqual([asked.ok, asked.code], [false, 'loses'])
+  assert.match(asked.problem, /^With this, ember doesn't lie as before\. In rooms that were saved it is founded anew, and loses its buildings, people, stock and training\./)
+  for (const agree of [null, '', true, asked.agree.slice(1), '0'.repeat(64)]) assert.equal(now(further, agree).code, 'loses', String(agree))
+  assert.equal(print(p.root), before)
+  assert.deepEqual(now(further, asked.agree), {ok: true})
+  const {distance} = JSON.parse(readDocument(p, file)).towns
+  assert.deepEqual(distance, {min: 165, max: 205})
+  // What moves no town is nobody's loss, nor is what the server refuses anyway.
+  assert.deepEqual(now(d => { d.towns.wood.each++ }), {ok: true})
+  const refused = now(d => { further(d); d.towns.wood.stump = 1 })
+  assert.deepEqual([refused.ok, refused.agree], [false, undefined])
+})
+
 test('the first of what a file had no place for is saved in one of its own, under a name that will do', () => {
   const file = 'data/world.json', p = openProject(copy()), trust = rulesOf(p).hash, was = readDocument(p, file)
   const mount = {pace: 1, seat: 1, tall: 2, health: 3, rider: 50}

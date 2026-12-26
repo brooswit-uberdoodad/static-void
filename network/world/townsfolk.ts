@@ -322,7 +322,7 @@ const share = (key: string) => { let h = 7; for (let i = 0; i < key.length; i++)
  * then on. A town begun by a former order says so at the end: 0@9 is the first
  * of them, until it had nine works. */
 const footings = new WeakMap<TownHere, string[]>();
-function footing(seed: number, here: TownHere, laid: number): string | undefined {
+export function footing(seed: number, here: TownHere, laid: number): string | undefined {
   let all = footings.get(here);
   if (!all) {
     const {x, z, size, base, front} = here.site;
@@ -338,7 +338,7 @@ function footing(seed: number, here: TownHere, laid: number): string | undefined
 /** The town of a row as it lies and will go on: by today's order, or by the
  * former ones it says, or by one more that it lies by and so was begun by, up to
  * now. Nothing if the data no longer has any such town. */
-function laidAs(seed: number, today: TownHere, row: {plan: string, next: number}): TownHere | undefined {
+export function laidAs(seed: number, today: TownHere, row: {plan: string, next: number}): TownHere | undefined {
   const past = (row.plan.split(':')[2] ?? '').split(',').filter(Boolean).map(p => { const [order, until] = p.split('@').map(Number); return {order, until}; });
   const orders = towns!.former?.length ?? 0, last = past[past.length - 1]?.order ?? -1, mark = row.plan.split(':').slice(0, 2).join(':');
   if (past.some(p => p.order >= orders)) return undefined;

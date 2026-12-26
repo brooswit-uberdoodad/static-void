@@ -16,8 +16,14 @@ const path = require('node:path')
 const {spawnSync} = require('node:child_process')
 const {createHash} = require('node:crypto')
 const {openProject, ProjectError} = require('./open.cjs')
+const {decides, townsAs, lossOf} = require('./standing.cjs')
 
 const server = path.join(__dirname, '../network/world')
+
+// The towns that rooms may have of the last few games that were checked, by what those were: it takes seconds to find out.
+const rowsBy = new Map()
+const remember = (of, rows) => { rowsBy.delete(of); rowsBy.set(of, rows); if (rowsBy.size > 8) rowsBy.delete(rowsBy.keys().next().value) }
+const hashOf = text => createHash('sha256').update(text).digest('hex')
 
 // The engine's own files are the same in every check, and turning them into JavaScript takes a good part of one.
 const compiled = new Map()
@@ -57,8 +63,10 @@ const environment = () => ({
 /** Checks an opened game, which runs its rules. trust: the hash of the rules
  * (rulesOf) that the user has said may run. With another or none it runs
  * nothing and throws 'untrusted'. instead: other files in place of its own
- * tiles or world, to check an edit before it is saved. {ok, problem?, hash}:
- * hash is the one the server and the game compare their tiles by. */
+ * tiles or world, to check an edit before it is saved. {ok, problem?, hash, loses?}:
+ * hash is the one the server and the game compare their tiles by. loses, with
+ * instead: {text, hash}, what rooms that were saved would lose by it, for people,
+ * and what stands for exactly that. */
 function check(project, {trust, instead = {}} = {}) {
   const rules = rulesOf(project)
   if (trust !== rules.hash) throw new ProjectError('untrusted', `Checking ${project.name} runs its rules (${rules.file}), a program that can do anything you can on this computer. ` +
@@ -68,12 +76,22 @@ function check(project, {trust, instead = {}} = {}) {
     // The very rules that were trusted, not whatever the file holds by now.
     const trusted = path.join(out, 'trusted-rules.ts')
     fs.writeFileSync(trusted, rules.bytes)
+    const before = {tiles: project.paths.tiles, world: project.paths.world, rules: trusted}, after = {...before, ...instead}
+    const [was, now] = [before, after].map(({world}) => { try { return hashOf(decides(JSON.parse(fs.readFileSync(world, 'utf8')))) } catch { return '' } })
     let hash
-    try { hash = prepare(out, {tiles: instead.tiles ?? project.paths.tiles, world: instead.world ?? project.paths.world, rules: trusted}) }
-    catch (error) { return {ok: false, problem: error.message} }
-    const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 16 << 20, timeout: 120_000, cwd: out, stdio: ['ignore', 'pipe', 'pipe'], env: environment()})
+    try { hash = prepare(out, after) } catch (error) { return {ok: false, problem: error.message} }
+    if (was !== now) {
+      // What was no game to the server has no rooms.
+      if (!rowsBy.has(was)) try { fs.mkdirSync(path.join(out, 'was')); prepare(path.join(out, 'was'), before) } catch { rowsBy.set(was, []) }
+      if (rowsBy.has(was)) fs.writeFileSync(path.join(out, 'was.json'), JSON.stringify(rowsBy.get(was)))
+    }
+    const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, cwd: out, stdio: ['ignore', 'pipe', 'pipe'], env: environment()})
     const last = (run.stdout ?? '').trim().split('\n').at(-1)
-    try { return {...JSON.parse(last), hash} } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
+    try {
+      const {rows, ...result} = JSON.parse(last)
+      if (rows) { remember(was, rows.was); remember(now, rows.now) }
+      return {...result, hash}
+    } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
   } finally { fs.rmSync(out, {recursive: true, force: true}) }
 }
 
@@ -133,6 +151,18 @@ function buildable(out, seeds = 4, most = 60_000) {
   }
 }
 
+/** What rooms saved with the game as it was would lose with it as it is in out.
+ * out/was has that game, or out/was.json what is known of its towns. */
+function losing(out) {
+  const of = folder => name => require(path.join(folder, 'check', name + '.js')), known = path.join(out, 'was.json'), before = path.join(out, 'was')
+  if (!fs.existsSync(known) && !fs.existsSync(before)) return {}
+  let was = []
+  if (fs.existsSync(known)) was = JSON.parse(fs.readFileSync(known, 'utf8'))
+  else try { was = townsAs(of(before)).rows } catch { /* The server took no such game, so it has no rooms. */ }
+  const {rows: now, lost} = townsAs(of(out), was)
+  return {rows: {was, now}, ...lost.length && {loses: {text: lossOf(lost, was), hash: hashOf(JSON.stringify(lost))}}}
+}
+
 module.exports = {check, prepare, rulesOf}
 
 if (require.main === module) {
@@ -142,7 +172,7 @@ if (require.main === module) {
       require(path.join(server, 'test-module.cjs'))(out)
       fitting(out)
       buildable(out)
-      answer({ok: true})
+      answer({ok: true, ...losing(out)})
     } catch (error) { answer({ok: false, problem: error.message}) }
   } else if (process.argv.length < 3 || process.argv.length > 4 || (process.argv[3] ?? '--trust-rules') !== '--trust-rules') {
     console.error("Usage: node project/check.cjs DIRECTORY --trust-rules\nThis runs the game's rules, a program that can do anything you can on this computer."); process.exitCode = 2

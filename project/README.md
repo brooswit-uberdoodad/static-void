@@ -189,6 +189,11 @@ order in which towns build: the editor offers to put it there. Both are held aga
 file has, so what was added and not saved yet can go again. `lost` in `untouched.cjs` is
 the one for the save, and `Untouched.Lost` the editor's.
 
+What moves a town can't be held like that, so a save asks. `check` says in `loses`
+which towns of saved rooms the server would found anew, and `saveProject` answers
+`{ok: false, code: 'loses', problem, agree}` and writes nothing, unless it got that
+very `agree` ([EDITOR.md](EDITOR.md#towns-that-saved-rooms-would-lose)).
+
 What several kinds have alike is written once, in `parts` at the top of the file:
 a price, somebody's skills, a set of gear, a recipe. A `record` then gives the name of one as
 its `fields` or among them, and a list as its `of`. [RESOURCES.md](RESOURCES.md) is where each stands.

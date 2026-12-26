@@ -38,6 +38,7 @@ sealed class Link : IHost, IDisposable
     {
         var ask = (HttpWebRequest)WebRequest.Create(address + path);
         ask.Proxy = null;
+        ask.KeepAlive = false; // The host drops a connection that nobody used for some seconds.
         ask.Headers["X-Static-Void-Key"] = with ?? key;
         if (body != null)
         {
@@ -62,10 +63,10 @@ sealed class Link : IHost, IDisposable
     public void Folder(string path, Action<GameFolder> answer, Action<string> failed) => Get("/folder", HostMessages.Path(path), HostMessages.Folder, answer, failed);
     public void Pick(Action<string> answer, Action<string> failed) => Get("/pick", "{}", HostMessages.Picked, answer, failed);
     public void Load(string path, Action done, Action<string> failed) => Get("/load", HostMessages.Path(path), text => true, ok => done(), failed);
-    public void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer)
+    public void Save(string root, IList<(string file, string was, string text)> changes, string trust, string agree, Action<SaveAnswer> answer)
     {
         Saves++;
-        string said = Ask("/save", HostMessages.Saving(root, changes, trust));
+        string said = Ask("/save", HostMessages.Saving(root, changes, trust, agree));
         later.Enqueue(() => answer(HostMessages.Saved(said)));
     }
     int passes;
@@ -1036,6 +1037,19 @@ static class EditorCheck
         That(has.Except(had).Count() <= 3 && had.Except(has).Count() <= 2, "and little else is different: " + string.Join("\n", has.Except(had)));
         // From then on that one stays, too.
         That(e.Data.Locked(e.Record, new[] { "former", olds.ToString(), "0" }) != null, "what was saved is held");
+
+        // Farther apart, no town is where it was. That is saved only by who says that they may go.
+        string max = Of(e, "distance", "max"), further = (double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        was = Now(link, file);
+        e.Data.Set(e.Record, new[] { "distance", "max" }, further); Wait(p);
+        p.Hit(EditorKey.Save); Wait(p);
+        That(p.Sees("Saved rooms would lose their towns") && p.Sees("With this, * founded anew, and lose* Nothing is saved until you say so."), "it asks first: " + p.All());
+        Picture(p, game, "20-towns-lost");
+        p.Press("Cancel"); Wait(p);
+        That(!p.Sees("Saved rooms would*") && p.Sees("Not saved.") && Now(link, file) == was && e.Data.Changed, "and leaves the file as it was");
+        p.Hit(EditorKey.Save); Wait(p);
+        p.Press("Save anyway"); Wait(p);
+        That(p.Sees("Saved *") && Now(link, file).Split('\n').Except(was.Split('\n')).Single().Contains(further), "it is saved: " + p.All());
     }
 
     /// The pieces of towns: what a tileset says of them, one of them drawn, and a way up.

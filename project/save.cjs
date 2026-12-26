@@ -333,11 +333,14 @@ function allWrong(now, changes) {
 
 /** Saves changes, [{file, was, text}]: was is what the file held when it was read.
  * trust: as check wants it. Without it nothing is saved ('untrusted').
+ * agree: the hash of what rooms that were saved lose by it (check.cjs), which the
+ * user has said may go. Without that one it saves nothing that takes them anything:
+ * {ok: false, code: 'loses', problem, agree}.
  * backup: a folder outside the game that gets the files as they were.
  * {ok: true, hash} or, with nothing written, {ok: false, problem}, and
  * problems, [{file, type, key, at, path, text}], where it is known which records have them:
  * by key, or by at, which of its kind in the file, where several may have the same. */
-function saveProject(project, changes, {trust, backup} = {}) {
+function saveProject(project, changes, {trust, agree, backup} = {}) {
   // Opened again: the folder may be another by now.
   const now = openProject(project.root)
   if (new Set(changes.map(c => c.file)).size !== changes.length) fail('twice', 'A file is there twice.')
@@ -359,8 +362,9 @@ function saveProject(project, changes, {trust, backup} = {}) {
   try {
     for (const f of files) fs.writeFileSync(f.next, f.text, {mode: f.mode, flag: 'wx', flush: true})
     const instead = Object.fromEntries(['tiles', 'world'].flatMap(role => files.filter(f => f.file === now.files[role]).map(f => [role, f.next])))
-    const result = check(now, {trust, instead})
+    const {loses, ...result} = check(now, {trust, instead})
     if (!result.ok) return result
+    if (loses && loses.hash !== agree) return {ok: false, code: 'loses', problem: loses.text, agree: loses.hash}
     if (backup) for (const f of files) {
       const to = path.join(backup, f.file)
       fs.mkdirSync(path.dirname(to), {recursive: true})

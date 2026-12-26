@@ -186,6 +186,25 @@ one as large as Prototype Night it was 4 seconds for the first save after the
 start and 2 for each later one, on 4 processors with nothing else to do. A
 computer that is busy with other work takes several times that.
 
+### Towns that saved rooms would lose
+
+A server that starts with other data goes on with a saved town only where that
+lies as it did. Else it founds it anew, and what was built, stored and learned
+there is gone. Many things can move a town: its size and distance, its wall, how
+wide a plan is, the ground. So a save that touches any of them asks the server's
+own code which towns wouldn't lie as before ([`standing.cjs`](standing.cjs)), in
+every world that the game gives its rooms. If there are any, nothing is saved, and
+the window names them and asks. `Save anyway` saves, if it is still the same
+towns that go.
+
+It doesn't know which rooms there are, so it asks for a game that was never
+played, too. It goes by towns with all that they can have, so it may name one
+that no room had come as far with. It is about towns alone, and only about a save
+made here: what is changed in the files by hand isn't asked about.
+
+For Prototype Night on 4 processors, finding out took 5 seconds more for the first
+such save and 3 for each later one. Other saves take no longer than before.
+
 ## What nobody touched stays as it was
 
 A file is kept as text and a change replaces just the piece that it is about
@@ -224,7 +243,7 @@ see sounds, characters or what players see of items at all, and says nothing of 
 | Town tilesets, their tiles, and stairs and ladders | yes, the same | the server checks every tile's drawing, sides and places to work at, and that people can get through where a side says so. It says nothing of a word that no tile has on a side, which is most likely a slip: their descriptions do. What a plan calls for by a word is found by that word, so the last tile of a group, the last side with a word and the last stairs of a kind can't go while a plan needs them. [`cases/town-tiles.json`](cases/town-tiles.json) has which is whose |
 | Town wall patterns | yes, the same | the server checks that each side has as many columns as a tile is wide, and that what stands in them are blocks. It says nothing of a side that no tile has, nor of text in place of a number: their descriptions do. A pattern that a plan uses can't be renamed or go. It isn't tried out how a wall looks in a town, or whether people get through its doors. [`cases/wall-patterns.json`](cases/wall-patterns.json) has which is whose |
 | Towns: their names, whom each is at war with and its own look | yes, the same | the server checks all of it: names, that a look has a tile of the same shape and height, which others there are, and that somebody can live there. What it lets by is a title that is empty or a number, and a word that it doesn't know: their descriptions refuse those |
-| What all towns go by: the order they build in, their walls, roads, outposts, prices and folk | yes, the same | the server checks nearly all of it, and every save asks it. It knows nothing of what a game had before, and saved rooms count on that: a town goes on from the order it was begun by, and roads find their fences by their places. So those stay, and an order that is changed goes to the end of the ones from before, which the editor does at a press. Some numbers can't be held like that: with another size or distance the towns of saved rooms are founded anew, and the form says so. [`cases/town-rules.json`](cases/town-rules.json) has which is whose |
+| What all towns go by: the order they build in, their walls, roads, outposts, prices and folk | yes, the same | the server checks nearly all of it, and every save asks it. It knows nothing of what a game had before, and saved rooms count on that: a town goes on from the order it was begun by, and roads find their fences by their places. So those stay, and an order that is changed goes to the end of the ones from before, which the editor does at a press. Some numbers can't be held like that: with another size or distance the towns of saved rooms are founded anew. Then [the save asks first](#towns-that-saved-rooms-would-lose). [`cases/town-rules.json`](cases/town-rules.json) has which is whose |
 | The rest of the world pack: camps, called creatures and all else that is in it | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
 | Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a `.wav`, `.mp3` or `.ogg` in a folder called `Resources`, and the only one there of its name. Whether it is the right clip only ears can tell: the editor doesn't play it, but Load in the desktop app does |
 | What players see of items: their names, colours and tooltips, equipment slots, conditions, gathering spots, traders, looks of areas on the ground, default keys, and the settings of the inventory | yes, the same | only the client reads them, and it never says that one is wrong: a colour that it can't read is grey, a key that there isn't is the engine's own, and of two things in one place it takes one. So their descriptions have which keys, actions and slots there are, how a colour is written, what a number is cut to, and what only one of a kind can have. Whether the game's rules have such an item, slot or condition, and give the backpack as many places, isn't looked at |
