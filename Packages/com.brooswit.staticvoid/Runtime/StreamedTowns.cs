@@ -226,6 +226,7 @@ namespace StaticVoid
             var (work, lot) = remake.Dequeue();
             waiting.Remove((work, lot));
             if (town == null || town.Find(work.Key) != work) return;
+            long began = Probes.Begin();
             if (!townRoot)
             {
                 townRoot = new GameObject("Towns").transform;
@@ -282,6 +283,7 @@ namespace StaticVoid
             part.GetComponent<MeshFilter>().sharedMesh = mesh;
             part.GetComponent<MeshCollider>().sharedMesh = mesh;
             lots.parts[lot] = (part, mesh);
+            Probes.End(Probe.WorldTownMesh, began);
         }
 
         // Blocks over ground that isn't there would hang in the air.

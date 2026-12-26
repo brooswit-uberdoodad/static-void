@@ -59,6 +59,10 @@ games raise their own with
 [Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
 and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
 
+**Performance telemetry.** Off by default. Whoever runs a game or the editor
+can turn on numbers about frames, streaming, joins, server ticks and loading,
+kept by a small collector on the same computer. See [telemetry](telemetry/README.md).
+
 **Rigged voxel characters.** A game can draw other players, its creature and
 the local player's first-person arms as rigged voxel characters instead of
 capsules: `StaticVoidCharacters.Install(characterSetJson, material)` before a

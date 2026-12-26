@@ -16,4 +16,15 @@ function gamePage(action, host, port, database) {
   return `staticvoid://app/index.html?online=${action}&server=${host}:${port}&database=${database}`
 }
 
-module.exports = {DEFAULT_PORT, parseServer, gamePage}
+// What the game page may ask over the network: the server the menu picked
+// ("host:port"), and the one telemetry address if whoever runs the app gave it.
+function mayReach(url, allowed, telemetry) {
+  if (telemetry && url === telemetry) return true
+  try { const u = new URL(url); return (u.protocol === 'ws:' || u.protocol === 'http:') && u.host === allowed } catch { return false }
+}
+function contentPolicy(allowed, telemetry) {
+  return "default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' blob: data:" +
+    (allowed ? ` ws://${allowed} http://${allowed}` : '') + (telemetry ? ' ' + telemetry : '')
+}
+
+module.exports = {DEFAULT_PORT, parseServer, gamePage, mayReach, contentPolicy}

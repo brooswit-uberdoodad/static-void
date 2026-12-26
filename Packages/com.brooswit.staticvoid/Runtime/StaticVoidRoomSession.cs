@@ -409,6 +409,7 @@ namespace StaticVoid
                 return;
             }
 #if UNITY_WEBGL && !UNITY_EDITOR
+            Probes.Start(Probe.NetConnect);
             StaticVoidSessionBridge.Connect(name, databaseUri, databaseName, BrowserSessionAddress.PageTemplate);
 #else
             ConnectionFailed?.Invoke("Static Void WebGL bridge is unavailable outside a WebGL player.");
@@ -418,6 +419,8 @@ namespace StaticVoid
         public void JoinRoom(string requestedRoomId)
         {
             if (!bridgeConnected || string.IsNullOrEmpty(requestedRoomId)) return;
+            Probes.Start(Probe.NetJoin);
+            Probes.Start(Probe.NetFirstWindow);
             roomId = requestedRoomId;
             motion = null;
             items = null;
@@ -815,6 +818,9 @@ namespace StaticVoid
 
         public void StaticVoidSession_OnDisconnected(string unused)
         {
+            Probes.Forget(Probe.NetConnect);
+            Probes.Forget(Probe.NetJoin);
+            Probes.Forget(Probe.NetFirstWindow);
             bridgeConnected = false;
             state.MarkDisconnected();
             motion = null;
@@ -852,13 +858,16 @@ namespace StaticVoid
             var info = JsonUtility.FromJson<StaticVoidConnectionInfo>(payload);
             state.MarkConnected(info == null ? string.Empty : info.identity);
             bridgeConnected = true;
+            Probes.Finish(Probe.NetConnect);
             JoinRoom(roomId);
         }
 
         public void StaticVoidSession_OnSnapshot(string payload)
         {
             var snapshot = JsonUtility.FromJson<StaticVoidRoomSnapshot>(payload);
-            if (state.Apply(snapshot)) StateChanged?.Invoke(snapshot);
+            if (!state.Apply(snapshot)) return;
+            Probes.Finish(Probe.NetJoin);
+            StateChanged?.Invoke(snapshot);
         }
 
         public void StaticVoidSession_OnMotion(string payload)
