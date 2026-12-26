@@ -33,8 +33,16 @@ function standIns(out) {
   const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(out, file)), {recursive: true}); fs.writeFileSync(path.join(out, file), text) }
   put('editor/Build/out.loader.js', 'var createUnityInstance = async () => ({})\n')
   put('player/index.html', `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>In place of the player</title></head><body>
+<html lang="en-us"><head><meta charset="utf-8"><title>In place of the player</title>
+<style>#unity-container { position: absolute } #unity-container.unity-desktop { left: 50%; top: 50%; transform: translate(-50%, -50%) }</style>
+</head><body>
+<div id="unity-container" class="unity-desktop">
+  <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+  <div id="unity-footer">Its buttons</div>
+</div>
 <script>
+  document.querySelector("#unity-canvas").style.width = "960px";
+  document.querySelector("#unity-canvas").style.height = "600px";
   var script = document.createElement("script");
   script.src = "Build/out.loader.js";
   document.body.appendChild(script);

@@ -120,6 +120,15 @@ const load = (it, dir) => it.run(`void fetch('/load', {method: 'POST', headers: 
 async function plays(it, dir, health = 3) {
   assert.equal(await it.run("fetch('project/tiles.json').then(r => r.text())"), fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'))
   if (await it.run('window.played !== undefined')) assert.deepEqual(await it.run('played'), {health: [health], chunks: 9, ofItsTiles: true})
+  await fills(it)
+}
+
+/** The game has all of the page, without Unity's line of buttons under it. */
+async function fills(it) {
+  const {width, height, box, buttons} = await it.run(`(() => { const {x, y, width, height} = document.getElementById('unity-canvas').getBoundingClientRect(), under = document.getElementById('unity-footer')
+    return {width: innerWidth, height: innerHeight, box: [x, y, width, height], buttons: under.getClientRects().length} })()`)
+  assert(width > 960 && height > 600, `a page of ${width} by ${height}`)
+  assert.deepEqual([box, buttons], [[0, 0, width, height], 0])
 }
 
 /** Makes one tile's colour another through the editor's own way of saving, and looks at the file. */
