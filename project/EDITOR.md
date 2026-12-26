@@ -125,7 +125,8 @@ and music, and controls such as its attacks.
 **Sounds** are played by the engine as in the game's own build: its four files of
 them (moving, fighting, gear and used items) as they were saved, with the clips
 that they name. Those have to be `.wav`, `.mp3` or `.ogg`, which a page can play,
-and no two may have the same name. The editor's picker shows any other last, with
+and no two may have the same name. Data may spell a name with other capitals than
+the file has, as Unity finds it either way. The editor's picker shows any other last, with
 why it can't be used and what to do about it, and no sound that is changed can be
 saved with it. One that was in the data before stays as it is: the player leaves
 such a clip out and says which it is. What nothing in the engine does by itself, such

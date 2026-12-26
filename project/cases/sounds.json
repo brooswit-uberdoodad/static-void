@@ -113,6 +113,7 @@
       "document": {"format": 1},
       "good": {
         "any": {"event": "draw", "item": "", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "letters": {"event": "stow", "item": "", "clips": ["Sounds/HIT"], "volume": 0.5, "near": 2, "far": 30},
         "sword": {"event": "draw", "item": "sword", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30}
       },
       "bad": [
@@ -125,6 +126,7 @@
         {"gear-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
         {"gear-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
         {"gear-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
+        {"gear-sound": "any", "field": "clips", "value": ["SOUNDS/old"], "at": "clips/0", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
         {"gear-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
         {"gear-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
         {"gear-sound": "any", "field": "volume", "says": "This is needed."},

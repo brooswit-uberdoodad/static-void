@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const {createHash} = require('node:crypto')
-const {ProjectError, soundsOf} = require('./open.cjs')
+const {ProjectError, soundsOf, alike} = require('./open.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {readDocument} = require('./save.cjs')
 
@@ -52,8 +52,9 @@ function snapshot(project, folder) {
   const clips = [], named = new Set(sounds.filter(kind => shown[kind]).flatMap(kind => clipsIn(shown[kind])))
   const files = named.size ? soundsOf(project) : new Map()
   for (const name of named) {
-    const {file, not = 'There is no such file.'} = files.get(name) ?? {}
-    if (file && !files.get(name).not) clips.push({name, file: `sounds/${clips.length + 1}${path.extname(file).toLowerCase()}`, bytes: fs.readFileSync(path.join(project.root, file))})
+    // Under the name that the data says, which the engine asks for.
+    const {file, not = file ? undefined : 'There is no such file.'} = files.get(alike(files.keys(), name)) ?? {}
+    if (!not) clips.push({name, file: `sounds/${clips.length + 1}${path.extname(file).toLowerCase()}`, bytes: fs.readFileSync(path.join(project.root, file))})
     else { left.push(`the clip ${name}: ${not}`); clips.push({name}) }
   }
   if (clips.length) listing.clips = clips.map(({name, file}) => ({name, file}))

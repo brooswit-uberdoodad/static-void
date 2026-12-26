@@ -91,6 +91,8 @@ namespace StaticVoid.Authoring
         }
 
         public string TextOf(string file) => files.Find(f => f.Name == file)?.Json.Text;
+        /// What data says for a file may be in other letters: Unity finds Feet/tap as feet/TAP too.
+        public static bool Alike(string one, string other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
         /// The files of a kind that the game can load by name, by those names. Null: nobody has looked.
         public IReadOnlyList<string> Assets(string kind) => assets.TryGetValue(kind, out var all) ? all : null;
         /// Of what else there is of a kind, by name, why nothing should name it.
@@ -483,7 +485,7 @@ namespace StaticVoid.Authoring
             if (what != null) { say(at, what); return; }
             if (f.Kind == "record") Look(value, f.Fields, at, say);
             else if (f.Kind == "ref" && !There(f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + f.To.Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
-            else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Contains(value.Text) == false) say(at, Unusable(f.Asset).TryGetValue(value.Text, out var why) ? why : "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
+            else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.Kind == "list")
             {
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");

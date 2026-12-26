@@ -91,7 +91,7 @@ namespace StaticVoid.Authoring
             var all = Data.Assets(row.Field.Asset).Concat(not.Keys).ToList();
             PickFrom("Which " + row.Field.Asset, all, FileOf, o => not.ContainsKey(o) ? "can't be used" : o.Substring(0, Math.Max(0, o.Length - FileOf(o).Length - 1)), o => null,
                 text => all.Where(o => text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).All(w => o.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToList(),
-                o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)), o => not.TryGetValue(o, out var why) ? why : null);
+                o => ProjectData.Alike(o, row.Value.Text), o => Change(row.Path, JsonText.Quote(o)), o => not.TryGetValue(o, out var why) ? why : null);
         }
         static string FileOf(string name) => name.Substring(name.LastIndexOf('/') + 1);
 

@@ -180,6 +180,10 @@ function clipsIn(files) {
   }
   return all
 }
+/** The name that the game's own files have it by, of one that data says: Unity finds
+ * `Feet/tap` as `feet/TAP` as well. Undefined if there is none; one of them if several are alike,
+ * which none of them can be used for then. */
+const alike = (names, said) => { const all = [...names], one = said.toLowerCase(); return all.includes(said) ? said : all.find(name => name.toLowerCase() === one) }
 /** The sounds of an opened game, as `clipsIn` has them. */
 const soundsOf = project => clipsIn([...dataFiles(project.root)].map(full => show(project.root, full)))
 
@@ -227,4 +231,4 @@ function openProject(directory) {
     paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, unusable, authored, generated, problems}
 }
 
-module.exports = {openProject, soundsOf, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}
+module.exports = {openProject, soundsOf, alike, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

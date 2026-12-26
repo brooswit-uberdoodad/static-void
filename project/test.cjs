@@ -947,15 +947,20 @@ test('an edited sound is in what is played, with the clips it names', () => {
   assert.deepEqual([old.left, old.clips], [[], [['Feet/one', 'sounds/1.wav', 'RIFF Feet/one.wav']]])
   assert.match(save(['Feet/old'])[0].text, /can't play art/)
   assert.match(save(['Feet/twice'])[0].text, /2 sounds called Feet\/twice/)
+  assert.match(save(['feet/TWICE'])[0].text, /2 sounds called Feet\/twice/i)
+  assert.match(save(['feet/OLD'])[0].text, /can't play art/)
+  assert.deepEqual(save(['feet/ONE']), [])
   assert.deepEqual(save(['Feet/Two & ü', 'Feet/one']), [])
   // Those that a file named before are left out by the player, which is told of them.
   const was = JSON.parse(readDocument(project, file))
-  fs.writeFileSync(path.join(project.root, file), JSON.stringify({...was, sounds: [{...was.sounds[0], clips: ['Feet/Two & ü', 'Feet/one', 'Feet/old', 'Feet/twice']}]}, null, 1))
+  fs.writeFileSync(path.join(project.root, file), JSON.stringify({...was, sounds: [{...was.sounds[0], clips: ['Feet/Two & ü', 'Feet/one', 'Feet/old', 'Feet/twice', 'feet/ONE', 'feet/TWICE']}]}, null, 1))
   const now = taken()
   assert.notEqual(now.version, old.version)
-  assert.deepEqual(now.clips, [['Feet/Two & ü', 'sounds/1.mp3', 'RIFF Feet/Two & ü.MP3'], ['Feet/one', 'sounds/2.wav', 'RIFF Feet/one.wav'], ['Feet/old'], ['Feet/twice']])
+  assert.deepEqual(now.clips, [['Feet/Two & ü', 'sounds/1.mp3', 'RIFF Feet/Two & ü.MP3'], ['Feet/one', 'sounds/2.wav', 'RIFF Feet/one.wav'], ['Feet/old'], ['Feet/twice'], ['feet/ONE', 'sounds/5.wav', 'RIFF Feet/one.wav'], ['feet/TWICE']])
+  // Named in other letters than its file is, as Unity finds it too, it is there under the name that the data has.
+  const twice = 'The game has 2 sounds called Feet/twice, and any of them could be the one that is heard: art/Resources/Feet/Twice.wav, art/Resources/Feet/twice.ogg. Give all but one of them another name.'
   assert.deepEqual(now.left, ["the clip Feet/old: Static Void can't play art/Resources/Feet/old.aiff. Make it a .wav, .ogg or .mp3 file.",
-    'the clip Feet/twice: The game has 2 sounds called Feet/twice, and any of them could be the one that is heard: art/Resources/Feet/Twice.wav, art/Resources/Feet/twice.ogg. Give all but one of them another name.'])
+    'the clip Feet/twice: ' + twice, 'the clip feet/TWICE: ' + twice.replace('Feet/twice,', 'Feet/Twice,')])
   // Another clip by the same name is another game too, and one that went since is said.
   fs.writeFileSync(path.join(project.root, 'art/Resources/Feet/one.wav'), 'RIFF louder')
   assert.notEqual(taken().version, now.version)

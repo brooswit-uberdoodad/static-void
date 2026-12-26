@@ -387,6 +387,9 @@ static class ProjectDataCheck
         clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
         That(clips.CanAdd && clips.Nothing == null && p.Problems().Count == 0, "silent, and can have one");
         Same(Form.Fresh(p, clips.Field, clips.Value), "\"sounds/hit\"", "the first there is");
+        // Unity finds it by other capitals too, so it is the same one then, and right as it is.
+        p.AddTo(at(0), P("clips"), "\"SOUNDS/Hit\"");
+        That(!Form.Of(p, at(0)).Single(r => r.Label == "Clips").CanAdd && p.Problems().Count == 0, "the same in other capitals");
         // A game without any that can be played: silent as well, and why there is nothing to pick.
         var silent = new JsonText(one("wall", "").Replace("\"sounds/hit\"", ""));
         p = Holding(description, "combat-sound", new JsonText(from.Text.Replace("\"sounds\": [\"sounds/hit\"]", "\"sounds\": []")), new JsonText("{\"format\":1}").Root, new[] { silent.Root }, silent);

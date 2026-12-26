@@ -141,7 +141,7 @@ namespace StaticVoid.Authoring
                 {
                     // The first choice that isn't there yet.
                     if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
-                    if (f.Of.Kind == "asset" && project.Assets(f.Of.Asset) is IReadOnlyList<string> some) return some.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
+                    if (f.Of.Kind == "asset" && project.Assets(f.Of.Asset) is IReadOnlyList<string> some) return some.Where(o => list.Members.All(m => !ProjectData.Alike(m.Value.Text, o))).Select(JsonText.Quote).FirstOrDefault();
                     return Fresh(project, f.Of);
                 }
                 return null;
