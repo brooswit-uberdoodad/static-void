@@ -182,7 +182,8 @@ static class ProjectDataCheck
         That(Form.Of(p, newer).Single(r => r.Path[0] == "id").Locked == null, "the number of a new tile can be chosen");
         p.Set(newer, P("id"), "2");
         That(p.Problems().Count(x => x.Text.StartsWith("Another tile")) == 2, "one number twice");
-        That(p.Records(p.TypeOf("tile")).Where(r => r.Key == "2").All(r => p.Locked(r, P("id")) == null), "either of two that share a number can get another");
+        var shared = p.Records(p.TypeOf("tile")).Where(r => r.Key == "2").ToList();
+        That(shared.Count == 2 && shared.Single(r => p.Locked(r, P("id")) == null).Node["shape"].Text == p.Find("tile", "5").Node["shape"].Text, "of two that share a number the new one can get another");
         while (p.Changed) p.Undo();
         p.Rules.Add(new ProjectData.Rule { Type = "tile", Look = (d, r, say) => { if (r.Key == "1") say(P("rgb"), "Too blue."); } });
         That(p.Problems().Single().Text == "Too blue.", "a rule of a game's own");
@@ -692,6 +693,35 @@ static class ProjectDataCheck
         That(more.Key == "boots-copy" && more.HomePath.Last() == "0" && told(u) == "", "one more in its town: " + told(u));
         u.Undo();
         Same(u.TextOf("w"), was, "all taken back");
+
+        // Each town has its own by a name, as a save has it: that the other has one too doesn't make either free to get another.
+        Func<ProjectData, ResourceRecord, bool> stays = (p, r) => p.Locked(r, P("name")) != null;
+        Func<ProjectData, string, string, List<ResourceRecord>> those = (p, home, key) => p.Records(p.TypeOf("study")).Where(r => r.HomePath.Last() == home && r.Key == key).ToList();
+        That(stays(u, of(u, "study", "0", "march")) && stays(u, of(u, "study", "1", "march")), "one name in two towns");
+        That(Refused(() => u.Set(of(u, "study", "1", "march"), P("name"), "\"walk\"")).Contains("nothing here can tell what goes by it"), "and neither gets another");
+        // One that was made since gets the name of one that was there: only the new one can be put right, or taken out.
+        foreach (string from in new[] { "march", "boots" })
+        {
+            string to = from == "march" ? "boots" : "march";
+            if (from == "march") u.Set(of(u, "study", "0", "boots"), P("seconds"), "7");
+            more = u.Duplicate(of(u, "study", "0", from));
+            That(!stays(u, more), "a new one can get another name");
+            u.Set(more, P("name"), JsonText.Quote(to));
+            var two = those(u, "0", to);
+            var old = two.Single(r => stays(u, r));
+            var made = two.Single(r => !stays(u, r));
+            That(two.Count == 2 && old.Node["after"]?.Text == (to == "boots" ? "march" : null) && made.Node["after"]?.Text == (from == "boots" ? "march" : null), "the one that was there stays by its name, beside a new " + to);
+            That(Refused(() => u.Delete(old)).Contains("nothing here can tell what still needs it"), "nor can it go");
+            That(stays(u, of(u, "study", "1", "march")), "nor is that of the other town any freer");
+            u.Set(made, P("name"), "\"walk\"");
+            That(told(u) == "" && stays(u, of(u, "study", "0", to)) && !stays(u, of(u, "study", "0", "walk")), "put right: " + told(u));
+            while (u.Changed) u.Undo();
+        }
+        // Two that had one name when they were saved aren't known by it, so either can be put right.
+        var twice = new ProjectData("{\"name\":\"Studies\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"}],\"manifest\":\"m\",\"authored\":[\"w\"],\"generated\":[],\"types\":" + Types(description) + "}", f => was.Replace("\"boots\"", "\"march\""));
+        That(those(twice, "0", "march").Count == 2 && those(twice, "0", "march").All(r => !stays(twice, r)), "a name that two had");
+        twice.Set(those(twice, "0", "march")[1], P("name"), "\"boots\"");
+        That(!stays(twice, of(twice, "study", "0", "march")) && !stays(twice, of(twice, "study", "0", "boots")), "until it is saved");
     }
     static void Units(string description)
     {

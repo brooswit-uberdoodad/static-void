@@ -586,6 +586,26 @@ const makes = (...names) => () => {
       assert.equal(now(rum).problem, undefined)
       continue
     }
+    // Each town knows its own by their names, whatever the other calls its own.
+    if (kind === 'study') {
+      const two = whole(good), [march, boots] = Object.values(good), stays = "study march  It can't be taken out or get another name: nothing here can tell what still needs it.", again = 'study march name Another study has this too.'
+      two.towns.towns.push({...structuredClone(two.towns.towns[0]), name: 'tide'})
+      const says = (held, change) => {
+        const then = structuredClone(held), text = JSON.stringify(held, null, 1) + '\n'
+        change(then.towns.towns[1].studies, then)
+        fs.writeFileSync(path.join(p.root, file), text)
+        return (saveProject(p, [{file, was: text, text: JSON.stringify(then, null, 1) + '\n'}], {trust}).problems ?? []).filter(x => x.type === kind).map(x => [x.type, x.key, x.path.join('/'), x.text].join(' '))
+      }
+      assert.deepEqual(says(two, s => { s[0].name = 'walk'; delete s[1].after }), [stays])
+      // A new one by the same name frees neither: the one that was there still has to be there.
+      assert.deepEqual(says(two, s => { s.push({...march, seconds: 9}) }), [again])
+      assert.deepEqual(says(two, s => { s.push({...march, name: 'walk', seconds: 9}) }), [])
+      // Two that had one name when they were saved can be told apart again.
+      const twice = structuredClone(two)
+      twice.towns.towns[1].studies = [march, {...march, label: boots.label}]
+      assert.deepEqual(says(twice, s => { s[1].name = 'walk' }), [])
+      fs.writeFileSync(path.join(p.root, file), was)
+    }
     if (kind === 'town') {
       const {ember, tide} = good, more = names => whole({...good, ...Object.fromEntries(names.map(name => [name, {...tide, name}]))})
       const says = data => now(data).problems.map(x => [x.type, x.key, x.path.join('/'), x.text].join(' '))

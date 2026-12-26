@@ -1381,6 +1381,21 @@ static class EditorCheck
         e.Go(study); Wait(p);
         That(p.Sees("Studied at") && p.Sees("For whom (*") && p.Sees("Cost") && p.Sees(file + ", in " + town.Name), "a study of a town: " + p.All());
         Picture(p, game, "13-study");
+        // Its name stays, also where another town has a study of that name, and one that is made since doesn't free it.
+        const string stays = "This stays: nothing here can tell what goes by it.";
+        var shared = all.FirstOrDefault(r => all.Count(o => o.Key == r.Key) > 1) ?? study;
+        e.Go(shared); Wait(p);
+        That(p.Sees(stays), "the name of a study that the game has: " + p.All());
+        Picture(p, game, "13-study-name");
+        p.Press("Duplicate"); Wait(p);
+        That(!p.Sees(stays), "that of a new one can be another: " + p.All());
+        p.Press(p.Beside("Name")[0]);
+        p.Type(shared.Key); p.Hit(EditorKey.Enter); Wait(p);
+        That(e.Record.Key == shared.Key && !p.Sees(stays), "also once it is that of one that was there: " + p.All());
+        e.Go(e.Data.Records(shared.Type).First(r => r.Is(shared))); Wait(p);
+        That(p.Sees(stays), "which stays: " + p.All());
+        while (e.Data.Changed) e.Data.Undo();
+        e.Go(study); Wait(p);
         // Those of its own town: that it trains, and that they call.
         var called = e.Data.In(town, e.Data.TypeOf("called-unit"));
         var other = e.Data.Records(e.Data.TypeOf("called-unit")).First(r => !called.Any(c => c.Is(r)));

@@ -286,9 +286,9 @@ namespace StaticVoid.Authoring
             else AddTo(r, owed.Value.path, owed.Value.raw);
         }
         /// Whether a field is what the game knows a record by. Such a record can't get another one, as a save has it
-        /// (project/save.cjs), unless it has none yet, or shares it with another and so isn't known by it.
+        /// (project/save.cjs), unless it had none, or shared it with another in the same list and so wasn't known by it.
         bool Known(ResourceRecord r, string[] path) => path.Length == 1 && r.Type.Shape == "list" && r.Type.Key != "" && path[0] == r.Type.Key && !r.Type.Many && !r.Type.Spare && r.Key != ""
-            && WasThere(r) && Records(r.Type).Count(o => o.Key == r.Key) == 1;
+            && Alike(r, File(r).Was).Count == 1 && WasThere(r);
         /// Without a key: why there can't be another record of the kind.
         string Locked(OpenFile file, ResourceType type, string key, string[] path)
         {
@@ -528,9 +528,18 @@ namespace StaticVoid.Authoring
         /// code or a saved world goes by can't be seen from here.
         bool WasThere(ResourceRecord r)
         {
-            var was = File(r).Was.Root.At(r.Path.Take(r.Path.Length - 1));
-            return was != null && was.Members.Any(m => (r.Type.Shape == "map" ? m.Key : r.Type.Key == "" ? null : m.Value[r.Type.Key]?.Text) == r.Key);
+            if (r.Type.Shape == "map") return File(r).Was.Root.At(r.Path) != null;
+            var was = Alike(r, File(r).Was);
+            var now = Alike(r, File(r).Json);
+            if (was.Count != 1 || now.Count < 2) return was.Count > 0;
+            // A new one was given the key of one that was there: that one is the one most like it.
+            Func<JsonNode, int> same = o => o.Members.Count(m => was[0][m.Key] is JsonNode stood && File(r).Was.Raw(stood) == File(r).Json.Raw(m.Value));
+            return now.OrderByDescending(same).First().Start == r.Node.Start;
         }
+        /// Those in a text of its file that have its key, in the list that it is in:
+        /// each town may have a study of the same name.
+        static List<JsonNode> Alike(ResourceRecord r, JsonText text) => r.Type.Key == "" ? new List<JsonNode>()
+            : text.Root.At(r.Path.Take(r.Path.Length - 1))?.Members.Select(m => m.Value).Where(o => (o[r.Type.Key]?.Text ?? "") == r.Key).ToList() ?? new List<JsonNode>();
         string FreeKey(ResourceRecord r)
         {
             var taken = Taken(r.Type, r);
