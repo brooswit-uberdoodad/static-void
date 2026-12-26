@@ -1,7 +1,7 @@
 'use strict'
 // The editor's timings as the Static Void app is to take them (editing.cjs): the
-// app laid out as it is packaged, with what editing.cjs says it needs, and run from
-// there with nothing of this checkout and no NODE_PATH. It opens a copy of the
+// editor's files in a folder of their own, with what editing.cjs says it needs and
+// nothing else of this checkout, and no NODE_PATH. It opens a copy of the
 // engine's small game, saves an edit to it and loads it, over the editor's own
 // address. Needs typescript, as saving does:
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node telemetry/editing.test.cjs
@@ -10,7 +10,6 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const {spawn} = require('node:child_process')
 const {test, after} = require('node:test')
-const {layOut} = require('../packaging/static-void/lay-out.cjs')
 const {collector} = require('./collector.cjs')
 const {needs} = require('./editing.cjs')
 
@@ -40,11 +39,8 @@ async function beside(app, yard) {
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sv-editing-')))
 after(() => fs.rmSync(scratch, {recursive: true, force: true}))
 const root = path.join(__dirname, '..'), yard = path.join(root, 'project/examples/pocket-yard'), app = path.join(scratch, 'app')
-const typescript = path.dirname(require.resolve('typescript/package.json')), build = path.join(scratch, 'out')
-fs.mkdirSync(path.join(build, 'Build'), {recursive: true})
-for (const f of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(build, 'Build', f), '')
-layOut(app, {build, typescript, version: require('typescript/package.json').version})
-for (const f of needs) { fs.mkdirSync(path.dirname(path.join(app, f)), {recursive: true}); fs.copyFileSync(path.join(root, f), path.join(app, f)) }
+for (const [from, to] of [['project', 'network/world'].map(f => [path.join(root, f), f]), [[path.dirname(require.resolve('typescript/package.json')), 'node_modules/typescript']], needs.map(f => [path.join(root, f), f])].flat())
+  fs.cpSync(from, path.join(app, to), {recursive: true})
 
 let homes = 0
 async function run(env) {
