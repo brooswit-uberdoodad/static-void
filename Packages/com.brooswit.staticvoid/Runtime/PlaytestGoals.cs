@@ -9,22 +9,38 @@ namespace StaticVoid
     // It does nothing until the tester presses Start tracking, keeps progress
     // only on this device for this build and list, and sends nothing: the
     // report leaves only when the tester copies or downloads it.
+    // It can have several lists to pick from. Each keeps its own progress, and
+    // those that are tracked all go on while another one is shown.
     public sealed class PlaytestGoals : MonoBehaviour
     {
         [SerializeField] TextAsset list;
         [SerializeField] string resource = "PlaytestGoals";
         [SerializeField] KeyCode toggleKey = KeyCode.G;
 
-        PlaytestRun run;
-        string key, error, status;
-        bool open;
+        /// One list: what it is played as, or what is wrong with it.
+        sealed class Shown { public PlaytestRun Run; public string Key, Error; }
+        const string Choice = "StaticVoid.Playtest.List";
+        TextAsset[] several;
+        string build;
+        Shown[] all = Array.Empty<Shown>();
+        Shown now;
+
+        PlaytestRun run => now?.Run;
+        string status;
+        bool open, picking;
         Vector2 scroll;
         string noteFor, note = "";
 
         public PlaytestRun Run => run;
+        /// Whether the panel is up, and so needs the mouse and the keys.
+        public bool Open => open;
 
         /// Adds the panel once, for games that build their scene in code.
-        public static PlaytestGoals Install(TextAsset goals = null)
+        public static PlaytestGoals Install(TextAsset goals = null) => Install(goals == null ? null : new[] { goals }, null);
+
+        /// The same with several lists, which the tester picks from. build: what is
+        /// played, where that isn't this app itself. Progress and reports are for it.
+        public static PlaytestGoals Install(TextAsset[] goals, string build)
         {
             var existing = FindAnyObjectByType<PlaytestGoals>();
             if (existing != null) return existing;
@@ -32,7 +48,8 @@ namespace StaticVoid
             DontDestroyOnLoad(go);
             go.SetActive(false);
             var panel = go.AddComponent<PlaytestGoals>();
-            panel.list = goals;
+            panel.several = goals;
+            panel.build = build;
             go.SetActive(true);
             return panel;
         }
@@ -42,34 +59,72 @@ namespace StaticVoid
 
         void Awake()
         {
-            var asset = list != null ? list : Resources.Load<TextAsset>(resource);
-            if (asset == null) { enabled = false; return; }
+            if (several == null)
+            {
+                var asset = list != null ? list : Resources.Load<TextAsset>(resource);
+                if (asset == null) { enabled = false; return; }
+                several = new[] { asset };
+            }
+            all = Array.ConvertAll(several, Read);
+            string chosen = PlayerPrefs.GetString(Choice, "");
+            now = Array.Find(all, s => s.Run != null && s.Run.List.milestone == chosen);
+            // Nothing picked yet: ask first, where there is something to pick from.
+            picking = now == null && all.Length > 1;
+            now = now ?? (all.Length > 0 ? all[0] : null);
+        }
+        Shown Read(TextAsset asset)
+        {
             try
             {
                 var goals = PlaytestRun.Parse(asset.text);
-                key = PlaytestRun.Key(goals, BuildId);
-                run = new PlaytestRun(goals, BuildId, PlayerPrefs.GetString(key, ""));
+                string of = build ?? BuildId, key = PlaytestRun.Key(goals, of);
+                return new Shown { Key = key, Run = new PlaytestRun(goals, of, PlayerPrefs.GetString(key, "")) };
             }
-            catch (ArgumentException e) { error = e.Message; Debug.LogWarning("Playtester goals: " + e.Message); }
+            catch (ArgumentException e)
+            {
+                Debug.LogWarning("Playtester goals: " + e.Message);
+                return new Shown { Error = e.Message };
+            }
         }
 
         void OnEnable()
         {
             PlaytestEvents.Raised += Heard;
             // Picks up a goal already met when a saved run resumes with tracking on.
-            if (run != null && run.State.tracking) PlaytestEvents.Restate();
+            if (Array.Exists(all, s => s.Run != null && s.Run.State.tracking)) PlaytestEvents.Restate();
         }
         void OnDisable() => PlaytestEvents.Raised -= Heard;
 
         void Heard(PlaytestEvent e)
         {
-            if (run != null && run.Observe(e)) Save();
+            foreach (var s in all) if (s.Run != null && s.Run.Observe(e)) Save(s);
         }
 
-        void Save()
+        void Save() => Save(now);
+        static void Save(Shown one)
         {
-            PlayerPrefs.SetString(key, run.Save());
+            PlayerPrefs.SetString(one.Key, one.Run.Save());
             PlayerPrefs.Save();
+        }
+
+        static string Title(PlaytestGoalList of) => string.IsNullOrEmpty(of.title) ? of.milestone : of.title;
+        /// The lists by their titles, to press one.
+        void Pick()
+        {
+            var style = new GUIStyle(GUI.skin.button) { wordWrap = true, alignment = TextAnchor.MiddleLeft };
+            scroll = GUILayout.BeginScrollView(scroll);
+            foreach (var s in all)
+            {
+                if (s.Run == null) { GUILayout.Label(s.Error); continue; }
+                if (!GUILayout.Button((s == now ? "> " : "") + Title(s.Run.List) + "  " + s.Run.Completed + "/" + s.Run.List.goals.Length, style)) continue;
+                now = s;
+                picking = false;
+                scroll = Vector2.zero;
+                noteFor = status = null;
+                PlayerPrefs.SetString(Choice, s.Run.List.milestone);
+                PlayerPrefs.Save();
+            }
+            GUILayout.EndScrollView();
         }
 
         void OnGUI()
@@ -86,10 +141,12 @@ namespace StaticVoid
             }
             GUILayout.BeginArea(new Rect(Screen.width - w - 10, 10, w, Mathf.Min(560, Screen.height - 20)), GUI.skin.box);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(run == null ? "Playtester goals" : (run.List.title ?? run.List.milestone) + "  (v" + run.List.version + ")");
+            GUILayout.Label(run == null || picking ? "Playtester goals" : Title(run.List) + "  (v" + run.List.version + ")");
+            if (all.Length > 1 && GUILayout.Button(picking ? "Back" : "Lists", GUILayout.Width(60))) { picking = !picking; scroll = Vector2.zero; }
             if (GUILayout.Button("Close", GUILayout.Width(60))) open = false;
             GUILayout.EndHorizontal();
-            if (run == null) { GUILayout.Label(error ?? "No goals list in this build."); GUILayout.EndArea(); return; }
+            if (picking) { Pick(); GUILayout.EndArea(); return; }
+            if (run == null) { GUILayout.Label(now?.Error ?? "No goals list in this build."); GUILayout.EndArea(); return; }
             if (!run.State.tracking)
             {
                 GUILayout.Label("These goals guide this milestone's playtest. Tracking is off until you start it. " +

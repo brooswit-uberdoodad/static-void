@@ -110,7 +110,8 @@ Then, for any game's directory, an edited copy or not:
 
 and **Play solo** in the window that opens. `NEWFOLDER` is the desktop app that
 every game gets (`packaging/desktop`), with the world server built from the game's
-rules, world and tiles, and its tiles, characters and items beside the page. It
+rules, world and tiles, and its tiles, characters, items and every list of
+playtest goals beside the page. It
 needs what the server's build needs ([its README](../network/world/README.md)):
 Linux, `bwrap`, `SPACETIMEDB_283` and `STATIC_VOID_SDK_ROOT`. The game's directory
 is only read. As with every new version of a game, each edit starts in a new
@@ -120,6 +121,11 @@ It is the engine's runtime and the same server as in the game's own build, but
 only what the engine does with data by itself. What a game does with code or
 Unity files of its own isn't in it: tiles without a `shape`, its models, materials
 and sounds, and controls such as its attacks.
+
+**Goals** (G) shows a game's playtest goals as they were saved: with several
+lists it asks which, by their titles. Progress is kept for the game as it is, so
+after an edit of it they begin again. Goals that wait for an event that only a
+game's own code raises can be read there, and never get done.
 
 ## Saving
 
@@ -252,4 +258,6 @@ about Unity. Whether Unity compiles it, and what it looks like there, only Unity
 can say. The player runs on it in the same way, with the page that `play.cjs`
 makes: what is made up there (`pretend.cjs`) is the player's build, the server's
 and its client's. So that shows that a game's own tiles, the ones that its server
-has, reach the engine, and not that anybody can walk on them.
+has, reach the engine, and not that anybody can walk on them. The goals are shown
+by the engine's own panel there, and one that has to be met twice since an edit
+that was saved and opened again is met there in just that way.

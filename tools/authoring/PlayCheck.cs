@@ -3,7 +3,8 @@
 // made (pretend.cjs), and gives it to the engine, whose StreamedWorld takes the
 // tiles. The engine's session, characters and items only note here what they
 // were given, as they need much more of Unity.
-//   PlayCheck.exe PAGE TILES
+// A game's playtest goals are shown by the engine's own panel, as it is.
+//   PlayCheck.exe PAGE TILES LIST GOAL LISTS   the titles of a goal that has to be met twice since it was edited, and of its list, and how many lists there are
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -16,7 +17,7 @@ using UnityEngine;
 
 namespace StaticVoid
 {
-    public sealed class StaticVoidFirstPerson : MonoBehaviour { public bool look = true; }
+    public sealed class StaticVoidFirstPerson : MonoBehaviour { public bool look = true; public float lookSpeed = 2; }
     public sealed class BrowserRoute { }
     public static class Given
     {
@@ -67,6 +68,78 @@ static class PlayCheck
         var words = new Words();
         GUI.Pass(words, new Event { rawType = EventType.Repaint }, () => player.Tell("OnGUI"));
         return words.Said;
+    }
+    /// The panel of goals as it stands after a button of it is pressed, if one is.
+    static string Goals(string press = null)
+    {
+        var panel = UnityEngine.Object.FindAnyObjectByType<PlaytestGoals>();
+        if (panel == null) return null;
+        var words = new Words();
+        if (press != null)
+        {
+            GUI.Press = press;
+            GUI.Pass(words, new Event { rawType = EventType.MouseUp }, () => panel.Tell("OnGUI"));
+            That(GUI.Press == null, "there is a button " + press);
+        }
+        GUI.Pass(words, new Event { rawType = EventType.Layout }, () => panel.Tell("OnGUI"));
+        GUI.Pass(words, new Event { rawType = EventType.Repaint }, () => panel.Tell("OnGUI"));
+        GameObject.Frame();
+        return words.Said + "\n";
+    }
+    /// Meets a goal once, as the engine or a game's code tells of it.
+    static void Meet(PlaytestGoal goal)
+    {
+        // Mono's compiler doesn't see that a row of pairs is one.
+        var fields = (goal.where ?? new PlaytestField[0]).Select(f => ValueTuple.Create(f.key, (object)f.value)).ToArray();
+        typeof(PlaytestEvents).GetMethod("Raise").Invoke(null, new object[] { goal.@event, fields });
+    }
+    static StaticVoidFirstPerson Eye => GameObject.All.Single(o => o.tag == "MainCamera").GetComponent<StaticVoidFirstPerson>();
+
+    static void Edited(string page, string list, string title, int lists)
+    {
+        Func<string, string> beside = name => page.Replace("/index.html", "/" + name + "/index.html");
+        string goal = "\n[ ] " + title + "\n";
+        var player = Start(page);
+        Eye.enabled = true;
+        Input.Clicked = true; GameObject.Frame(); Input.Clicked = false;
+        That(Goals().StartsWith("\n[Goals 0/") && Cursor.lockState == CursorLockMode.Locked, "the goals stay out of the way: " + Goals());
+        That(Goals("Goals ").Split('\n').Count(l => l.Contains("  0/")) == lists, "every list is there to pick from: " + Goals());
+        That(Cursor.lockState == CursorLockMode.None && Eye.lookSpeed == 0, "with the mouse");
+        Input.Clicked = true; GameObject.Frame(); Input.Clicked = false;
+        That(Cursor.lockState == CursorLockMode.None, "which a click there doesn't take");
+        string said = Goals(list + "  ");
+        That(said.Contains(goal), "the list that was edited: " + said);
+        That(said.Substring(said.IndexOf(goal, StringComparison.Ordinal) + goal.Length).Split('\n').Take(2).Contains("    0 of 2"), "its goal has to be met twice, as it was saved: " + said);
+        var panel = UnityEngine.Object.FindAnyObjectByType<PlaytestGoals>();
+        var its = panel.Run.List.goals.Single(g => g.title == title);
+        Meet(its);
+        That(Goals().Contains("    0 of 2\n"), "nothing counts before it is started");
+        Goals("Start tracking");
+        Meet(its);
+        said = Goals();
+        That(said.Contains(goal) && said.Contains("    1 of 2\n"), "once isn't enough: " + said);
+        Goals("Close");
+        That(!panel.Open && Eye.lookSpeed == 2, "and the player looks around again");
+        End();
+
+        // The same game goes on where it was, with the list that was picked. One that was edited since begins again.
+        player = Start(page);
+        said = Goals("Goals ");
+        That(said.Contains(goal) && said.Contains("    1 of 2\n"), "it goes on: " + said);
+        Goals("Lists"); Goals("Back");
+        Meet(UnityEngine.Object.FindAnyObjectByType<PlaytestGoals>().Run.List.goals.Single(g => g.title == title));
+        That(Goals().Contains("\n[x] " + title + "  ("), "twice is: " + Goals());
+        End();
+        player = Start(beside("later"));
+        said = Goals("Goals ");
+        That(said.Contains(goal) && said.Contains("    0 of 2\n") && said.Contains("[Start tracking]"), "another game than that: " + said);
+        End();
+        player = Start(beside("gone"));
+        That(Says(player) == "Not all of the game's playtest goals can be read." && Goals("Goals ").Contains("\n[x] " + title + "  (") && Given.All.ContainsKey("tiles"), "the lists that are there: " + Says(player));
+        End();
+        player = Start(beside("bare"));
+        That(Says(player) == "" && Goals() == null && Given.All.ContainsKey("tiles"), "and a game without any has no panel");
+        End();
     }
     static void End() { foreach (var o in GameObject.All.ToArray()) UnityEngine.Object.Destroy(o); GameObject.Frame(); }
 
@@ -127,7 +200,9 @@ static class PlayCheck
         End();
         player = Start("");
         That(Says(player).StartsWith("This plays a game from its page") && Given.Order.Count == 0, "no page");
-        Console.WriteLine("PASS player: " + checks + " checks, given its " + string.Join(", ", had));
+        End();
+        Edited(page, args[2], args[3], int.Parse(args[4]));
+        Console.WriteLine("PASS player: " + checks + " checks, given its " + string.Join(", ", had) + ", and " + args[4] + " lists of goals with one edited");
         return 0;
     }
 }

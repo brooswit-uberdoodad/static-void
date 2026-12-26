@@ -20,14 +20,16 @@ mkdir "$out/runtime"
 python3 tools/authoring/older.py "$out/runtime" $(printf 'Packages/com.brooswit.staticvoid/Runtime/%s.cs ' "${runtimeFiles[@]}")
 # What Unity fills in, or the engine's own files leave unused, is no fault here.
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/app.exe" tools/authoring/{AppCheck,AppStubs,EditorPage}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.editor/App/*.cs "$out"/runtime/*.cs & app=$!
-$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/play.exe" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.player/Player/*.cs "$out"/runtime/*.cs & play=$!
+# The game's own runner of playtest goals and its panel: the player has them as they are.
+mkdir "$out/goals" "$out/panel"
+python3 tools/authoring/older.py "$out/goals" Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs
+python3 tools/authoring/older.py "$out/panel" Packages/com.brooswit.staticvoid/Runtime/PlaytestGoals.cs
+$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/play.exe" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.player/Player/*.cs "$out"/{runtime,goals,panel}/*.cs & play=$!
 # What only a build for the web has is compiled as well. It runs nowhere here, and whether Unity
 # lets a package have what it names is still for Unity to say.
-$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -target:library -define:UNITY_WEBGL -out:"$out/web.dll" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.{editor/App,player/Player}/*.cs "$out"/runtime/*.cs & web=$!
+$mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -target:library -define:UNITY_WEBGL -out:"$out/web.dll" tools/authoring/{PlayCheck,AppStubs}.cs $authoring/*.cs Packages/com.brooswit.staticvoid.{editor/App,player/Player}/*.cs "$out"/{runtime,goals,panel}/*.cs & web=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/data.exe" tools/authoring/ProjectDataCheck.cs $authoring/*.cs & data=$!
-# The game's own runner of playtest goals, for what it says of the same cases as the save and the editor.
-mkdir "$out/goals"
-python3 tools/authoring/older.py "$out/goals" Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs
+# What that runner says of the same cases as the save and the editor.
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/goals.exe" tools/authoring/{GoalCheck,AppStubs}.cs $authoring/*.cs "$out"/goals/*.cs & goals=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/window.exe" tools/authoring/EditorCheck.cs tools/authoring/EditorPage.cs $authoring/*.cs
 wait $data
