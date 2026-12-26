@@ -24,6 +24,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reconnect.test.cjs
 node network/world/names.test.cjs
 # A game as a directory: found, listed and checked, whichever game it is.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs
+# The server that is built once for every game is, with a game in front, that game's own.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/any-game.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node packaging/static-void/test.cjs
 # A game's own desktop app starts with what is in its folder, whichever way it was put together.
 node packaging/desktop/test.cjs

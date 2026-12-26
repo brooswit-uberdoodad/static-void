@@ -34,9 +34,9 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
     }
   }
 
-  function run(file, args) {
+  function run(file, args, stdio = 'ignore') {
     log('run', file, args.join(' '))
-    return spawn(path.join(bin, exe(file)), args, {cwd: root, shell: false, windowsHide: true, stdio: 'ignore'})
+    return spawn(path.join(bin, exe(file)), args, {cwd: root, shell: false, windowsHide: true, stdio})
   }
 
   async function publish(port) {
@@ -44,9 +44,13 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
     if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === version) return
     const child = run('spacetimedb-cli', ['--root-dir', path.join(root, 'cli'), 'publish', '--no-config',
       '--server', `http://127.0.0.1:${port}`, '--anonymous', '--yes=skip-login', '--delete-data=never',
-      '--js-path', module, database])
-    const code = await new Promise(resolve => { child.once('exit', resolve); child.once('error', () => resolve(-1)) })
-    if (code !== 0) throw Error(`Could not set up the local world (publish exited ${code})`)
+      '--js-path', module, database], ['ignore', 'ignore', 'pipe'])
+    let said = ''
+    child.stderr?.setEncoding('utf8').on('data', text => { said = (said + text).slice(-4000) })
+    const code = await new Promise(resolve => { child.once('close', resolve); child.once('error', () => resolve(-1)) })
+    // Among it is what is wrong with the module, if that is what it was.
+    const why = said.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map(line => line.trim()).filter(Boolean).slice(-6).join('\n')
+    if (code !== 0) throw Error(`Could not set up the local world (publish exited ${code})${why && ':\n' + why}`)
     fs.writeFileSync(marker, version)
   }
 
@@ -85,10 +89,12 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
         }
         await wait(100)
       }
-      const message = dead ? 'The local server stopped while starting' : 'The local server did not start'
+      throw Error(dead ? 'The local server stopped while starting' : 'The local server did not start')
+    })().catch(async error => {
+      // Whatever went wrong, nothing stays behind, so that the next start is a new one.
       if (running === current) await stop()
-      throw Error(message)
-    })()
+      throw error
+    })
     return current.ready
   }
 
