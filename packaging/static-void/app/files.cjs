@@ -23,10 +23,12 @@ const pick = () => ask({pick: true}, 'picked'), trusts = trust => ask({trust}, '
 
 ;(async () => {
   const {games} = require('./project/games.cjs'), {host} = require('./project/host.cjs'), {player} = require('./play.cjs')
-  const all = games(), playing = player(path.join(home, 'worlds'), trusts), {directory, mode, problem} = JSON.parse(process.argv[2])
+  // Off, which it is unless the environment says otherwise, it gives back what it is given.
+  const its = require('./telemetry/editing.cjs').editing({version: require('./package.json').version})
+  const all = its.games(games()), playing = player(path.join(home, 'worlds'), its.asks(trusts)), {directory, mode, problem} = JSON.parse(process.argv[2])
   // The world server is a process of its own, and would stay.
   process.on('exit', () => { playing.stop().catch(() => {}) })
-  process.on('disconnect', () => playing.stop().finally(() => process.exit()))
+  process.on('disconnect', () => playing.stop().catch(() => {}).then(() => its.stop()).finally(() => process.exit()))
 
   // What can't be done is said by the start screen. It has a directory in place only if that is one to go on with.
   let started = problem, at = directory
@@ -34,7 +36,7 @@ const pick = () => ask({pick: true}, 'picked'), trusts = trust => ask({trust}, '
     at = undefined
     all.open(directory, {copy: mode === 'edit-copy'})
   } catch (error) { started = error.message }
-  const load = async root => process.send({show: 'player', ...await playing.load(root)})
+  const load = its.load(async root => process.send({show: 'player', ...await playing.load(root)}))
   const it = await host(all, {app: editor, pick, load, started, at})
 
   // The start screen says itself what went wrong, but not an open game. A user's own no is nothing to tell them.

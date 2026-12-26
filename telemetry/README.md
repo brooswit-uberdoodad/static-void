@@ -119,8 +119,11 @@ await its.stop()                               // as its window closes, a second
 
 There `mount` is Open with the game's files read, `load` reading an open game
 again, `save` a save with the engine's check in it, and `preview` until Load has
-the game up. `needs` lists the files that an app has to have in it for this. The
-Static Void app doesn't call it yet.
+the game up. `needs` lists the files that an app has to have in it for this.
+
+The Static Void app does that in each window's process, and hands the player's page
+the same settings while a game plays. Start it with the environment above; without
+it, nothing is sent and neither page may reach any other address.
 
 ## Limits
 
@@ -198,6 +201,8 @@ no Unity: these are the hooks and the engine's own C#, **not a player's frame ra
 On the same day the reviewer built it for WebGL with Unity 6000.3.30f1, and read
 a real SpacetimeDB 2.8.3 with `--scrape`: one join and eight heartbeats, counted
 exactly. The WebGL build in Electron on Linux sent nothing when off, and three
-batches when local, in an older scene that joins no world. Not run yet: a real
-client that joins with telemetry on, the packaged desktop app, and anything on
-LaunchDarkly's side.
+batches when local, in an older scene that joins no world. Then Pocket Yard's own
+desktop app, with the real player and server and no network but its own: off, no
+batch; local, three, none refused, with frames, memory, nine chunks and a join of
+136 ms. Not run yet: the Static Void app with Unity's real builds and telemetry on,
+and anything on LaunchDarkly's side.

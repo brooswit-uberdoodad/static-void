@@ -81,7 +81,8 @@ Electron's `RunAsNode` fuse on, as it is by default.
 Each window has a process of its own for a game's files, and its page can reach nothing
 but that. To play a game that process (`play.cjs`) puts the game's rules, world and tiles
 in front of the world server and runs it with SpacetimeDB on 127.0.0.1. Then the page is the
-player's, and can reach only that server. Nothing is built or downloaded for it.
+player's, and can reach only that server (and, with [telemetry](../telemetry/README.md)
+turned on, that one address). Nothing is built or downloaded for it.
 
 A game's rules are a program with all that the user can do, so before they run Windows (or
 whichever system it is) asks whether to trust them, however the game was picked: in the start
