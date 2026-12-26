@@ -246,8 +246,8 @@
     {"key":"label","kind":"text","label":"Title","filled":true},
     {"key":"enemies","kind":"list","label":"At war with","help":"Every other town without this list, and none with an empty one. Two towns are at war if either says so.","of":{"kind":"ref","to":"town","another":true}},
     {"key":"paint","kind":"signs","label":"Its own look","help":"Which tile it has in place of another one. It is built as in the plans, and then looks its own way.","keys":{"to":"tile"},
-      "of":{"kind":"ref","to":"tile","where":{"shape":["block","floor","ramp","beam"]},"like":{"same":["shape","height"],"has":["capRgb","ledge","beam"]},
-        "fits":"This must have the same shape and height as the tile that it is in place of, and a top of its own colour, a ledge or a beam only if that has one."}},
+      "of":{"kind":"ref","to":"tile","where":{"shape":["block","floor","ramp","beam"]},"like":{"same":["shape","height","ledge.sides","ledge.base","ledge.height","beam.ways","beam.base","beam.height"],"has":["capRgb"]},
+        "fits":"This must have the same shape and height as the tile that it is in place of, the same ledge or beam, and a top of its own colour only if that has one."}},
     {"key":"units","kind":"records","to":"town-unit","label":"Units","min":1,"required":true,"help":"Who can live and work here."},
     {"key":"called","kind":"records","to":"called-unit","label":"Called units","help":"Whom its people can call up."},
     {"key":"studies","kind":"records","to":"study","label":"Studies","help":"What it can learn."}

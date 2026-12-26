@@ -31,6 +31,7 @@ static class ProjectDataCheck
         {
             // Those of one kind, or of a few in a game with these items and sounds.
             var all = new JsonText(File.ReadAllText(cases));
+            if (all.Root["alike"] != null) { Looks(File.ReadAllText(args[1]), all); continue; }
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
             if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); Plans(File.ReadAllText(args[1])); }
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-structure") Scopes(File.ReadAllText(args[1]), all);
@@ -412,6 +413,25 @@ static class ProjectDataCheck
         p.Delete(made);
         while (p.CanUndo != null) p.Undo();
         Same(p.TextOf("t"), was, "all taken back");
+    }
+    // Which tiles a town's own look can have for which: what is offered, and what is told of any other. test.cjs holds the engine to the same.
+    static void Looks(string description, JsonText cases)
+    {
+        const string world = "{\"format\": 1, \"towns\": {\"towns\": [{\"name\": \"ember\", \"paint\": {}}]}}";
+        var p = new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"i\"},{\"document\":\"world\",\"file\":\"t\"}],\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}",
+            f => f == "t" ? world : "{\"format\": 2, \"definitions\": " + cases.Raw(cases.Root["tiles"]) + "}");
+        var of = p.TypeOf("town").Fields.Single(f => f.Key == "paint").Of;
+        foreach (var group in cases.Root["alike"].Members.Select(m => m.Value.Members.Select(o => o.Value.Text).ToList()))
+            foreach (string one in group)
+            {
+                Same(string.Join(" ", p.Choices(p.Find("town", "ember"), of, p.TypeOf("tile"), one).Select(r => r.Key)), string.Join(" ", group), "tiles for " + one);
+                foreach (var other in p.Records(p.TypeOf("tile")))
+                {
+                    p.Set(p.Find("town", "ember"), P("paint", one), other.Key);
+                    That(p.Problems(p.Find("town", "ember")).Any(x => x.Text == of.Fits && x.Path.SequenceEqual(P("paint", one))) != group.Contains(other.Key), one + " as " + other.Key);
+                    p.Undo();
+                }
+            }
     }
     // What stands along the sides of a tileset's tiles: each by its name in it, and all of it is one map by the words on those sides.
     static void Towns(string description, JsonText all)

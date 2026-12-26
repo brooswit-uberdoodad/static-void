@@ -12,7 +12,7 @@ const {openProject, alike, ProjectError} = require('./open.cjs')
 const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
-const {validators, saves, wrongIn} = require('./validate.cjs')
+const {validators, saves, wrongIn, areLike} = require('./validate.cjs')
 const {untouched, exact, bodyOf} = require('./untouched.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
@@ -226,10 +226,9 @@ function knowing(project, then) {
     record: (kind, key, by, as, place, split) =>
       all(kind).some(r => (place === undefined || r.place === place) && (as ? has(r.record?.[as], key, split) : r.key === key || by.some(b => r.record?.[b] === key))),
     fits: (kind, key, where, place) => all(kind).some(r => (place === undefined || r.place === place) && r.key === key && Object.entries(where).every(([k, values]) => values.includes(String(r.record?.[k] ?? '')))),
-    // Whether two have the same in some fields, and in others both have something or neither does.
-    like: (kind, key, other, {same, has}) => {
+    like: (kind, key, other, like) => {
       const [a, b] = [key, other].map(k => all(kind).find(r => String(r.key) === String(k))?.record)
-      return isObject(a) && isObject(b) && same.every(k => a[k] === b[k]) && has.every(k => Object.hasOwn(a, k) === Object.hasOwn(b, k))
+      return isObject(a) && isObject(b) && areLike(project.types.types.find(t => t.id === kind).fields, a, b, like)
     },
     asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
   }

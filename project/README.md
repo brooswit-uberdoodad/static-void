@@ -169,8 +169,10 @@ Each place that has nothing yet is there to be filled. Without `options` there c
 hundreds, as for how many of each item a recipe makes, and one more is picked from a list.
 They can go by what the records have in a field too, with `as` and `split`. What
 such a field holds may be a key as well that has to be `like` the one that it is named after: the
-`same` in some fields, and with or without the ones in `has` as that is. So a town's own look has a
-tile of the same shape and height in place of another, with a ledge only for one with a ledge. The
+`same` in some fields, or in those of a part of them (`ledge.base`), a list in any order, and with
+or without the ones in `has` as that is. A field that means nothing for a record, by its `when`,
+doesn't count. So a town's own look has a tile of the same shape in place of another, with the same
+ledge or beam to the number, as the engine's `alike` (`tower.ts`) wants them. The
 editor starts a new one with the record itself. A list of text that is `drawn` is rows of those signs, as
 many each way as the field `size` of the record it is in says, by the `signs` in
 another field there. The `view` `drawing` paints them, and shows what the engine has as

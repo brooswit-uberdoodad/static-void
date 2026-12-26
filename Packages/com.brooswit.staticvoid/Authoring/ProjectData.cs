@@ -577,8 +577,21 @@ namespace StaticVoid.Authoring
         {
             if (sign == null || f.Same.Length + f.Has.Length == 0) return true;
             var from = Records(to.Type).FirstOrDefault(o => o.Key == sign);
-            return from != null && from.Node.Kind == JsonKind.Object && f.Same.All(k => Said(from, k) == Said(to, k)) && f.Has.All(k => from.Node[k] == null == (to.Node[k] == null));
+            return from != null && from.Node.Kind == JsonKind.Object && to.Node.Kind == JsonKind.Object &&
+                f.Same.All(k => Plain(Counted(from, k)) == Plain(Counted(to, k))) && f.Has.All(k => Empty(Counted(from, k)) == Empty(Counted(to, k)));
         }
+        /// What a record has in a field, or in one of a part of it ("ledge.base"), or null
+        /// also where that means nothing for such a record, as the height of a floor.
+        static JsonNode Counted(ResourceRecord r, string path)
+        {
+            var steps = path.Split('.');
+            var field = r.Type.Fields?.FirstOrDefault(x => x.Key == steps[0]);
+            return field != null && !Meant(field, r.Node) ? null : r.Node.At(steps);
+        }
+        // What two values have to have alike to be the same: a number however it is written, and a list in any order.
+        static string Plain(JsonNode n) => n == null ? null : n.Kind == JsonKind.Array ? "[" + string.Join(",", n.Members.Select(m => Plain(m.Value)).OrderBy(x => x, StringComparer.Ordinal)) + "]"
+            : n.TryNumber(out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : n.Kind + " " + n.Text;
+        static bool Empty(JsonNode n) => n == null || n.Kind == JsonKind.Null || n.Text == "" || n.Text == "false" || n.TryNumber(out double d) && d == 0;
         internal static bool Fits(FieldType f, ResourceRecord to) => f.Where.All(w => w.Value.Contains(Said(to, w.Key) ?? ""));
         /// Whether any name will do, as nothing here says which there are.
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();

@@ -17,6 +17,7 @@ const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
+const {areLike} = require('./validate.cjs')
 const {games} = require('./games.cjs')
 const {host, KEY} = require('./host.cjs')
 const {playable} = require('./play.cjs')
@@ -882,6 +883,46 @@ test('sounds have no names: they are added, moved and taken out, and lose nothin
   const twice = heard(file, {format: 1, sounds: [any, any]})
   assert.equal(save(twice, file, d => { d.sounds.pop() }).problem, undefined)
   assert.deepEqual(JSON.parse(readDocument(twice, file)).sounds, [any])
+})
+
+test("a town's own look has only tiles that the engine takes for the ones they are in place of", () => {
+  // The engine's own answer, from its own files.
+  const ts = require('typescript'), loaded = new Map(), engine = name => {
+    if (!loaded.has(name)) {
+      const module = {exports: {}}
+      loaded.set(name, module.exports)
+      const {outputText} = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../network/world', name + '.ts'), 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}})
+      new Function('exports', 'require', 'module', outputText)(module.exports, from => engine(path.basename(from)), module)
+    }
+    return loaded.get(name)
+  }
+  const {tiles, alike} = require('./cases/like.json'), {alike: same, badShape} = engine('tower'), type = registry.types.find(t => t.id === 'town')
+  const {fields} = registry.types.find(t => t.id === 'tile'), {like, fits} = type.fields.find(f => f.key === 'paint').of
+  // As survey.ts has them from the file.
+  const info = ({shape, height, climb, ledge, beam, capRgb}) => ({shape, height: shape === 'block' ? height : 1, climb, ...ledge && {ledge}, ...beam && {beam}, ...capRgb && {capRgb}})
+  assert.deepEqual(alike.flat().sort((a, b) => a - b), tiles.map(t => t.id))
+  for (const a of tiles) {
+    assert.equal(badShape(a, id => tiles.find(t => t.id === id)), undefined, `tile ${a.id}`)
+    for (const b of tiles) {
+      const together = alike.some(g => g.includes(a.id) && g.includes(b.id))
+      assert.deepEqual([same(info(a), info(b)), areLike(fields, a, b, like)], [together, together], `${a.id} as ${b.id}`)
+    }
+  }
+
+  // In a game: what it refuses leaves every file, and what it takes is there when the game is opened again.
+  const {document, beside} = require('./cases/towns.json'), file = 'data/world.json', at = id => id + 100
+  const dir = copy(d => {
+    fs.writeFileSync(path.join(d, file), JSON.stringify(document, null, 1) + '\n')
+    fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(beside.items))
+    fs.appendFileSync(path.join(d, 'rules.ts'), "export const equipmentSlots: string[] = [], backpackSize = 4, items = {ram: {hand: 'two', worth: 1}};\n")
+    edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(beside.tiles.definitions.at(-1), ...tiles.map(o => ({...o, id: at(o.id), ...o.ledge?.corner && {ledge: {...o.ledge, corner: at(o.ledge.corner)}}}))) })
+  }), before = print(dir), paint = (from, to) => save(openProject(dir), file, d => { d.towns.towns[0].paint[at(from)] = at(to) }, d => JSON.stringify(d, null, 1) + '\n')
+  for (const [from, to] of [[6, 8], [8, 6], [6, 10], [6, 11], [11, 12], [21, 23], [21, 24], [21, 25], [4, 1], [1, 3]]) {
+    const {ok, problem} = paint(from, to)
+    assert.deepEqual([ok, problem.includes(`${at(from)}: ${fits}`), print(dir) === before], [false, true, true], `${from} as ${to}: ${problem}`)
+  }
+  for (const [from, to] of [[6, 7], [8, 9], [4, 5], [17, 18], [22, 21], [27, 26]]) assert.equal(paint(from, to).problem, undefined, `${from} as ${to}`)
+  assert.deepEqual(JSON.parse(readDocument(openProject(dir), file)).towns.towns[0].paint, {4: 4, 6: 6, 104: 105, 106: 107, 108: 109, 117: 118, 122: 121, 127: 126})
 })
 
 test('no save loses, changes or adds what nobody described', () => {

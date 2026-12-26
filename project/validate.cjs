@@ -47,6 +47,20 @@ function wrongIn(f, value) {
   }
 }
 
+/** Whether two records of a kind can stand for each other: with the same in some
+ * fields, or in those of a part of them ("ledge.base"), a list in any order, and
+ * in others both with something or both without. What is in a field that means
+ * nothing for such a record, as the height of a floor, is as good as not there.
+ * As Like in the editor's ProjectData.cs. */
+function areLike(fields, a, b, {same, has}) {
+  const at = (r, path) => {
+    const [key, ...inner] = path.split('.'), {when = {}} = fields.find(f => f.key === key)
+    return Object.entries(when).every(([k, values]) => values.includes(r[k])) ? inner.reduce((v, k) => v?.[k], r[key]) : undefined
+  }
+  const said = v => Array.isArray(v) ? JSON.stringify(v.map(String).sort()) : v
+  return same.every(k => said(at(a, k)) === said(at(b, k))) && has.every(k => !at(a, k) === !at(b, k))
+}
+
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
@@ -212,4 +226,4 @@ const validators = {
 }
 const saves = id => Object.hasOwn(validators, id)
 
-module.exports = {validators, saves, described, wrongIn}
+module.exports = {validators, saves, described, wrongIn, areLike}
