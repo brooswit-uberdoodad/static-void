@@ -98,9 +98,11 @@ namespace StaticVoid.EditorApp
         /// Draws it if anything about it is new. For Update, as a camera can't draw while the window does.
         public void Render()
         {
-            // What moves does so only for whoever looks at it.
+            // What moves does so only for whoever looks at it. Else all of it rests, and goes on from there when it is
+            // seen again. What doesn't move does nothing anyway, and the engine's world would forget its ground.
             bool seen = there;
             there = false;
+            if (Moves && world.activeSelf != seen) world.SetActive(seen);
             if (!stale && !(Moves && seen) || wanted == null || across == 0) return;
             stale = false;
             if (wanted != shown) { shown = wanted; Build(); }

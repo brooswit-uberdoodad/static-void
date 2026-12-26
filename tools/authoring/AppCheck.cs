@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using StaticVoid;
 using StaticVoid.Authoring;
 using StaticVoid.EditorApp;
 using UnityEngine;
@@ -283,9 +284,32 @@ static class AppCheck
             Wait(p);
             That(ReferenceEquals(Of(p), after) != alive, id + (alive ? ": it moves" : ": it is still"));
             for (int i = 0; alive && !moved && i < 90; i++) { p.Pass(); moved = !Of(p).SequenceEqual(after); }
+            if (alive) Rests(p, e, one);
             That(pictured.Count >= some.Count(r => id != "item" || looks.Contains(r.Key)) / 2, id + ": they look different: " + pictured.Count + " of " + some.Count);
         }
         That(moved, "they stand as in the game, and breathe");
+    }
+
+    // A character that nobody looks at does nothing, whether another kind of picture is there or none, and then goes on as it is.
+    static void Rests(AppPage p, EditorScreen e, ResourceRecord r)
+    {
+        Func<VoxelCharacter> there = () => GameObject.All.SelectMany(o => o.parts).OfType<VoxelCharacter>().Single();
+        var who = there();
+        float was = who.StateTime;
+        p.Pass();
+        That(who.StateTime > was, "it moves while it is seen");
+        foreach (var other in new[] { e.Data.Records(e.Data.TypeOf("world-settings"))[0], e.Data.Records(e.Data.TypeOf("tile")).First(t => Shape(t) != "") })
+        {
+            e.Go(other);
+            Wait(p);
+            was = who.StateTime;
+            Wait(p); Wait(p);
+            That(who.StateTime == was && !who.gameObject.activeInHierarchy, "it rests while " + e.NameOf(other) + " is there: " + was + ", " + who.StateTime);
+            e.Go(r);
+            p.Pass(); p.Pass(); p.Pass();
+            That(there() == who && who.RigBuilds == 1, "the same one is there again");
+            That(who.StateTime > was && who.StateTime <= was + 3.5f * Time.deltaTime, "and goes on from where it was: " + was + ", " + who.StateTime);
+        }
     }
 
     static void Again(string link, string game, string key, Process host)
