@@ -99,22 +99,30 @@ function rest(types, data) {
   return JSON.stringify(left)
 }
 
+/** Whether another record has what only one of its kind can have: all of those
+ * fields alike, or of a list any entry. As Problems in the editor's ProjectData.cs. */
+function twice(type, records, i) {
+  if (!type.once) return []
+  // A field that isn't there is read as nothing: 0, or empty.
+  const all = v => Array.isArray(v) ? v : [v || ''], {fields, says} = type.once, {record} = records[i]
+  const other = records.some((r, j) => j !== i && fields.every(k => all(record?.[k]).some(v => all(r.record?.[k]).includes(v))))
+  return other ? [{path: [fields[0]], text: says}] : []
+}
+
 /** What is wrong with the records of a kind that has no name for each: several may
  * have the same key, and nothing goes by it. So they can be taken out, added and
  * moved, and one that is as it was is found by all that is in it.
  * [{key, at, path, text}]: at is which of the file's records of the kind it is. */
 function several(type, old, records, known) {
   const all = [], say = (at, path, text) => { all.push({key: String(records[at]?.key ?? ''), ...at === undefined ? {} : {at}, path, text}) }
-  const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact)), {fields: once = [], says} = type.once ?? {}
-  // A field that isn't there is read as nothing: 0, or empty.
-  const alike = (a, b) => once.every(k => (a?.[k] || '') === (b?.[k] || ''))
+  const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact))
   // As it was where it was, or else anywhere.
   const stayed = text.map((t, i) => left[i] === t && delete left[i])
   records.forEach(({record}, i) => {
     const moved = stayed[i] ? -1 : left.indexOf(text[i])
     if (stayed[i] || moved >= 0 && delete left[moved]) return
     for (const p of validators[type.id](type, record, known)) say(i, p.path, p.text)
-    if (once.length && records.some((r, j) => j !== i && alike(r.record, record))) say(i, [once[0]], says)
+    for (const p of twice(type, records, i)) say(i, p.path, p.text)
   })
   if (records.length < type.min) say(undefined, [], `There must be at least ${type.min} of these.`)
   for (const {path: [at, ...path], text} of untouched({kind: 'list', of: {kind: 'record', fields: type.fields}}, old.map(o => o.exact), records.map(r => r.exact)))
@@ -169,7 +177,7 @@ function checked(project, {file, was, text}) {
       found.add(stood)
       const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
       // Where one that is wrong costs the game all of them, those that nobody touched count as well.
-      if (!same || whole) for (const p of validators[type.id](type, record, known)) say(key, p.path, p.text)
+      if (!same || whole) for (const p of [...validators[type.id](type, record, known), ...twice(type, records, i)]) say(key, p.path, p.text)
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
     })
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.

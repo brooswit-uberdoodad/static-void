@@ -41,7 +41,7 @@ wait $web
 
 data() {
   node -e 'process.stdout.write(JSON.stringify(require("./project/open.cjs").openProject(process.argv[1])))' "$1" > "$2/game.json" &&
-  "$mono" "$out/data.exe" "$1" "$2/game.json" "$2" project/cases/untouched.json project/cases/{tile,goal,goal-list,sounds}.json &&
+  "$mono" "$out/data.exe" "$1" "$2/game.json" "$2" project/cases/untouched.json project/cases/{tile,goal,goal-list,sounds,items}.json &&
   node tools/authoring/compare.cjs "$1" "$2"
 }
 pages=${PAGES:-$out/pages}

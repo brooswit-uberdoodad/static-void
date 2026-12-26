@@ -158,7 +158,8 @@ namespace StaticVoid.Authoring
         }
         /// What to call a record in a list or a button.
         public string NameOf(ResourceRecord r) =>
-            r.Title == "" && named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")" : r.Name;
+            r.Title != "" ? r.Name : named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")"
+            : r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key) is FieldType own && own.Said.Count > 0 && r.Key != "" ? own.Say(r.Key) : r.Name;
         bool IsChanged(ResourceRecord r) => changed.Contains(Where(r));
         static string Where(ResourceRecord r) => r.File + "|" + r.Type.Id + "|" + string.Join("/", r.Path);
 
@@ -347,25 +348,26 @@ namespace StaticVoid.Authoring
             if (found.Count == 0) end += 20 + C.Words(rest.X + 12, y + 10, rest.W - 24, "Nothing here has \"" + words.Trim() + "\" in it.", Look.Text, Look.Dim);
             C.EndScroll("list", rest, list, end);
         }
-        static string Plural(string label) => label.EndsWith("s") ? label : label.EndsWith("y") && !label.EndsWith("ay") ? label.Substring(0, label.Length - 1) + "ies" : label + "s";
+        static string Plural(string label) => label.EndsWith("s") ? label : label.EndsWith("y") && !label.EndsWith("ay") && !label.EndsWith("ey") ? label.Substring(0, label.Length - 1) + "ies" : label + "s";
         static bool Swatch(ResourceRecord r, out int rgb)
         {
             rgb = 0;
             if (r.Node.Kind != JsonKind.Object) return false;
-            var n = r.Node["rgb"];
+            var n = r.Node["rgb"] ?? r.Node["color"];
             // A thing of parts looks as its largest part does.
             if (n == null && r.Node["boxes"]?.Kind == JsonKind.Array)
                 n = r.Node["boxes"].Members.Where(m => m.Value.Kind == JsonKind.Object && m.Value["rgb"] != null).OrderByDescending(m => Size(m.Value)).Select(m => m.Value["rgb"]).FirstOrDefault();
-            if (n == null || !n.TryNumber(out double v) || v < 0 || v > 0xffffff) return false;
-            rgb = (int)v;
+            if (!(Colour(n) is int c)) return false;
+            rgb = c;
             return true;
         }
         static double Size(JsonNode b) { double all = 1; foreach (var k in new[] { "width", "depth", "height" }) all *= b[k] != null && b[k].TryNumber(out double v) ? v : 0; return all; }
         // The first choice of its kind that it isn't listed by says what it is, or else the file it is in when there are several.
+        static string Called(FieldType f, string choice) => choice != null && f.Said.TryGetValue(choice, out var name) ? name : choice;
         string Under(ResourceRecord r)
         {
             var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key);
-            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : r.Node[f.Key]?.Text ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
+            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
             return words.Trim() != "" && what == "" ? r.Type.Label : what;
         }
 

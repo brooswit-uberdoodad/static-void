@@ -101,7 +101,7 @@ record has in one of those fields. `many` is for a list whose
 `key` is only what its records are listed by, so that several may have the
 same: they are told apart by where they stand and can be taken out. `once` is
 what no two of them may have the same of (`fields`), and what to say of it
-(`says`). `min` and `max` are how many there can be in one place. A kind of file may have a
+(`says`). Where such a field is a list, that goes for each entry of it. `min` and `max` are how many there can be in one place. A kind of file may have a
 `format`, the only one that its records can be saved in. It is `whole` if the
 game takes nothing of it for one record that is wrong: then a save checks every
 record in it, also those that nobody changed.
@@ -110,7 +110,9 @@ Of a field, `required` is that it has to be there and `filled` that its text
 can't be empty. `when` is for which records it is: there it is needed if it is
 `required`, and anywhere else it may not be. `min`, `max` and `above` are for
 numbers, `over` is another field that a number has to be more than, and `long` is
-for text of a few lines. An `asset` is the name of a file of the game's that isn't
+for text of a few lines. `said` is what the editor calls an option or a value
+whose own name doesn't say enough. A `colour` is a number, unless it is
+`written` as `text`, such as `#a0c040`. An `asset` is the name of a file of the game's that isn't
 data, as Unity's `Resources.Load` has it. So far that is `sound`, and `openProject`
 lists those there are (`assets`), and those that nothing should name, with why
 (`unusable`): one that can't be played, or a name that several files have. [RESOURCES.md](RESOURCES.md) is where each stands.
@@ -147,8 +149,9 @@ read, puts the game with the changes through the check first, and saves all of
 the files or none. It also refuses a save that loses, changes or puts in a field
 that nobody described, wherever that is ([`untouched.cjs`](untouched.cjs)).
 
-**It saves tiles, playtest goals and sounds only, so far.** A kind of data that has no validator in
-[`validate.cjs`](validate.cjs) is refused, whoever asks. [EDITOR.md](EDITOR.md)
+**It saves tiles, playtest goals, sounds and what players see of items only, so far.** A
+kind of data that has no validator in [`validate.cjs`](validate.cjs) is refused, whoever
+asks. [EDITOR.md](EDITOR.md)
 has what can be saved and why, and is about the editor itself.
 
 ## Recent games

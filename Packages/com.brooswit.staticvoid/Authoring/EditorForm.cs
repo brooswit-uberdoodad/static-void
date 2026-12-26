@@ -242,7 +242,7 @@ namespace StaticVoid.Authoring
             if (!free)
             {
                 if (f.Kind == "colour" && Colour(v) is int rgb) { C.S.Fill(new Box(box.X, box.Y + 6, 16, 16), rgb); C.Line(new Box(box.X + 24, box.Y, box.W - 24, box.H), Hex(rgb), Look.Text, Look.Dim); return 0; }
-                string text = v.Kind == JsonKind.Null ? "nothing" : v.Kind == JsonKind.Bool ? v.Text == "true" ? "Yes" : "No" : v.Text == "" ? "empty" : v.Text;
+                string text = v.Kind == JsonKind.Null ? "nothing" : v.Kind == JsonKind.Bool ? v.Text == "true" ? "Yes" : "No" : v.Text == "" ? f.None != "" ? f.None : "empty" : f.Kind == "choice" && f.Said.ContainsKey(v.Text) ? f.Say(v.Text) : v.Text;
                 // One long word can't go on in another line.
                 if (text.IndexOf(' ') < 0) { C.Line(box, text, Look.Text, Look.Dim); return 0; }
                 return C.Words(box.X, box.Y + 5, box.W, text, Look.Text, Look.Dim) + 10;
@@ -259,16 +259,16 @@ namespace StaticVoid.Authoring
                 case "colour":
                     var swatch = box.Left(38, out box);
                     var now = Colour(v);
-                    C.S.Fill(swatch, now ?? 0);
+                    C.S.Fill(swatch, now ?? (f.AsText ? Look.Panel : 0));
                     C.Frame(swatch, C.Over(swatch) ? Look.Ink : Look.Line);
                     if (C.Press("colour " + id, swatch)) { C.Leave(); picked = id; PickColour(row, swatch); }
-                    Typed(row, id, new Box(box.X + 6, box.Y, Math.Min(box.W - 6, 116), box.H), now is int c ? Hex(c) : v.Text);
+                    Typed(row, id, new Box(box.X + 6, box.Y, Math.Min(box.W - 6, 116), box.H), now is int c && !f.AsText ? Hex(c) : v.Text);
                     return 0;
                 case "bool": Options(row, id, box, new[] { "true", "false" }, new[] { "Yes", "No" }, o => o); return 0;
                 case "choice":
-                    var names = f.Options.Select(Form.Spoken).ToArray();
+                    var names = f.Options.Select(f.Say).ToArray();
                     if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, JsonText.Quote); return 0; }
-                    if (C.Button("choose " + id, box, Form.Spoken(v.Text) + "  ▼")) { C.Leave(); PickFrom(row.Label, f.Options.ToList(), Form.Spoken, o => "", o => null, t => f.Options.Where(o => Form.Spoken(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
+                    if (C.Button("choose " + id, box, f.Say(v.Text) + "  ▼")) { C.Leave(); PickFrom(row.Label, f.Options.ToList(), f.Say, o => "", o => null, t => f.Options.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
                     return 0;
                 case "asset":
                     if (Data.Assets(f.Asset) == null) goto default;
@@ -280,13 +280,14 @@ namespace StaticVoid.Authoring
                     return 0;
             }
         }
-        static int? Colour(JsonNode v) => v.TryNumber(out double n) && n >= 0 && n <= 0xffffff ? (int)n : (int?)null;
+        static int? Colour(JsonNode v) => v == null ? null : v.Kind == JsonKind.String ? ProjectData.IsHex(v.Text) ? int.Parse(v.Text.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) : (int?)null
+            : v.TryNumber(out double n) && n >= 0 && n <= 0xffffff ? (int)n : (int?)null;
 
         void Typed(FormRow row, string id, Box box, string shown)
         {
             fields.Add(new TextField { Id = id, Shown = shown });
             if (C.Pointer.Down && C.Inside(box)) picked = id;
-            if (!C.Field(id, box, shown, out var text, "", wrongAt == id || row.Problem != null, t => Left())) return;
+            if (!C.Field(id, box, shown, out var text, row.Field.None, wrongAt == id || row.Problem != null, t => Left())) return;
             string raw = Form.Parse(row.Field, row.Value, text, out string problem);
             wrongAt = raw == null ? id : null;
             wrong = raw == null ? problem + " Until then it stays " + shown + "." : null;
@@ -329,7 +330,7 @@ namespace StaticVoid.Authoring
             float x = box.X, y = box.Y + 2;
             foreach (var o in options)
             {
-                string name = ways ? Ways[o] : Form.Spoken(o);
+                string name = ways ? Ways[o] : row.Field.Of.Say(o);
                 float w = Math.Min(box.W, C.S.Wide(name, Look.Small) + 20);
                 if (x > box.X && x + w > box.Right) { x = box.X; y += 28; }
                 int i = row.Value.Members.FindIndex(m => m.Value.Text == o);

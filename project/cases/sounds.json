@@ -1,6 +1,6 @@
 {
   "about": "As in goal.json, for each kind of sound, in a game that has this item and this sound, and others that can't be used for what is said of them.",
-  "items": [{"id": "sword", "cue": "slash", "kind": "blades"}],
+  "items": [{"id": "sword", "name": "sword", "cue": "slash", "kind": "blades"}],
   "sounds": ["sounds/hit"],
   "others": ["sounds/old.aiff", "sounds/two.ogg", "sounds/two.wav", "sounds/Alike.wav", "sounds/alike.flac"],
   "unusable": {

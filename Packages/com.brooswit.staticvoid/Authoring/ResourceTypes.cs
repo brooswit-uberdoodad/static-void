@@ -6,7 +6,8 @@ namespace StaticVoid.Authoring
     /// What one field of a record is, for its form (project/resource-types.json).
     /// Only its key and kind are certain; the rest helps people. Asset: what kind
     /// of file of the game's Resources it names. Over: another field of the same
-    /// record that it has to be more than. None: what to call an empty one.
+    /// record that it has to be more than. None: what to call an empty one, which a
+    /// colour can only be with it.
     public sealed class FieldType
     {
         public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "", Over = "", None = "";
@@ -15,6 +16,11 @@ namespace StaticVoid.Authoring
         /// Text that can't be empty.
         public bool Filled;
         public string[] Options = { };
+        /// What people call those choices that don't say it themselves.
+        public Dictionary<string, string> Said = new Dictionary<string, string>();
+        public string Say(string option) => Said.TryGetValue(option, out var name) ? name : Form.Spoken(option);
+        /// A colour that the data has as "#a0c040", and not as a number.
+        public bool AsText;
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
         /// Fields of the records a reference is to, any of whose values it may say as well.
@@ -31,10 +37,11 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"),
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
+            if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
             return f;

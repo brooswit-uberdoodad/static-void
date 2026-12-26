@@ -360,7 +360,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -374,7 +374,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }
   assert.deepEqual(p.types.types.filter(t => !tried.has(t.id)).map(t => t.id), [])
   // Not by a change of only spaces, nor through a file that has some that can be saved.
-  no('data/items.json', () => {}, /Items/i, d => JSON.stringify(d, null, 1))
+  no('data/characters.json', () => {}, /Characters/i, d => JSON.stringify(d, null, 1))
   no('data/tiles.json', t => { t.format = 3 }, /besides its records/)
   no('data/tiles.json', t => { t.more = 1 }, /besides its records/)
   no('data/tiles.json', t => { t.definitions = {} }, /besides its records/)
@@ -504,6 +504,60 @@ test('a sound is saved only if the game would play it as it is written', () => {
   assert.deepEqual([all.assets.sound, all.unusable.sound], [cases.sounds, cases.unusable])
   const p = openProject(copy(d => { for (const f of ['Assets/Resources/a/b.WAV', 'Packages/x/Resources/build/c.d.ogg', 'Assets/Sounds/e.wav', 'Resources/f.txt', 'Assets/Build/Resources/g.wav']) { fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true}); fs.writeFileSync(path.join(d, f), '') } }))
   assert.deepEqual(p.assets, {sound: ['a/b', 'build/c.d']})
+})
+
+/** A game with these records of a kind in its items file, and the other files of the cases. */
+const shown = (type, document, records) => {
+  const {beside} = require('./cases/items.json'), file = 'data/items.json', whole = r => type.shape === 'record' ? {...document, ...r[0]} : {...document, [type.at[0]]: r}
+  // The keys that such a file is known by.
+  const text = r => JSON.stringify({items: [], equipmentSlots: [], ...whole(r)}, null, 1) + '\n'
+  const p = openProject(copy(d => {
+    fs.writeFileSync(path.join(d, file), text(records))
+    fs.writeFileSync(path.join(d, 'data/characters.json'), JSON.stringify(beside.characters))
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
+  }))
+  const was = readDocument(p, file), trust = rulesOf(p).hash
+  return {p, file, now: r => saveProject(p, [{file, was, text: text(r)}], {trust})}
+}
+
+test('what players see of items is saved only if the game would show it as it is written', () => {
+  for (const {kind, document, good, bad} of require('./cases/items.json').kinds) {
+    const type = registry.types.find(t => t.id === kind), one = type.shape === 'record', covered = new Set(), all = Object.values(good)
+    const {p, now} = shown(type, document, all), before = print(p.root)
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]]), says = `${c.at ?? c.field}: ${c.says}`, at = all.indexOf(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      const r = now(all.map((g, i) => i === at ? record : g))
+      assert.equal(r.ok, false, says)
+      assert(r.problems.some(x => x.type === kind && (!type.many || x.at === at) && x.path.join('/') + ': ' + x.text === says), JSON.stringify([kind, says, r]))
+      assert.equal(print(p.root), before)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [], kind)
+    // The rules and saved worlds go by its name.
+    if (!one && !type.many) assert.match(now(all.slice(1)).problem, /can't be taken out/)
+  }
+})
+
+test('one that was wrong before is only wrong for itself, and two in one place are told', () => {
+  const slot = (slot, column, row) => ({slot, column, row}), type = registry.types.find(t => t.id === 'equipment-slot')
+  const old = [slot('head', 0, 0), slot('neck', 0, 0), slot('ring', 1, 0)], game = () => shown(type, {items: []}, old)
+  const right = [old[0], old[1], slot('ring', 2, 0)]
+  let g = game()
+  assert.equal(g.now(right).problem, undefined)
+  assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).equipmentSlots, right)
+  // Which is what Load's player installs.
+  const folder = fs.mkdtempSync(path.join(scratch, 'taken '))
+  assert.deepEqual(snapshot(openProject(g.p.root), folder).left, [])
+  assert.equal(fs.readFileSync(path.join(folder, 'project', JSON.parse(fs.readFileSync(path.join(folder, 'project/game.json'))).items), 'utf8'), readDocument(g.p, g.file))
+  g = game()
+  assert.deepEqual(g.now([old[0], old[1], slot('ring', 0, 0)]).problems.map(x => [x.key, x.path, x.text]), [['ring', ['column'], type.once.says]])
+  assert.deepEqual(g.now([...old, {slot: 'cape'}]).problems.map(x => x.key), ['cape'])
+  // Spots and traders have no names of their own, and can go.
+  const spots = registry.types.find(t => t.id === 'gathering-spot'), a = {item: 'wood', objects: [1]}, b = {item: 'wood', objects: [2]}
+  g = shown(spots, {items: [{id: 'wood'}]}, [a, b])
+  assert.equal(g.now([b]).problem, undefined)
+  assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).nodes, [b])
 })
 
 test('sounds have no names: they are added, moved and taken out, and lose nothing that nobody described', () => {
@@ -1008,7 +1062,7 @@ for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) te
   assert.deepEqual(uncovered, [])
   assert.deepEqual(stale, [])
   assert.deepEqual(project.problems, [])
-  for (const r of rows) assert.deepEqual(r.unknown, [], r.label)
+  for (const r of rows) assert.deepEqual(r.byHand, [], r.label)
   if (trusted) {
     assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
     plays(other)

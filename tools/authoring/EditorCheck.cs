@@ -105,6 +105,7 @@ static class EditorCheck
             Again(link, game, tile, another);
             Goals(link, game);
             Sounds(link, game);
+            Items(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -527,6 +528,102 @@ static class EditorCheck
         Same(Now(link, file), was, "as it was at first");
         Directory.Delete(link.Root + "/Odd", true);
     }
+
+    /// What players see of items: a colour that is written as text, and names for what the data calls by number.
+    static void Items(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var kind = e.Data.TypeOf("item");
+        bool small = e.Data.Records(kind).Count == 0;
+        if (small)
+        {
+            string own = link.Root + "/static-void.json";
+            File.WriteAllText(link.Root + "/data/items.json", @"{
+ ""format"": 1,
+ ""items"": [
+  {""id"": ""berry"", ""name"": ""Berry"", ""kind"": ""food"", ""text"": ""Sweet."", ""color"": ""#a03060"", ""length"": 0.2, ""width"": 0.2, ""mine"": [1]},
+  {""id"": ""staff"", ""name"": ""Old staff"", ""color"": ""#806040""}
+ ],
+ ""equipmentSlots"": [
+  {""slot"": ""head"", ""label"": ""Head"", ""column"": 0, ""row"": 0},
+  {""slot"": ""feet"", ""label"": ""Feet"", ""column"": 0, ""row"": 1}
+ ],
+ ""keys"": [
+  {""action"": ""inventory"", ""key"": ""I""},
+  {""action"": ""quick1"", ""key"": ""Alpha1""}
+ ],
+ ""backpackSize"": 24, ""backpackColumns"": 6, ""quickSlots"": [""quick:0""]
+}
+");
+            File.WriteAllText(own, File.ReadAllText(own).Replace("\"data/sounds.json\"]", "\"data/sounds.json\", \"data/items.json\"]"));
+            e = new EditorScreen(link);
+            p = Window(e, link);
+            That(e.Data != null, "items for a game without: " + p.All());
+        }
+        kind = e.Data.TypeOf("item");
+        var item = e.Data.Records(kind).First(r => e.Data.Locked(r) == null && r.Node["color"] != null);
+        string file = item.File, was = Now(link, file), old = item.Node["color"].Text;
+        e.Go(item); Wait(p);
+        That(p.Sees("Name in the rules") && p.Sees("Colour") && p.Sees(old) && p.Sees("Length of that block") && (!small || p.Sees("Mine (*")), "an item's form: " + p.All());
+        Picture(p, game, "10-item");
+        // A colour, typed with and without its sign, and picked.
+        p.Press(p.Beside("Colour")[0]);
+        p.Type("a0c04");
+        That(p.Sees("*#a0c040*"), "what a colour looks like: " + p.All());
+        p.Type("12ab9f");
+        p.Hit(EditorKey.Enter);
+        Same(Of(e, "color"), "#12ab9f", "typed");
+        p.Press(p.Swatch("Name", "Colour"));
+        That(p.Sees("Used most"), "colours to pick from: " + p.All());
+        Picture(p, game, "10-item-colour");
+        p.Hit(EditorKey.Escape);
+        That(e.Data.Problems(e.Record).Count == 0 && p.Sees("1 change"), "a colour");
+        p.Press(p.Beside("Name")[0]);
+        p.Type("");
+        That(p.Sees("This can't be empty. Until then it stays *"), "it has to be called something: " + p.All());
+        p.Type("Something else");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string saved = Now(link, file), key = item.Key;
+        string[] a = was.Split('\n'), b = saved.Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) <= 2, "and no other line of the file");
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        item = e.Data.Find("item", key, file);
+        That(item.Node["color"].Text == "#12ab9f" && item.Title == "Something else" && e.Data.Problems(item).Count == 0, "it is there again");
+
+        // Where a slot is: not where another is.
+        var slots = e.Data.Records(e.Data.TypeOf("equipment-slot"));
+        e.Go(slots[1]); Wait(p);
+        string column = Of(slots[0], "column"), row = Of(slots[0], "row");
+        p.Press(p.Beside("Column")[0]); p.Type(column); p.Hit(EditorKey.Enter);
+        p.Press(p.Beside("Row")[0]); p.Type(row); p.Hit(EditorKey.Enter);
+        That(p.Sees("Another equipment slot is in the same place. *"), "two in one place: " + p.All());
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. Equipment slot *: Another equipment slot is in the same place. *") && Now(link, file) == saved, "aren't saved: " + p.All());
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        if (!small) return;
+
+        // Keys, by the names that people have for what they do.
+        e.Go(e.Data.Records(e.Data.TypeOf("key-binding"))[1]); Wait(p);
+        That(p.Sees("Quick slot 1") && p.Sees("Search default keys"), "what it does: " + p.All());
+        Picture(p, game, "10-key");
+        p.Press(p.Beside("Key")[0]);
+        p.Type("I");
+        p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "I" && p.Sees("Another action has the same key."), "one key for two: " + p.All());
+        p.Press("Undo");
+        That(!e.Data.Changed, "as it was");
+        p.Press("Duplicate");
+        That(Of(e, "action") == "pickUp" && p.Sees("Pick up"), "another is for what has none yet: " + p.All());
+        p.Press("Undo");
+        That(!e.Data.Changed, "and gone");
+    }
+    static string Of(ResourceRecord r, params string[] path) => r.Node.At(path)?.Text ?? "0";
 
     /// Something else writes the file while it is open here.
     static void Meanwhile(Link link, string game, string tile)

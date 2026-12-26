@@ -241,7 +241,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -286,9 +286,11 @@ static class ProjectDataCheck
         var good = cases["good"];
         string kind = cases["kind"].Text;
         Func<ProjectData> game = () => Holding(description, kind, all, cases["document"], good.Members.Select(m => m.Value));
+        // Of its own file: the others are only there to be named.
+        Func<ProjectData, IEnumerable<Problem>> wrong = p => p.Problems().Where(x => x.Record.File == "t");
         var type = game().TypeOf(kind);
         That(type.Saves && game().Records(type).Count == good.Members.Count, "a game with each " + kind);
-        That(game().Problems().Count == 0, "a good " + kind + ": " + string.Join("; ", game().Problems().Select(x => x.Text)));
+        That(!wrong(game()).Any(), "a good " + kind + ": " + string.Join("; ", wrong(game()).Select(x => x.Text)));
         foreach (var c in cases["bad"].Members.Select(m => m.Value))
         {
             var p = game();
@@ -296,7 +298,7 @@ static class ProjectDataCheck
             var record = p.Records(p.TypeOf(kind))[good.IndexOf(c[kind].Text)];
             string field = c["field"].Text;
             if (c["value"] == null) p.Remove(record, P(field)); else p.Set(record, P(field), all.Raw(c["value"]));
-            var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
+            var says = wrong(p).Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
             string what = c[kind].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
         }
@@ -341,10 +343,11 @@ static class ProjectDataCheck
         var type = new JsonText(description).Root["types"]["types"].Members.Select(m => m.Value).First(t => t["id"].Text == kind);
         Func<JsonNode, string> inside = o => string.Join(",", o.Members.Select(m => JsonText.Quote(m.Key) + ":" + (of != null ? m.Value.Text : from.Raw(m.Value))));
         string text = "{" + inside(document) + "," + (type["shape"].Text == "record" ? inside(records.Single()) : JsonText.Quote(type["at"].Members[0].Value.Text) + ":[" + string.Join(",", records.Select((of ?? from).Raw)) + "]") + "}";
-        // What else it has: items, and sounds that can be played.
+        // What else it has: whole files of other kinds, or items, and sounds that can be played.
+        var beside = from.Root["beside"]?.Members ?? new List<JsonMember>();
         var items = from.Root["items"];
-        return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}" + (items == null ? "" : ",{\"document\":\"items\",\"file\":\"i\"}") + "],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[]," +
-            (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},\"unusable\":{\"sound\":" + from.Raw(from.Root["unusable"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : text);
+        return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}" + (items == null ? "" : ",{\"document\":\"items\",\"file\":\"i\"}") + string.Concat(beside.Select(b => ",{\"document\":" + JsonText.Quote(b.Key) + ",\"file\":" + JsonText.Quote(b.Key) + "}")) + "],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[]," +
+            (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},\"unusable\":{\"sound\":" + from.Raw(from.Root["unusable"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : f == "t" ? text : from.Raw(beside.Single(b => b.Key == f).Value));
     }
     // Records with no name of their own: any of them can go, and which was changed is told by what is in them.
     static void Sounds(string description, JsonText from)

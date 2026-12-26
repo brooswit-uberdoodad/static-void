@@ -110,7 +110,7 @@ namespace StaticVoid.Authoring
 
         void PickColour(FormRow row, Box from)
         {
-            int rgb = row.Value != null && row.Value.TryNumber(out double was) ? (int)was : 0x808080;
+            int rgb = Colour(row.Value) ?? 0x808080;
             Hsv(rgb, out float hue, out float sat, out float val);
             var path = row.Path;
             var used = Data.Records(Record.Type).SelectMany(r => Colours(r.Node)).GroupBy(c => c).OrderByDescending(g => g.Count()).Take(20).Select(g => g.Key).ToList();
@@ -137,7 +137,7 @@ namespace StaticVoid.Authoring
                 float at = bar.Bottom + 10;
                 C.S.Fill(new Box(field.X, at, 40, 28), rgb);
                 if (C.Field("hex", new Box(field.X + 48, at, 110, 28), Hex(rgb), out var typed) && Form.Parse(row.Field, null, typed, out _) is string raw && typed.Trim().Length == 7)
-                { rgb = int.Parse(raw, CultureInfo.InvariantCulture); Hsv(rgb, out hue, out sat, out val); moved = true; }
+                { rgb = Colour(new JsonText(raw).Root) ?? rgb; Hsv(rgb, out hue, out sat, out val); moved = true; }
                 bool done = C.Button("colour done", new Box(field.X + 166, at, 74, 28), "Done", true, true);
                 at += 36;
                 foreach (var some in new[] { (title: "In this one", all: here), (title: "Used most", all: used) })
@@ -154,7 +154,7 @@ namespace StaticVoid.Authoring
                     }
                     at += 24 * ((some.all.Count + 9) / 10);
                 }
-                if (moved) Change(path, rgb.ToString(CultureInfo.InvariantCulture), "colour " + string.Join("/", path));
+                if (moved) Change(path, row.Field.AsText ? JsonText.Quote(Hex(rgb)) : rgb.ToString(CultureInfo.InvariantCulture), "colour " + string.Join("/", path));
                 if (done || closed || Pressed() == EditorKey.Enter) { Close(); Data.Settle(); }
             };
         }
@@ -163,7 +163,7 @@ namespace StaticVoid.Authoring
         {
             foreach (var m in n.Members)
                 if (m.Value.Holds) { foreach (int c in Colours(m.Value)) yield return c; }
-                else if (m.Key != null && m.Key.EndsWith("rgb", StringComparison.OrdinalIgnoreCase) && m.Value.TryNumber(out double v) && v >= 0 && v <= 0xffffff) yield return (int)v;
+                else if ((m.Value.Kind == JsonKind.String || m.Key != null && m.Key.EndsWith("rgb", StringComparison.OrdinalIgnoreCase)) && Colour(m.Value) is int rgb) yield return rgb;
         }
         internal static string Hex(int rgb) => "#" + rgb.ToString("x6", CultureInfo.InvariantCulture);
         static int Rgb(float h, float s, float v)

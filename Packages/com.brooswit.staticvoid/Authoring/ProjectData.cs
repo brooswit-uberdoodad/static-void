@@ -251,7 +251,7 @@ namespace StaticVoid.Authoring
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
             if (holder.Members.Count >= r.Type.Max) throw new InvalidOperationException(Most(r.Type));
             int at = holder.IndexOf(r.Path[r.Path.Length - 1]);
-            string raw = json.Raw(r.Node), key = FreeKey(r);
+            string raw = json.Raw(r.Node), key = r.Type.Many ? null : FreeKey(r);
             var path = r.Path.ToArray();
             if (r.Type.Shape == "map")
             {
@@ -299,6 +299,9 @@ namespace StaticVoid.Authoring
                 do n++; while (taken.Contains(n.ToString(CultureInfo.InvariantCulture)));
                 return n.ToString(CultureInfo.InvariantCulture);
             }
+            // One of a few names: the first that nobody has.
+            var own = r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key && f.Kind == "choice");
+            if (own != null) return own.Options.FirstOrDefault(o => !taken.Contains(o)) ?? throw new InvalidOperationException("There is one of each already.");
             string stem = r.Key + "-copy", key = stem;
             for (int i = 2; taken.Contains(key); i++) key = stem + i;
             return key;
@@ -438,7 +441,7 @@ namespace StaticVoid.Authoring
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
             if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
-            if (r.Type.Once.Length > 0 && r.Node.Kind == JsonKind.Object && Records(r.Type).Any(o => o.File == r.File && !o.Is(r) && o.Node.Kind == JsonKind.Object && r.Type.Once.All(k => Read(o.Node[k]) == Read(r.Node[k]))))
+            if (r.Type.Once.Length > 0 && r.Node.Kind == JsonKind.Object && Records(r.Type).Any(o => o.File == r.File && !o.Is(r) && o.Node.Kind == JsonKind.Object && r.Type.Once.All(k => Reads(o.Node[k]).Intersect(Reads(r.Node[k])).Any())))
                 say(new[] { r.Type.Once[0] }, r.Type.OnceSays);
             foreach (var x in r.Type.References)
                 foreach (var k in Follow(r.Node, x.At, 0, new string[0]))
@@ -450,6 +453,8 @@ namespace StaticVoid.Authoring
             foreach (var rule in Rules) if (rule.Type == r.Type.Id) rule.Look(this, r, say);
             return all;
         }
+        // Of a list, any entry that both have is one too many.
+        static IEnumerable<string> Reads(JsonNode n) => n != null && n.Kind == JsonKind.Array ? n.Members.Select(m => Read(m.Value)) : new[] { Read(n) };
         // As the game reads it: a field that isn't there is nothing, which is 0 or empty.
         static string Read(JsonNode n) => n == null || !n.Holds && (n.Text == "" || n.Text == "false" && n.Kind == JsonKind.Bool || n.Kind == JsonKind.Null) ? ""
             : n.TryNumber(out double v) ? v == 0 ? "" : v.ToString("R", CultureInfo.InvariantCulture) : n.Kind + " " + n.Text;
@@ -495,6 +500,10 @@ namespace StaticVoid.Authoring
         }
         internal static bool Applies(FieldType f, JsonNode holder) => f.WhenKey == null || f.WhenValues.Contains(holder[f.WhenKey]?.Text ?? "");
         static string Said(double? n) => n.Value.ToString(CultureInfo.InvariantCulture);
+        // So many choices are all said. More would only hide what is wrong.
+        const int AllSaid = 20;
+        /// Whether a text is a colour as "#a0c040".
+        public static bool IsHex(string text) => text.Length == 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit);
         /// What is wrong with one value for a field, or null.
         public static string WrongIn(FieldType f, JsonNode value)
         {
@@ -503,6 +512,7 @@ namespace StaticVoid.Authoring
                 case "int":
                 case "number":
                 case "colour":
+                    if (f.AsText) return value.Kind == JsonKind.String && (IsHex(value.Text) || value.Text == "" && f.None != "") ? null : "This must be a colour such as #a0c040.";
                     // The client keeps numbers in 32 bits.
                     if (!value.TryNumber(out double n) || float.IsInfinity((float)n) || float.IsNaN((float)n)) return "This must be a number.";
                     if (f.Kind != "number" && n != Math.Floor(n)) return "This must be a whole number.";
@@ -511,7 +521,9 @@ namespace StaticVoid.Authoring
                     if (f.Above != null && (float)n <= f.Above) return "This must be more than " + Said(f.Above) + ".";
                     if (f.Max != null && n > f.Max) return "This must be " + Said(f.Max) + " or less.";
                     return f.Kind == "int" && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
-                case "choice": return value.Kind == JsonKind.String && f.Options.Contains(value.Text) ? null : "This must be " + string.Join(", ", f.Options) + ".";
+                case "choice":
+                    if (value.Kind == JsonKind.String && f.Options.Contains(value.Text)) return null;
+                    return f.Options.Length <= AllSaid ? "This must be " + string.Join(", ", f.Options) + "." : value.Kind == JsonKind.String ? "There is no " + f.Label.ToLowerInvariant() + " called \"" + value.Text + "\"." : "This must be text.";
                 case "text":
                 case "asset": return value.Kind != JsonKind.String ? "This must be text." : f.Filled && value.Text == "" ? "This can't be empty." : null;
                 case "bool": return value.Kind == JsonKind.Bool ? null : "This must be yes or no.";
