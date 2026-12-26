@@ -11,9 +11,13 @@ const holds = v => v !== null && typeof v === 'object'
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const own = (v, k) => Object.hasOwn(v, k) ? v[k] : undefined
 // A field that is described and still not to be changed (fixed) is as one that isn't.
+/** A kind's description as that of one field: a record with its fields, or what
+ * all of it is (body). */
+const bodyOf = type => type.body ?? {kind: 'record', fields: type.fields}
 const known = f => f.fields.filter(x => !x.fixed)
 const strange = (f, v) => Object.keys(v).filter(k => !known(f).some(x => x.key === k)).sort()
 const isRecord = (f, v) => f?.kind === 'record' && isObject(v)
+const isRecords = (f, v) => f?.kind === 'records' && (f.named ? isObject(v) : Array.isArray(v))
 const isList = (f, v) => f?.kind === 'list' && Array.isArray(v)
 // Under any name, each the same: as a record that has just these fields.
 const isSigns = (f, v) => f?.kind === 'signs' && isObject(v)
@@ -29,7 +33,7 @@ function hidden(f, v) {
   let all
   if (isSigns(f, v)) return hidden(each(f, v), v)
   // Its entries are records of their own, which are looked at by themselves.
-  if (f?.kind === 'records' && Array.isArray(v)) return undefined
+  if (isRecords(f, v)) return undefined
   if (isRecord(f, v)) all = [...known(f).map(x => [x.key, hidden(x, own(v, x.key))]).filter(([, h]) => h), ...strange(f, v).map(k => [k, 'as', v[k]])]
   else if (isList(f, v)) all = v.map(e => hidden(f.of, e)).filter(h => h).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
   else all = holds(v) ? ['as', v] : []
@@ -58,7 +62,7 @@ const within = path => path.length ? `This has to stay, as nothing can check "${
 function untouched(f, before, after) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   // A value that isn't what it should be is said by who checks those.
-  const added = (f, v, path) => { const at = first(f, v); if (at.length) say([...path, ...at], stays) }
+  const added = (f, v, path) => { const at = hidden(f, v) ? first(f, v) : []; if (at.length) say([...path, ...at], stays) }
   const look = (f, a, b, path) => {
     if (same(a, b)) return
     if (isSigns(f, a) && isSigns(f, b)) return look(each(f, a, b), a, b, path)
@@ -93,4 +97,4 @@ function untouched(f, before, after) {
   return all
 }
 
-module.exports = {untouched, exact}
+module.exports = {untouched, exact, bodyOf}

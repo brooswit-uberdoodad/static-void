@@ -151,8 +151,11 @@
     {"key":"weights","kind":"signs","label":"What comes more often","help":"For each side that says it, a tile comes this many times as often.","keys":{"to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","here":true},"of":{"kind":"number","above":0,"max":1000,"first":2,"label":"Times as often"}},
     "legend",
     {"key":"tiles","kind":"records","to":"town-tile","label":"Tiles","min":1,"required":true},
-    {"key":"links","kind":"records","to":"town-link","label":"Stairs and ladders","required":true}]},
-  {"id":"town-wall-pattern","label":"Town wall pattern","document":"world","shape":"map","at":["towns","tilesets","*","frames"],"refs":[{"at":["*","*","*"],"to":"tile","other":["0"]}]},
+    {"key":"links","kind":"records","to":"town-link","label":"Stairs and ladders","required":true},
+    {"key":"frames","kind":"records","named":true,"to":"town-wall-pattern","label":"Wall patterns","required":true,"help":"What stands along the sides of its tiles. Each floor of a plan has one of these."}]},
+  {"id":"town-wall-pattern","label":"Town wall pattern","document":"world","shape":"map","at":["towns","tilesets","*","frames"],"spare":true,"view":"wall","name":{"label":"Name","filled":true,"help":"What floors call it by."},"body":
+    {"kind":"signs","label":"Sides","help":"What stands along a side of a tile that says each of these: a wall, a door, a window. Nothing does along one that isn't here.","keys":{"to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","here":true},"of":
+      {"kind":"list","label":"Side","asMany":"tileSize","of":{"kind":"list","label":"Column","of":{"kind":"ref","to":"tile","label":"Block","other":[0],"none":"Nothing","where":{"shape":["block"]},"fits":"This must be a block."}}}}},
   {"id":"town-tile","label":"Town tile","document":"world","shape":"list","at":["towns","tilesets","*","tiles"],"key":"name","spare":true,"view":"drawing","fields":[
     {"key":"name","kind":"text","label":"Name","required":true,"filled":true},
     {"key":"group","kind":"text","label":"Group","required":true,"filled":true,"first":"room","help":"Plans say which groups a floor is made of."},

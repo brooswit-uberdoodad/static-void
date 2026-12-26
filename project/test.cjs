@@ -354,7 +354,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town-building', 'deposit', 'town-structure', 'town-block', 'tileset', 'tileset-tile', 'town-tileset', 'town-tile', 'town-link']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town-building', 'deposit', 'town-structure', 'town-block', 'tileset', 'tileset-tile', 'town-tileset', 'town-tile', 'town-wall-pattern', 'town-link']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -363,13 +363,6 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
     const change = data => { const [r] = valuesAt(data, type.at); assert(r, type.id)
       if (type.shape === 'record') r[type.keys[0]] = 'other'; else { const one = Array.isArray(r) ? r[0] : Object.values(r)[0]; assert(one, type.id); one.different = true } }
     if (readOnly) { assert.throws(() => save(p, file, change), {code: 'read-only'}); assert.equal(print(dir), before) }
-    // In a record that can be saved, it is the field with it that has to stay.
-    else if (type.id === 'town-wall-pattern') {
-      const {ok, problems} = save(p, file, change)
-      assert.equal(ok, false)
-      assert(problems.some(x => x.type === 'town-tileset' && x.path.join('/') === 'frames' && /Nothing can check this field/.test(x.text)), JSON.stringify(problems))
-      assert.equal(print(dir), before)
-    }
     else no(file, change, document === 'tiles' ? /Mood data/ : /only be looked at/)
     tried.add(type.id)
   }
@@ -552,7 +545,7 @@ const placed = (world, type, value) => {
 
 test('what a world is made of is saved only if the server could make it', () => {
   const file = 'data/world.json'
-  for (const {kind, good, bad, in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json'), require('./cases/folk.json'), require('./cases/plans.json'), require('./cases/town-tiles.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
+  for (const {kind, good, bad, fine = [], in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json'), require('./cases/folk.json'), require('./cases/plans.json'), require('./cases/town-tiles.json'), require('./cases/wall-patterns.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
     const type = registry.types.find(t => t.id === kind), of = {...type, at: type.at.map(k => k === '*' ? home : k)}, covered = new Set(), one = type.shape === 'record'
     // As the file has them: its one record, each by its name, or in a row.
     const whole = records => placed(document, of, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
@@ -592,6 +585,13 @@ test('what a world is made of is saved only if the server could make it', () => 
     }
     // The engine takes all of the good ones, which the file had already.
     assert.equal(now({...whole(good), spawn: {clear: 2}}).problem, undefined, kind)
+    for (const c of fine) {
+      const record = structuredClone(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      const text = JSON.stringify(whole({...good, [c[kind]]: record}), null, 1) + '\n'
+      assert.equal(saveProject(p, [{file, was: readDocument(p, file), text}], {trust}).problem, undefined, JSON.stringify(c))
+      assert.equal(readDocument(p, file), text)
+    }
   }
 })
 
@@ -1341,7 +1341,7 @@ for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) te
   assert.deepEqual(stale, [])
   assert.deepEqual(project.problems, [])
   // All that a kind which can be saved has is described, but for what is a kind of its own.
-  for (const r of rows) assert.deepEqual(r.byHand, r.label === 'Town tileset' && r.byHand.length ? ['frames'] : [], r.label)
+  for (const r of rows) assert.deepEqual(r.byHand, [], r.label)
   if (trusted) {
     assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
     plays(other)

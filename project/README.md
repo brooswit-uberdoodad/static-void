@@ -95,7 +95,7 @@ A type is a `list` of records, a `map` of them by name, or one `record` with the
 `keys` that are its own. `at` is the path to it, where `*` is every entry.
 `refs` says where in a record there are keys of other records: for pickers, for
 what uses a record, and for references to nothing. Where something else may
-stand there as well, `other` lists it, and `none` is what to call it if that is
+stand there as well, `other` lists it, whatever `where` says, and `none` is what to call it if that is
 nothing at all. `by` is for a reference that may also be to what a record has in
 one of those fields. `many` is for a list whose `key` is only what its records
 are listed by, so that several may have the same: they are told apart by where
@@ -159,8 +159,9 @@ a building, and
 with `nothing` a `record` may be `null` as well.
 
 Records can be in others, with a `*` in their `at`: a tileset has its tiles. There
-the field with them is of kind `records`, and they have forms and checks of their
-own. `signs` is for an object with a field for each sign, one character, and `of`
+the field with them is of kind `records`, and `named` if it is a map of them, and they have forms and checks of their
+own. A kind may have a `body` in place of `fields`: then the whole record is that one field, as a
+wall pattern is only a map from each side to what stands along it. The `view` `wall` paints such a map, one side at a time. `signs` is for an object with a field for each sign, one character, and `of`
 says what each holds. With `keys` its fields are named after records instead, those
 of the kind in `to`, or after the `options` there: a set of gear has an item for
 each place that something is worn or held in, and `min` is how many it has at least.
@@ -169,7 +170,8 @@ hundreds, as for how many of each item a recipe makes, and one more is picked fr
 They can go by what the records have in a field too, with `as` and `split`. A list of text that is `drawn` is rows of those signs, as
 many each way as the field `size` of the record it is in says, by the `signs` in
 another field there. The `view` `drawing` paints them, and shows what the engine has as
-`objects`, `void`, `stations` and `sockets` with them. A type that is of use only beside
+`objects`, `void`, `stations` and `sockets` with them. A list with `asMany` has as many
+entries as that field of the record it is in says, as a wall has a column for each cell of a tile. A type that is of use only beside
 another says so by `with`: a town's tiles are not offered in a game without towns.
 
 What several kinds have alike is written once, in `parts` at the top of the file:

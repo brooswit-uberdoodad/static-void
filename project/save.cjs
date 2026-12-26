@@ -13,7 +13,7 @@ const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
 const {validators, saves, wrongIn} = require('./validate.cjs')
-const {untouched, exact} = require('./untouched.cjs')
+const {untouched, exact, bodyOf} = require('./untouched.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
 // What tools make again, and the history, which a copy to try things in has no use for.
@@ -51,7 +51,7 @@ function recordsIn(type, text) {
 }
 /** A record as it is by itself: of a list whose entries are records of their own, only whether it has any. */
 const alone = (type, record) => {
-  const lists = (type.fields ?? []).filter(f => f.kind === 'records' && record?.[f.key]?.length)
+  const lists = (type.fields ?? []).filter(f => f.kind === 'records' && Object.keys(record?.[f.key] ?? {}).length)
   return JSON.stringify(lists.length ? {...record, ...Object.fromEntries(lists.map(f => [f.key, true]))} : record)
 }
 
@@ -163,7 +163,7 @@ function several(type, old, records, known) {
     for (const p of twice(type, records, i)) say(i, p.path, p.text)
   })
   if (records.length < type.min) say(undefined, [], `There must be at least ${type.min} of these.`)
-  for (const {path: [at, ...path], text} of untouched({kind: 'list', of: {kind: 'record', fields: type.fields}}, old.map(o => o.exact), records.map(r => r.exact)))
+  for (const {path: [at, ...path], text} of untouched({kind: 'list', of: bodyOf(type)}, old.map(o => o.exact), records.map(r => r.exact)))
     say(at === undefined ? undefined : Number(at), path, text)
   return all
 }
@@ -197,10 +197,10 @@ function one(type, old, records, {say, known, whole, missing}) {
     }
     // Or by one to those in it, such as a tile that its stairs go by.
     else if (JSON.stringify(stood.exact) !== JSON.stringify(exact)) for (const p of check(r)) say(key, p.path, p.text, at)
-    if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text, at)
+    if (!same) for (const p of untouched(bodyOf(type), stood?.exact, exact)) say(key, p.path, p.text, at)
   })
   // Worlds that were saved, the game's own code and data nobody can check may still go by it.
-  for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
+  for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched(bodyOf(type), o.exact, undefined)) say(o.key, p.path, p.text)
   else say(o.key, [], `It can't be taken out or get another ${type.key || 'name'}: nothing here can tell what still needs it.`)
 }
 
@@ -291,7 +291,7 @@ const referred = fields => (fields ?? []).flatMap(f => [f.to, ...f.or ?? [], f.k
 function adrift(project, changes, was, then) {
   const kinds = new Set(project.types.types.filter(t => changes.some(c => project.documents.find(d => d.file === c.file).document === t.document)).map(t => t.id))
   const before = knowing(project, was), after = knowing(project, then), all = []
-  for (const type of project.types.types) if (saves(type.id) && referred(type.fields).some(k => kinds.has(k)))
+  for (const type of project.types.types) if (saves(type.id) && referred([bodyOf(type)]).some(k => kinds.has(k)))
     for (const {file} of project.documents.filter(d => d.document === type.document)) {
       const left = new Map(recordsIn(type, was(file)).map(o => [JSON.stringify([o.place, o.exact]), o])), inside = type.at.includes('*')
       for (const r of recordsIn(type, then(file))) {

@@ -43,6 +43,7 @@ namespace StaticVoid.Authoring
             this.host = host;
             Views["boxes"] = new BoxesView();
             Views["drawing"] = new DrawingView();
+            Views["wall"] = new WallView();
             Open();
         }
 

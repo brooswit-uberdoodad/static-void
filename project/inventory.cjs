@@ -65,7 +65,7 @@ function inventory(directory) {
       const keyed = keyedRecordsOf(type, data), records = keyed.map(r => r.record), keys = new Set(keyed.map(r => String(r.key)))
       for (const g of project.generated) if (g.file === file && g.type === type.id) stale.push(...(g.keys ?? []).filter(k => !keys.has(String(k))).map(key => ({file, type: type.id, key, by: g.by})))
       if (!records.length) continue
-      const known = type.fields && new Set(type.fields.map(f => f.key))
+      const known = type.fields && !type.body && new Set(type.fields.map(f => f.key))
       const undescribed = of => known ? [...new Set(of.flatMap(r => isObject(r) ? Object.keys(r) : []))]
         .filter(k => !known.has(k) && !(type.shape === 'record' && !type.keys.includes(k))) : []
       // A script may write more into its records than a form has: nobody edits those by hand.

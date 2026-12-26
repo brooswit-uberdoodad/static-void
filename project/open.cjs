@@ -18,7 +18,8 @@ const largest = 32 << 20
 const part = it => typeof it !== 'string' ? it : described.parts[it] ?? fail('bad-types', `There is no part called ${it}.`)
 const wholeFields = list => part(list).flatMap(part).map(whole)
 const whole = f => ({...f, ...f.fields && {fields: wholeFields(f.fields)}, ...f.of && {of: whole(part(f.of))}})
-const wholeTypes = types => types.map(t => t.fields ? {...t, fields: wholeFields(t.fields)} : t)
+// One whose records are all of one sort of thing under names of their own (body) has no fields that everyone knows.
+const wholeTypes = types => types.map(t => t.body ? {...t, fields: [], body: whole(t.body)} : t.fields ? {...t, fields: wholeFields(t.fields)} : t)
 const registry = {documents: described.documents, types: wholeTypes(described.types)}
 // What Unity takes as a sound, and what of that a game can be played with here: Unity
 // only has the others in a build that was made with them.

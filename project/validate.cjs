@@ -10,6 +10,8 @@
 // whatever a description can't say and the server doesn't refuse, and with
 // cases for each field (cases/, such as goal.json).
 
+const {bodyOf} = require('./untouched.cjs')
+
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** What stands for nothing in a drawing without anybody saying so. */
@@ -38,7 +40,7 @@ function wrongIn(f, value) {
       return f.options.length <= few ? `This must be ${f.options.map(o => f.written === 'number' ? f.said?.[o] ?? o : o).join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
     case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : f.pattern && !new RegExp(f.pattern).test(value) ? f.says : undefined
     case 'bool': return typeof value !== 'boolean' ? 'This must be yes or no.' : f.only && !value ? 'This is yes, or taken out.' : undefined
-    case 'list': case 'records': return Array.isArray(value) ? undefined : 'This must be a list.'
+    case 'list': case 'records': if (!f.named) return Array.isArray(value) ? undefined : 'This must be a list.' // falls through
     case 'record': case 'signs': return isObject(value) || value === null && f.nothing ? undefined : 'This must have fields.'
     case 'ref': return value !== null && typeof value === 'object' ? 'This must be one name or number.' : undefined
     default: return undefined
@@ -89,15 +91,17 @@ function described(type, record, known, home = record, place) {
     const whose = f.in && type.fields.find(o => o.key === f.in), within = whose && JSON.stringify([record[f.in]])
     if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place), f.split))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
-    else if (f.where && !known.fits(f.to, value, f.where, f.here && place)) say(path, f.fits)
+    else if (f.where && !(f.other ?? []).includes(value) && !known.fits(f.to, value, f.where, f.here && place)) say(path, f.fits)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
     }
     if (f.kind !== 'list' && f.kind !== 'records') return
     if (f.drawn) return drawing(f.drawn, value, path)
-    if (f.min !== undefined && value.length < f.min) say(path, `There must be at least ${f.min}.`)
-    if (f.max !== undefined && value.length > f.max) say(path, `There can be at most ${f.max}.`)
+    const size = f.named ? Object.keys(value).length : value.length, many = home[f.asMany]
+    if (f.min !== undefined && size < f.min) say(path, `There must be at least ${f.min}.`)
+    if (f.max !== undefined && size > f.max) say(path, `There can be at most ${f.max}.`)
+    if (Number.isInteger(many) && size !== many) say(path, `There must be ${many} of these.`)
     if (f.kind === 'list') value.forEach((e, i) => look(f.of, e, [...path, String(i)]))
   }
   // Rows of signs, each a cell: as many as home says, and no sign it has nothing for.
@@ -107,7 +111,7 @@ function described(type, record, known, home = record, place) {
     const strange = [...rows.join('')].find(sign => !blank.includes(sign) && !Object.hasOwn(known, sign))
     if (strange) say(path, `Nothing says what "${strange}" stands for.`)
   }
-  inside(type.fields, record, [])
+  look(bodyOf(type), record, [])
   return all
 }
 
@@ -194,6 +198,9 @@ const validators = {
   // That nothing says how often is asked for here is only so for people to read.
   'town-tileset': described,
   'town-tile': described,
+  // checkMason wants a column for each cell and only blocks in them. A side that
+  // no tile has stands nowhere, and is most likely a slip: only the description says so.
+  'town-wall-pattern': described,
   'town-link': described
 }
 const saves = id => Object.hasOwn(validators, id)
