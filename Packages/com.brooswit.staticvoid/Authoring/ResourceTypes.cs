@@ -11,7 +11,17 @@ namespace StaticVoid.Authoring
     public sealed class FieldType
     {
         public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "", Over = "", None = "";
-        public double? Min, Max, Above;
+        public double? Min, Max, Above, Step;
+        /// What a text has to look like, from its start to its end, and how to say that.
+        public string Pattern = "", Says = "";
+        /// Why it is only shown: it is described, and still has to stay as it was.
+        public string Fixed = "";
+        /// The field by which a reference calls a record, where that isn't its key.
+        public string As = "";
+        /// Other fields of the same record that it can't be there with.
+        public string[] Not = { };
+        /// A yes that is taken out for a no.
+        public bool Only;
         public bool Required, Long;
         /// Text that can't be empty.
         public bool Filled;
@@ -40,7 +50,7 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
@@ -103,6 +113,9 @@ namespace StaticVoid.Authoring
         /// Null where nobody has described them: the form goes by what is there.
         public FieldType[] Fields;
         public Reference[] References;
+        /// Of those that go by a name before them in the file: what such a name has
+        /// to be, as a field. Null where nobody described that.
+        public FieldType Name;
 
         internal static ResourceType Read(JsonNode n)
         {
@@ -117,12 +130,18 @@ namespace StaticVoid.Authoring
             return type;
         }
 
+        static FieldType Called(JsonNode n)
+        {
+            var f = n == null ? null : FieldType.Read(n);
+            if (f != null) f.Kind = "text";
+            return f;
+        }
         static ResourceType Each(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
             Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
             Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"), OnceUnsaid = n["once"] == null ? "" : FieldType.Text(n["once"], "unsaid"),
-            At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
+            At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]), Name = Called(n["name"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),
         };

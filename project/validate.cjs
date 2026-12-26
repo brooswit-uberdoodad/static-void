@@ -28,12 +28,13 @@ function wrongIn(f, value) {
       if (f.min !== undefined && value < f.min) return `This must be ${f.min} or more.`
       if (f.above !== undefined && Math.fround(value) <= f.above) return `This must be more than ${f.above}.`
       if (f.max !== undefined && value > f.max) return `This must be ${f.max} or less.`
-      return f.kind === 'int' && Math.abs(value) > 0x7fffffff ? 'This number is too big.' : undefined
+      if (f.step !== undefined && value % f.step !== 0) return `This must be in steps of ${f.step}.`
+      return f.kind === 'int' && f.max === undefined && Math.abs(value) > 0x7fffffff ? 'This number is too big.' : undefined
     case 'choice':
       if (f.options.includes(value)) return undefined
       return f.options.length <= few ? `This must be ${f.options.join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
-    case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : undefined
-    case 'bool': return typeof value === 'boolean' ? undefined : 'This must be yes or no.'
+    case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : f.pattern && !new RegExp(f.pattern).test(value) ? f.says : undefined
+    case 'bool': return typeof value !== 'boolean' ? 'This must be yes or no.' : f.only && !value ? 'This is yes, or taken out.' : undefined
     case 'list': return Array.isArray(value) ? undefined : 'This must be a list.'
     case 'record': return isObject(value) ? undefined : 'This must have fields.'
     case 'ref': return value !== null && typeof value === 'object' ? 'This must be one name or number.' : undefined
@@ -44,17 +45,18 @@ function wrongIn(f, value) {
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
- * known: {record: (kind, key, by) => whether there is such a record, or one that
- * has it in a field of those in by; asset: (kind, name) => whether there is such a file, or why it can't be used}. */
+ * known: {record: (kind, key, by, as) => whether there is such a record, or one that
+ * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}. */
 function described(type, record, known) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
     if (!isObject(holder)) return say(path, 'This must have fields.')
     for (const f of fields) {
       const at = [...path, f.key]
-      const not = Object.entries(f.when ?? {}).find(([k, values]) => !values.includes(holder[k]))
-      if (!Object.hasOwn(holder, f.key)) { if (f.required && !not) say(at, 'This is needed.'); continue }
+      const not = Object.entries(f.when ?? {}).find(([k, values]) => !values.includes(holder[k])), beside = f.not?.find(k => Object.hasOwn(holder, k))
+      if (!Object.hasOwn(holder, f.key)) { if (f.required && !not && !beside) say(at, 'This is needed.'); continue }
       if (not) say(at, `This is only for ${not[0].toLowerCase()} ${not[1].join(' or ')}.`)
+      if (beside) say(at, `This can't go with "${fields.find(o => o.key === beside).label}".`)
       look(f, holder[f.key], at)
       const over = fields.find(o => o.key === f.over)
       if (over && ![f, over].some(o => wrongIn(o, holder[o.key])) && Math.fround(holder[f.key]) <= Math.fround(holder[over.key])) say(at, `This must be more than "${over.label}", which is ${holder[over.key]}.`)
@@ -64,7 +66,7 @@ function described(type, record, known) {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
     if (f.kind === 'record') inside(f.fields, value, path)
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [])) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [], f.as)) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
@@ -115,8 +117,21 @@ const validators = {
   trader: described,
   'field-look': described,
   'key-binding': described,
-  'inventory-settings': described
+  'inventory-settings': described,
+  // The server refuses a world that it can't make: compile in pack.ts,
+  // checkSpawnList and checkRidables, all of which every save asks. The
+  // descriptions have the same limits, so that they are told at the field. What
+  // goes beyond one record is the server's to say: a part outside its structure,
+  // a list of worlds that leaves one out, towns that there aren't. Where it would
+  // take a value of another sort without a word, the description doesn't.
+  // Two things are only shown (fixed): the worlds as they once were listed, which
+  // rooms from then go by, and which databases have the playtest room.
+  'world-settings': described,
+  'spawn-list': described,
+  structure: described,
+  ridable: described,
+  'placed-ridable': described
 }
 const saves = id => Object.hasOwn(validators, id)
 
-module.exports = {validators, saves, described}
+module.exports = {validators, saves, described, wrongIn}

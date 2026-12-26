@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Text;
 
 namespace StaticVoid.Authoring
@@ -45,7 +46,7 @@ namespace StaticVoid.Authoring
     public sealed class ProjectData
     {
         sealed class OpenFile { public string Name; public DocumentType Document; public JsonText Json; public string Saved; }
-        sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); public ResourceRecord Record; }
+        sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); /* Was: before it had another name. */ public ResourceRecord Record, Was; }
 
         public string Name { get; }
         public IReadOnlyList<ResourceType> Types { get; }
@@ -195,6 +196,8 @@ namespace StaticVoid.Authoring
             if (!type.Saves) return "Nothing here can tell yet whether a change to this is right, so it can only be looked at.";
             if (document.Format != "" && file.Json.Root["format"]?.Text != document.Format)
                 return "This file isn't in format " + document.Format + ", the only one that can be checked here, so it can only be looked at.";
+            for (int i = 1; path != null && i <= path.Length; i++)
+                if (FieldAt(type, path.Take(i).ToArray()) is FieldType f && f.Fixed != "") return f.Fixed;
             if (path != null && path.Length > 0 && type.Fields != null && FieldAt(type, path) == null)
                 return "Nothing can check this field, so it has to stay as it was.";
             return null;
@@ -245,24 +248,28 @@ namespace StaticVoid.Authoring
 
         /// Where a new record of a kind goes: the first file that has a place for
         /// one and may be changed, or null. list: null where the file has nothing
-        /// of the kind yet, not even a list.
+        /// of the kind yet, not even what those are in.
         OpenFile Place(ResourceType type, out JsonNode list)
         {
             list = null;
-            // By name there is nothing yet to call it by, and "*" is the place of another record.
-            if (type.Shape != "list" || type.Fields == null || type.At.Length == 0 || type.At.Contains("*")) return null;
+            // "*" is the place of another record.
+            bool map = type.Shape == "map" && type.Name != null;
+            if (type.Shape != "list" && !map || type.Fields == null || type.At.Length == 0 || type.At.Contains("*")) return null;
             foreach (var f in files)
             {
                 if (f.Document.Id != type.Document || Locked(f, type, null, null) != null) continue;
-                var holder = f.Json.Root.At(type.At.Take(type.At.Length - 1));
-                if (holder == null || holder.Kind != JsonKind.Object) continue;
-                list = holder[type.At[type.At.Length - 1]];
-                if (list == null || list.Kind == JsonKind.Array && !(list.Members.Count >= type.Max)) return f;
+                var holder = f.Json.Root;
+                foreach (var step in type.At.Take(type.At.Length - 1)) if (holder != null && holder.Kind == JsonKind.Object) holder = holder[step];
+                if (holder != null && holder.Kind != JsonKind.Object) continue;
+                list = holder?[type.At[type.At.Length - 1]];
+                if (list == null || list.Kind == (map ? JsonKind.Object : JsonKind.Array) && !(list.Members.Count >= type.Max)) return f;
             }
             return null;
         }
         /// Whether there can be a new record of a kind, also where there is none to copy.
-        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null);
+        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null) && type.Fields.All(Has);
+        // A field that has to name one of something, of which there is none, couldn't be right.
+        bool Has(FieldType f) => !f.Required || f.WhenKey != null || f.Kind != "ref" || f.Other.Length > 0 || !(TypeOf(f.To) is ResourceType to) || Records(to).Count > 0;
         /// The choice that no record of a kind has, or null. Of a key that isn't one of a few: "".
         string Unused(ResourceType type) => type.Fields.FirstOrDefault(f => f.Key == type.Key && f.Kind == "choice")?.Options.FirstOrDefault(o => !Taken(type).Contains(o)) ?? (type.Fields.Any(f => f.Key == type.Key && f.Kind == "choice") ? null : "");
         /// A new record with what it needs, at the end of the others. What it is
@@ -271,7 +278,7 @@ namespace StaticVoid.Authoring
         {
             var file = Place(type, out var list);
             string key = file == null || type.Many || type.Key == "" ? "" : Unused(type);
-            if (file == null || key == null) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
+            if (file == null || key == null || !type.Fields.All(Has)) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
             var its = new Dictionary<string, string>();
             string called = "New " + type.Label.ToLowerInvariant();
             var own = type.Many ? null : type.Fields.FirstOrDefault(f => f.Key == type.Key);
@@ -288,13 +295,54 @@ namespace StaticVoid.Authoring
                 its[own.Key] = own.Kind == "int" ? key : JsonText.Quote(key);
             }
             var title = type.Fields.FirstOrDefault(f => f.Key == type.Title && f != own && f.Kind == "text" && f.Filled);
-            if (title != null) its[title.Key] = JsonText.Quote(called);
+            if (title != null) its[title.Key] = JsonText.Quote(type.Once.Contains(title.Key) ? Unlike(called + " ", Titles(type), called) : called);
             string raw = Form.Fresh(this, type.Fields, its);
-            var holder = file.Json.Root.At(type.At.Take(type.At.Length - 1));
+            if (type.Shape == "map")
+            {
+                key = Unlike(called.ToLowerInvariant().Replace(' ', '-'), Taken(type));
+                var one = new ResourceRecord { Type = type, File = file.Name, Path = type.At.Append(key).ToArray(), Key = key };
+                Do(one, called, list == null ? Begin(file, type, "{" + JsonText.Quote(key) + ": " + raw + "}") : file.Json.Add(list, key, raw), null);
+                return done[done.Count - 1].Record = Again(one);
+            }
             int at = list == null ? 0 : list.Members.Count;
             var record = new ResourceRecord { Type = type, File = file.Name, Path = type.At.Append(at.ToString(CultureInfo.InvariantCulture)).ToArray(), Key = type.Many || own == null ? "" : key };
-            Do(record, called, list == null ? file.Json.Add(holder, type.At[type.At.Length - 1], "[" + raw + "]") : file.Json.Insert(list, at, raw), null);
+            Do(record, called, list == null ? Begin(file, type, "[" + raw + "]") : file.Json.Insert(list, at, raw), null);
             return done[done.Count - 1].Record = Records(type).First(r => r.File == file.Name && r.Path.SequenceEqual(record.Path));
+        }
+
+        // What the records of a kind are in, where the file has nothing of them yet.
+        static TextChange Begin(OpenFile file, ResourceType type, string all)
+        {
+            var holder = file.Json.Root;
+            int i = 0;
+            while (i < type.At.Length - 1 && holder[type.At[i]] != null) holder = holder[type.At[i++]];
+            for (int j = type.At.Length - 1; j > i; j--) all = "{" + JsonText.Quote(type.At[j]) + ": " + all + "}";
+            return file.Json.Add(holder, type.At[i], all);
+        }
+        HashSet<string> Titles(ResourceType type) => new HashSet<string>(Records(type).Select(r => r.Title));
+
+        /// Whether a record can have another name before it in its file.
+        /// Only a new one can: what goes by those that the game has, nothing here can tell.
+        public bool CanRename(ResourceRecord r) => r.Type.Shape == "map" && r.Type.Name != null && Locked(r) == null && !WasThere(r);
+        /// Gives a new record another name. Gives the record as it is then.
+        public ResourceRecord Rename(ResourceRecord r, string name)
+        {
+            Free(r, null);
+            if (!CanRename(r)) throw new InvalidOperationException("Its name has to stay: nothing here can tell what goes by it.");
+            if (name == r.Key) return r;
+            string wrong = WrongIn(r.Type.Name, new JsonText(JsonText.Quote(name)).Root);
+            if (wrong != null) throw new InvalidOperationException(wrong);
+            if (Taken(r.Type).Contains(name)) throw new InvalidOperationException("Another " + r.Type.Label.ToLowerInvariant() + " has this name.");
+            var used = UsedBy(r);
+            if (used.Count > 0) throw new InvalidOperationException("It is used as " + r.Key + " by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
+            var json = File(r).Json;
+            var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
+            var now = new ResourceRecord { Type = r.Type, File = r.File, Path = r.Path.Take(r.Path.Length - 1).Append(name).ToArray(), Key = name };
+            Do(now, "Name it " + name, json.Rename(holder, holder.IndexOf(r.Key), name), "name|" + r.File + "|" + r.Type.Id);
+            var step = done[done.Count - 1];
+            step.Record = now;
+            if (step.Was == null) step.Was = r;
+            return Again(now);
         }
 
         /// Another record like this one, under a key nobody has. Gives the new one.
@@ -320,7 +368,11 @@ namespace StaticVoid.Authoring
                 var own = r.Type.Key == "" ? null : r.Node[r.Type.Key];
                 if (own != null && !r.Type.Many)
                     raw = raw.Substring(0, own.Start - r.Node.Start) + (own.Kind == JsonKind.Number ? key : JsonText.Quote(key)) + raw.Substring(own.End - r.Node.Start);
-                Do(r, "Copy " + r.Name, json.Insert(holder, at + 1, raw), null);
+                // Nor should two have a name that no two should.
+                var copy = new JsonText(raw);
+                var title = r.Type.Once.Length == 1 && r.Type.Once[0] == r.Type.Title ? copy.Root[r.Type.Title] : null;
+                if (title != null) copy.Apply(copy.Replace(title, JsonText.Quote(Unlike(r.Title + " ", Titles(r.Type), r.Title))));
+                Do(r, "Copy " + r.Name, json.Insert(holder, at + 1, copy.Text), null);
                 path[path.Length - 1] = (at + 1).ToString(CultureInfo.InvariantCulture);
             }
             return Records(r.Type).First(o => o.File == r.File && o.Path.SequenceEqual(path));
@@ -338,7 +390,12 @@ namespace StaticVoid.Authoring
             if (!r.Type.Many && !r.Type.Spare && WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
             var used = UsedBy(r);
             if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
-            Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[r.Path.Length - 1])), null);
+            // With the first of a kind goes what was made for it to be in.
+            int up = r.Path.Length - 1;
+            var saved = new JsonText(File(r).Saved).Root;
+            while (up > 0 && json.Root.At(r.Path.Take(up)).Members.Count == 1 && saved.At(r.Path.Take(up)) == null) up--;
+            holder = json.Root.At(r.Path.Take(up));
+            Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[up])), null);
         }
         /// Whether the file had it when it was last saved. What only the game's
         /// code or a saved world goes by can't be seen from here.
@@ -360,9 +417,9 @@ namespace StaticVoid.Authoring
             if (r.Type.Fields != null && Unused(r.Type) != "") return Unused(r.Type) ?? throw new InvalidOperationException("There is one of each already.");
             return Unlike(r.Key + "-copy", taken);
         }
-        static string Unlike(string stem, HashSet<string> taken)
+        static string Unlike(string stem, HashSet<string> taken, string first = null)
         {
-            string key = stem;
+            string key = first ?? stem;
             for (int i = 2; taken.Contains(key); i++) key = stem + i;
             return key;
         }
@@ -402,7 +459,7 @@ namespace StaticVoid.Authoring
             s.Merge = null;
             undone.Add(s);
             Version++;
-            return Again(s.Record);
+            return Again(s.Record) ?? Again(s.Was);
         }
         public ResourceRecord Redo()
         {
@@ -434,7 +491,9 @@ namespace StaticVoid.Authoring
             return null;
         }
         static string Said(ResourceRecord r, string field) => r.Node.Kind == JsonKind.Object ? r.Node[field]?.Text : null;
-        bool There(FieldType f, string key) => f.Other.Contains(key) || !(TypeOf(f.To) is ResourceType to) || Records(to).Any(r => r.Key == key || f.By.Any(by => Said(r, by) == key));
+        bool There(FieldType f, string key) => f.Other.Contains(key) || !(TypeOf(f.To) is ResourceType to) || Records(to).Any(r => Calls(f, r) == key || f.By.Any(by => Said(r, by) == key));
+        /// What a field says for a record that it refers to.
+        internal static string Calls(FieldType f, ResourceRecord r) => f.As == "" ? r.Key : Said(r, f.As) ?? "";
         /// Records that hold this one's key where a key of its kind belongs.
         public List<ResourceRecord> UsedBy(ResourceRecord r)
         {
@@ -442,26 +501,26 @@ namespace StaticVoid.Authoring
             if (r.Key == "") return all;
             foreach (var type in Types)
                 foreach (var o in Records(type))
-                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == r.Key))) all.Add(o);
+                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == (k.by == "" ? r.Key : Said(r, k.by))))) all.Add(o);
             return all;
         }
-        IEnumerable<(string to, string key, string[] path)> KeysIn(ResourceRecord r)
+        IEnumerable<(string to, string key, string[] path, string by)> KeysIn(ResourceRecord r)
         {
             foreach (var x in r.Type.References)
-                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path);
+                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path, "");
             if (r.Type.Fields != null)
                 foreach (var k in KeysIn(r.Node, r.Type.Fields, new string[0])) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
+        static IEnumerable<(string to, string key, string[] path, string by)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
         {
             if (fields == null || node.Kind != JsonKind.Object) yield break;
             foreach (var f in fields)
                 if (node[f.Key] != null)
                     foreach (var k in KeysIn(node[f.Key], f, path.Append(f.Key).ToArray())) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path)> KeysIn(JsonNode node, FieldType f, string[] path)
+        static IEnumerable<(string to, string key, string[] path, string by)> KeysIn(JsonNode node, FieldType f, string[] path)
         {
-            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) yield return (f.To, node.Text, path); }
+            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) yield return (f.To, node.Text, path, f.As); }
             else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
             else if (f.Kind == "list" && f.Of != null)
                 foreach (var e in Entries(node))
@@ -500,6 +559,8 @@ namespace StaticVoid.Authoring
             var all = new List<Problem>();
             Action<string[], string> say = (path, text) => all.Add(new Problem { Record = r, Path = path, Text = text });
             if (r.Type.Fields != null) Look(r.Node, r.Type.Fields, new string[0], say);
+            // Those that the game has already are right as they are.
+            if (r.Type.Shape == "map" && r.Type.Name != null && !WasThere(r) && WrongIn(r.Type.Name, new JsonText(JsonText.Quote(r.Key)).Root) is string wrong) say(new string[0], r.Type.Name.Label + ": " + wrong);
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
             if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
@@ -558,7 +619,7 @@ namespace StaticVoid.Authoring
             if (!one.Held) return "\"" + one.By + "\" has this key already. It is the engine's own for it, as long as it has none here.";
             var it = r.Type.Fields.First(f => f.Key == r.Type.Once[0]);
             var free = it.Options.Where(o => o != Said(it, r) && others.All(h => h.Value != o)).Take(5).Select(it.Say);
-            return "\"" + one.By + "\" has this key already, and nothing here can change that. Free are " + string.Join(", ", free) + " and more.";
+            return "\"" + one.By + "\" has this key already, and can't get another. Free are " + string.Join(", ", free) + " and more.";
         }
 
         // Of a list, any entry that both have is one too many.
@@ -583,7 +644,9 @@ namespace StaticVoid.Authoring
                 if (value == null) { if (f.Required && Applies(f, node)) say(at, "This is needed."); }
                 else
                 {
-                    if (!Applies(f, node)) say(at, "This is only for " + Form.Spoken(f.WhenKey).ToLowerInvariant() + " " + string.Join(" or ", f.WhenValues) + ".");
+                    var beside = f.Not.FirstOrDefault(k => node[k] != null);
+                    if (beside != null) say(at, "This can't go with \"" + fields.First(x => x.Key == beside).Label + "\".");
+                    if (!Meant(f, node)) say(at, "This is only for " + Form.Spoken(f.WhenKey).ToLowerInvariant() + " " + string.Join(" or ", f.WhenValues) + ".");
                     Look(value, f, at, say);
                     var over = f.Over == "" ? null : fields.FirstOrDefault(x => x.Key == f.Over);
                     if (over != null && node[over.Key] != null && WrongIn(f, value) == null && WrongIn(over, node[over.Key]) == null &&
@@ -606,12 +669,15 @@ namespace StaticVoid.Authoring
                 if (f.Of != null) foreach (var e in Entries(value)) Look(e.node, f.Of, at.Append(e.step).ToArray(), say);
             }
         }
-        internal static bool Applies(FieldType f, JsonNode holder) => f.WhenKey == null || f.WhenValues.Contains(holder[f.WhenKey]?.Text ?? "");
+        internal static bool Applies(FieldType f, JsonNode holder) => Meant(f, holder) && f.Not.All(k => holder[k] == null);
+        static bool Meant(FieldType f, JsonNode holder) => f.WhenKey == null || f.WhenValues.Contains(holder[f.WhenKey]?.Text ?? "");
         static string Said(double? n) => n.Value.ToString(CultureInfo.InvariantCulture);
         // So many choices are all said. More would only hide what is wrong.
         const int AllSaid = 20;
         /// Whether a text is a colour as "#a0c040".
         public static bool IsHex(string text) => text.Length == 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit);
+        // As JavaScript has it, where the end is the very end.
+        static bool Fits(string text, string pattern) { var m = Regex.Match(text, pattern, RegexOptions.CultureInvariant); return m.Success && m.Length == text.Length; }
         /// What is wrong with one value for a field, or null.
         public static string WrongIn(FieldType f, JsonNode value)
         {
@@ -628,13 +694,14 @@ namespace StaticVoid.Authoring
                     if (f.Min != null && n < f.Min) return "This must be " + Said(f.Min) + " or more.";
                     if (f.Above != null && (float)n <= f.Above) return "This must be more than " + Said(f.Above) + ".";
                     if (f.Max != null && n > f.Max) return "This must be " + Said(f.Max) + " or less.";
-                    return f.Kind == "int" && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
+                    if (f.Step != null && n % f.Step != 0) return "This must be in steps of " + Said(f.Step) + ".";
+                    return f.Kind == "int" && f.Max == null && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
                 case "choice":
                     if (value.Kind == JsonKind.String && f.Options.Contains(value.Text)) return null;
                     return f.Options.Length <= AllSaid ? "This must be " + string.Join(", ", f.Options) + "." : value.Kind == JsonKind.String ? "There is no " + f.Label.ToLowerInvariant() + " called \"" + value.Text + "\"." : "This must be text.";
                 case "text":
-                case "asset": return value.Kind != JsonKind.String ? "This must be text." : f.Filled && value.Text == "" ? "This can't be empty." : null;
-                case "bool": return value.Kind == JsonKind.Bool ? null : "This must be yes or no.";
+                case "asset": return value.Kind != JsonKind.String ? "This must be text." : f.Filled && value.Text == "" ? "This can't be empty." : f.Pattern != "" && !Fits(value.Text, f.Pattern) ? f.Says : null;
+                case "bool": return value.Kind != JsonKind.Bool ? "This must be yes or no." : f.Only && value.Text != "true" ? "This is yes, or taken out." : null;
                 case "list": return value.Kind == JsonKind.Array ? null : "This must be a list.";
                 case "record": return value.Kind == JsonKind.Object ? null : "This must have fields.";
                 case "ref": return value.Holds ? "This must be one name or number." : null;

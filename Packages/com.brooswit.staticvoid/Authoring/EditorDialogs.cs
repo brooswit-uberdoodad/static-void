@@ -114,8 +114,8 @@ namespace StaticVoid.Authoring
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
                 x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
                 text => row.Others.Where(o => (o == "" ? Empty(row) : o).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
-                x => row.Value != null && (x is ResourceRecord r ? r.Key : (string)x) == row.Value.Text,
-                x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value) : JsonText.Quote((string)x)));
+                x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r) : (string)x) == row.Value.Text,
+                x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
 
         // ---- a colour

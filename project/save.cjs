@@ -12,7 +12,7 @@ const {openProject, alike, ProjectError} = require('./open.cjs')
 const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
-const {validators, saves} = require('./validate.cjs')
+const {validators, saves, wrongIn} = require('./validate.cjs')
 const {untouched, exact} = require('./untouched.cjs')
 
 const fail = (code, message) => { throw new ProjectError(code, message) }
@@ -97,6 +97,11 @@ function rest(types, data) {
     if (t.shape === 'record') { if (isObject(holder)) for (const k of t.keys) delete holder[k] }
     else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) delete holder[last]
   }
+  // Nor is there anything in what only holds such lists, once they are out.
+  for (const t of types) if (saves(t.id) && t.at.length > 1 && !t.at.includes('*')) for (const holder of valuesAt(left, t.at.slice(0, -2))) {
+    const over = isObject(holder) ? holder[t.at.at(-2)] : undefined
+    if (isObject(over) && !Object.keys(over).length) delete holder[t.at.at(-2)]
+  }
   return JSON.stringify(left)
 }
 
@@ -131,7 +136,7 @@ function alikeInAll({once, fields}, records, root, held) {
   }
   const gone = new Set([...held.flatMap(h => h.keys), ...all.map(a => a.value)]), free = it.options.filter(o => !gone.has(o)).slice(0, 5).map(o => it.said?.[o] ?? o)
   const its = held.flatMap(h => all.filter(a => a.at !== undefined && h.keys.includes(a.value)).map(a => ({at: a.at, path: [it.key], as: JSON.stringify([a.choice, '', h.by, a.value]),
-    text: `"${h.by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`})))
+    text: `"${h.by}" has this key already, and can't get another. Free are ${free.join(', ')} and more.`})))
   return its.concat(all.flatMap(a => all.filter(b => a.at !== undefined && b !== a && b.value === a.value).map(b => ({at: a.at, other: b.at, path: [it.key], as: JSON.stringify([a.choice, b.choice, a.value]),
     text: b.at === undefined ? `"${by.said[b.choice]}" has this key already. It is the engine's own for it, as long as it has none here.` : once.says}))))
 }
@@ -159,8 +164,9 @@ function several(type, old, records, known) {
 
 /** Refuses a new text for a file that differs in anything but records of kinds
  * that can be checked, and says what is wrong with those that do, and with
- * the others too where the game takes all that is in such a file or nothing. */
-function checked(project, {file, was, text}) {
+ * the others too where the game takes all that is in such a file or nothing.
+ * then: (file) => what that one holds after the save, which may change several. */
+function checked(project, {file, was, text}, then) {
   const before = exact(was), after = exact(text), next = parse(text)
   const {document} = project.documents.find(d => d.file === file), {label, format, whole} = project.types.documents.find(d => d.id === document)
   const types = project.types.types.filter(t => t.document === document), no = what => fail('no-validator', `${file} can't be saved: ${what}`)
@@ -175,10 +181,10 @@ function checked(project, {file, was, text}) {
 
   const all = [], there = new Map(), known = {
     // Read once, however many ask.
-    record: (kind, key, by) => {
+    record: (kind, key, by, as) => {
       if (!there.has(kind)) there.set(kind, project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
-        .flatMap(d => keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))))))
-      return there.get(kind).some(r => r.key === key || by.some(b => r.record?.[b] === key))
+        .flatMap(d => keyedRecordsOf(t, parse(then(d.file))))))
+      return there.get(kind).some(r => as ? r.record?.[as] === key : r.key === key || by.some(b => r.record?.[b] === key))
     },
     asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
   }
@@ -197,25 +203,42 @@ function checked(project, {file, was, text}) {
     if (whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)) say('', [], 'There must be a list of these.')
     else if (records.length < type.min) say('', [], `There must be at least ${type.min} of these.`)
     if (records.length > type.max) say(records[type.max].key, [], `There can be at most ${type.max} of these.`)
-    const changed = new Set()
     records.forEach(({key, record, exact}, i) => {
       const stood = stoodAs(key, i)
       if (now.has(String(key))) say(key, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
       now.add(String(key))
       found.add(stood)
       const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
-      if (!same) changed.add(i)
+      const called = type.name && !stood && wrongIn({kind: 'text', ...type.name}, key)
+      if (called) say(key, [], `${type.name.label}: ${called}`)
       // Where one that is wrong costs the game all of them, those that nobody touched count as well.
       if (!same || whole) for (const p of [...validators[type.id](type, record, known), ...twice(type, records, i)]) say(key, p.path, p.text)
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
     })
-    // Any of them may make one wrong that nobody touched, and so may one that goes and how many of a list there are.
-    const held = (type.once?.held ?? []).filter(({where}) => !where || project.documents.some(d => d.document === where.document && (!where.at || valuesAt(parse(readDocument(project, d.file)), where.at).some(Boolean))))
-    const before = new Set(alikeInAll(type, old, parse(was), held).map(p => p.as))
-    for (const p of alikeInAll(type, records, next, held)) if (!before.has(p.as) || changed.has(p.at) || changed.has(p.other)) say(records[p.at].key, p.path, p.text)
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
     for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
-    else say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)
+    else say(o.key, [], `It can't be taken out or get another ${type.key || 'name'}: nothing here can tell what still needs it.`)
+  }
+  return all
+}
+
+/** The same for what no record says alone: which of a kind, and of what the
+ * engine has itself, are alike in something that only one can have. Any of them
+ * may make one wrong that nobody touched, and so may one that goes, how many of a
+ * list there are and what another file says the game has: turning on a view of far
+ * land gives the engine a use for O, whatever the items' own file made of it.
+ * So this is asked of the game as it was and as all the changes together leave it.
+ * What was so already, and nobody touched, is left. */
+function clashes(project, was, then) {
+  const all = []
+  for (const type of project.types.types) if (saves(type.id) && type.once?.unsaid) {
+    const held = text => (type.once.held ?? []).filter(({where}) => !where || project.documents.some(d => d.document === where.document && (!where.at || valuesAt(parse(text(d.file)), where.at).some(Boolean))))
+    for (const {file} of project.documents.filter(d => d.document === type.document)) {
+      const old = recordsIn(type, was(file)), records = recordsIn(type, then(file)), same = new Set(old.map(o => JSON.stringify(o.exact)))
+      const before = new Set(alikeInAll(type, old, parse(was(file)), held(was)).map(p => p.as)), changed = i => i !== undefined && !same.has(JSON.stringify(records[i].exact))
+      for (const p of alikeInAll(type, records, parse(then(file)), held(then))) if (!before.has(p.as) || changed(p.at) || changed(p.other))
+        all.push({file, type: type.id, key: String(records[p.at].key ?? ''), path: p.path, text: p.text})
+    }
   }
   return all
 }
@@ -230,13 +253,14 @@ function saveProject(project, changes, {trust, backup} = {}) {
   // Opened again: the folder may be another by now.
   const now = openProject(project.root), whose = ownership(now)
   if (new Set(changes.map(c => c.file)).size !== changes.length) fail('twice', 'A file is there twice.')
-  const problems = []
   for (const c of changes) {
     if (readDocument(now, c.file) !== c.was) fail('changed', `${c.file} was changed by something else since you opened it. Nothing was saved.`)
     try { parse(c.text) } catch (error) { fail('bad-json', `${c.file} wouldn't be valid JSON: ${error.message}`) }
     ours(now, whose, c)
-    problems.push(...checked(now, c))
   }
+  const read = new Map(), was = file => read.get(file) ?? read.set(file, readDocument(now, file)).get(file)
+  const then = file => changes.find(c => c.file === file)?.text ?? was(file)
+  const problems = changes.flatMap(c => checked(now, c, then)).concat(clashes(now, was, then))
   if (problems.length) {
     const [{type, key, path: at, text}] = problems, {label} = now.types.types.find(t => t.id === type)
     return {ok: false, problem: `${label}${key ? ` ${key}` : ''}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}

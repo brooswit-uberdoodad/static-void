@@ -385,8 +385,8 @@ namespace StaticVoid.Authoring
         static string Called(FieldType f, string choice) => choice != null && f.Said.TryGetValue(choice, out var name) ? name : choice;
         string Under(ResourceRecord r)
         {
-            var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key);
-            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
+            var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key && x.Not.Length == 0);
+            string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? (r.Type.Fields.Any(x => x.Not.Contains(f.Key)) ? "" : "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant());
             return words.Trim() != "" && what == "" ? r.Type.Label : what;
         }
 

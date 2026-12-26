@@ -271,14 +271,6 @@ test('a copy to work on is whole and apart from the game', () => {
 })
 
 const kept = require('./validate.cjs')
-/** Runs something as if a kind had a validator that takes anything, and a word on each field. */
-const asIfChecked = (id, run) => {
-  const type = registry.types.find(t => t.id === id), records = valuesAt(JSON.parse(fs.readFileSync(path.join(yard, 'data/world.json'))), type.at).flat()
-  assert.equal(type.fields, undefined)
-  type.fields = [...new Set(records.flatMap(Object.keys))].map(key => ({key, kind: 'number'}))
-  kept.validators[id] = () => []
-  try { run() } finally { delete kept.validators[id]; delete type.fields }
-}
 /** Tries to save data that a change makes of a file, and gives what the save says. */
 const save = (p, file, change, as = JSON.stringify) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return saveProject(p, [{file, was, text: as(data)}], {trust: rulesOf(p).hash}) }
 
@@ -296,15 +288,16 @@ test('saving: what was changed and no more, all of it or nothing', () => {
   refused([{file: 'static-void.json', was: '', text: '{}'}], 'not-data')
   refused([{file: '../kept', was: '', text: '{}'}], 'not-data')
   // One file that can be saved doesn't take another along that can't, nor does it go alone.
-  refused([better, spaced], 'no-validator')
+  refused([better, change('data/world.json', world, '"tilesets": {}', '"tilesets": {"hut": {}}')], 'no-validator')
   assert.throws(() => saveProject(p, [better]), {code: 'untrusted'})
-  asIfChecked('structure', () => {
-    const wrong = saveProject(p, [better, change('data/world.json', world, '"object": 1', '"object": 99')], {trust})
+  // Nor one that is right another that is wrong, by the description or by the engine.
+  for (const [a, b, problem] of [['"object": 1', '"object": 99', 'Structure 2, object: There is no tile 99.'], ['"object": 1', '"object": 4', /World pack: post places cube object 4/]]) {
+    const wrong = saveProject(p, [better, change('data/world.json', world, a, b)], {trust})
     assert.equal(wrong.ok, false)
-    assert(wrong.problem)
+    if (problem.test) assert.match(wrong.problem, problem); else assert.equal(wrong.problem, problem)
     assert.equal(print(dir), before)
-    assert.equal(saveProject(p, [spaced, better], {trust, backup}).problem, undefined)
-  })
+  }
+  assert.equal(saveProject(p, [spaced, better], {trust, backup}).problem, undefined)
   assert.equal(readDocument(p, 'data/tiles.json'), better.text)
   assert.equal(readDocument(p, 'data/world.json'), spaced.text)
   assert.equal(fs.statSync(path.join(dir, 'data/world.json')).mode & 0o777, 0o640)
@@ -360,7 +353,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -541,6 +534,72 @@ test('what players see of items is saved only if the game would show it as it is
   }
 })
 
+/** What a world has at the place of a kind, set to something else. */
+const placed = (world, type, value) => {
+  const all = structuredClone(world)
+  if (type.shape === 'record') { for (const k of type.keys) delete all[k]; return {...all, ...value} }
+  type.at.slice(0, -1).reduce((at, k) => at[k] ??= {}, all)[type.at.at(-1)] = value
+  return all
+}
+
+test('what a world is made of is saved only if the server could make it', () => {
+  const {document, beside, kinds} = require('./cases/world.json'), file = 'data/world.json'
+  for (const {kind, good, bad} of kinds) {
+    const type = registry.types.find(t => t.id === kind), covered = new Set(), one = type.shape === 'record'
+    // As the file has them: its one record, each by its name, or in a row.
+    const whole = records => placed(document, type, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
+    const p = openProject(copy(d => {
+      fs.writeFileSync(path.join(d, file), JSON.stringify(whole(good), null, 1) + '\n')
+      fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(beside.items))
+      fs.appendFileSync(path.join(d, 'rules.ts'), "export const equipmentSlots: string[] = [], backpackSize = 4, items = {ram: {hand: 'two'}};\n")
+      edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(beside.tiles.definitions.at(-1)) })
+    })), before = print(p.root), was = readDocument(p, file), trust = rulesOf(p).hash
+    const now = data => saveProject(p, [{file, was, text: JSON.stringify(data, null, 1) + '\n'}], {trust})
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]]), says = c.server ?? `${c.at ?? c.field}: ${c.says}`
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      const r = now(whole({...good, [c[kind]]: record}))
+      assert.equal(r.ok, false, says)
+      if (c.server) { assert.equal(r.problems, undefined, JSON.stringify([says, r])); assert(r.problem.includes(says), JSON.stringify([says, r])) }
+      else assert(r.problems?.some(x => x.type === kind && x.path.join('/') + ': ' + x.text === says), JSON.stringify([kind, says, r]))
+      assert.equal(print(p.root), before)
+    }
+    for (const f of type.fields.filter(f => f.fixed)) {
+      covered.add(f.key)
+      const other = whole(good); delete other[f.key]
+      assert.deepEqual(now(other).problems.map(x => [x.path, x.text]), [[[f.key], f.fixed]])
+      assert.equal(print(p.root), before)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [], kind)
+    // The engine takes all of the good ones, which the file had already.
+    assert.equal(now({...whole(good), spawn: {clear: 2}}).problem, undefined, kind)
+  }
+})
+
+test('the first of what a file had no place for is saved in one of its own, under a name that will do', () => {
+  const file = 'data/world.json', p = openProject(copy()), trust = rulesOf(p).hash, was = readDocument(p, file)
+  const mount = {pace: 1, seat: 1, tall: 2, health: 3, rider: 50}
+  const now = change => { const text = readDocument(p, file), data = JSON.parse(text); change(data); return saveProject(p, [{file, was: text, text: JSON.stringify(data, null, 1) + '\n'}], {trust}) }
+  for (const [id, put] of [['ridable', (d, name) => { d.ridables = {kinds: {[name]: mount}} }], ['spawn-list', (d, name) => { d.spawnLists = {[name]: {entries: [{creature: 'hare', weight: 1, stance: 'friendly'}]}} }]]) {
+    const {name} = registry.types.find(t => t.id === id)
+    const wrong = now(d => put(d, id === 'ridable' ? 'Pony' : ''))
+    assert.equal(wrong.ok, false)
+    assert.deepEqual(wrong.problems.map(x => x.text), [`Name: ${name.says ?? "This can't be empty."}`])
+    assert.equal(readDocument(p, file), was)
+    // What else is in that new place isn't let in with it.
+    assert.throws(() => now(d => { put(d, 'pony'); (d.ridables ?? d).other = 1 }), e => e.code === 'no-validator' || e.code === 'unknown-field', id)
+    assert.equal(readDocument(p, file), was)
+  }
+  assert.equal(now(d => { d.ridables = {kinds: {pony: mount}, placed: [{kind: 'pony', x: 2, z: 2}]} }).problem, undefined)
+  // One that stands somewhere can go. A kind can't, as nothing here can tell what goes by it.
+  assert.equal(now(d => { delete d.ridables.placed }).problem, undefined)
+  const kept = readDocument(p, file)
+  for (const change of [d => { delete d.ridables }, d => { d.ridables.kinds = {horse: mount} }])
+    assert.equal(now(change).problem, "Mount pony: It can't be taken out or get another name: nothing here can tell what still needs it.")
+  assert.equal(readDocument(p, file), kept)
+})
+
 test('one that was wrong before is only wrong for itself, and two in one place are told', () => {
   const slot = (slot, column, row) => ({slot, column, row}), type = registry.types.find(t => t.id === 'equipment-slot')
   const old = [slot('head', 0, 0), slot('neck', 0, 0), slot('ring', 1, 0)], game = () => shown(type, {items: []}, old)
@@ -599,7 +658,7 @@ test('no two actions of an inventory get one key, whoever gave it to them', () =
 
 test('no default key is one that the engine itself has a use for in that game', () => {
   const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key) => ({action, key})
-  const has = (by, ...free) => `"${by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`
+  const has = (by, ...free) => `"${by}" has this key already, and can't get another. Free are ${free.join(', ')} and more.`
   const goals = d => fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 1, "milestone": "One", "version": 1, "goals": []}\n')
   const far = max => d => edit(path.join(d, 'data/world.json'), w => { w.terrain.profile = {name: 'coast-to-summit', version: 1, view: {default: 0, max}} })
   const go = (old, next, more) => {
@@ -625,6 +684,79 @@ test('no default key is one that the engine itself has a use for in that game', 
   assert.deepEqual(go(old, [...old, row('grip', 'B')], goals), [])
   assert.deepEqual(go(old, [old[0], row('drop', 'S')], goals), [['drop', 'key', has('Walking back', 'B', 'F', 'H', 'I', 'J')]])
   assert.deepEqual(go(old, [row('inventory', 'I'), old[1]], goals), [])
+})
+
+test('a change to one file is held against the others as the same save leaves them', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), world = 'data/world.json', sounds = 'data/combat-sounds.json'
+  const profile = max => ({name: 'coast-to-summit', version: 1, view: {default: 0, max}})
+  // A game with these keys, and saves to several of its files at once.
+  const start = (keys, max) => {
+    const {p, file} = shown(type, {items: [], quickSlots: []}, keys, d => {
+      edit(path.join(d, world), w => { if (max !== undefined) w.terrain.profile = profile(max) })
+      fs.writeFileSync(path.join(d, sounds), JSON.stringify({format: 1, sounds: [{event: 'swing', weapon: '', clips: [], volume: 1, near: 1, far: 2}]}))
+      edit(path.join(d, 'static-void.json'), m => { m.authored = [...m.authored ?? [], sounds] })
+    })
+    const trust = rulesOf(p).hash
+    return {p, file, save: changes => {
+      const before = print(p.root), files = Object.entries(changes).map(([name, change]) => {
+        const at = name === 'items' ? file : name, was = readDocument(p, at), d = JSON.parse(was)
+        change(d)
+        return {file: at, was, text: JSON.stringify(d, null, 1) + '\n'}
+      }), r = saveProject(p, files, {trust})
+      assert.equal(r.ok, print(p.root) !== before)
+      return r.ok ? [] : r.problems ? r.problems.map(x => [x.file, x.key, x.path.join('/'), x.text.split(' Free ')[0]]) : r.problem
+    }}
+  }
+  const see = max => w => { w.terrain.profile = profile(max) }, key = (...all) => d => { d.keys = all.map(([action, key]) => ({action, key})) }
+  const clash = (file, action, by) => [file, action, 'key', `"${by}" has this key already, and can't get another.`]
+
+  // Tayne's: O is free as long as the game has no view distance, and then it hasn't.
+  const g = start([])
+  assert.deepEqual(g.save({items: key(['inventory', 'O'])}), [])
+  assert.deepEqual(g.save({[world]: see(256)}), [clash(g.file, 'inventory', 'Showing the view distance')])
+  // Without one that can be turned on, it stays free.
+  assert.deepEqual(g.save({[world]: see(0)}), [])
+  // Together with another key for it that is free then, but not with one that isn't.
+  assert.deepEqual(g.save({[world]: see(256), items: key(['inventory', 'P'])}), [clash(g.file, 'inventory', 'Measuring the view distance')])
+  assert.deepEqual(g.save({items: key(['inventory', 'I']), [world]: see(256)}), [])
+  // And back, in whichever order the files are.
+  assert.deepEqual(g.save({items: key(['inventory', 'O'])}), [clash(g.file, 'inventory', 'Showing the view distance')])
+  assert.deepEqual(g.save({items: key(['inventory', 'O']), [world]: see(0)}), [])
+
+  // One that was so before stops nobody who doesn't touch it.
+  const old = start([['inventory', 'O'], ['drop', 'G']].map(([action, key]) => ({action, key})), 256)
+  assert.deepEqual(old.save({[world]: see(128)}), [])
+  assert.deepEqual(old.save({[world]: see(384), items: key(['inventory', 'O'], ['drop', 'H'])}), [])
+  assert.deepEqual(old.save({items: key(['inventory', 'O'], ['drop', 'P'])}), [clash(old.file, 'drop', 'Measuring the view distance')])
+
+  // What another file only has from the same save on is there.
+  const sound = d => { d.sounds.push({...d.sounds[0], weapon: 'club'}) }, item = d => { d.items.push({id: 'club', name: 'Club', color: '#a0c040', length: 1, width: 0.1}) }
+  assert.deepEqual(old.save({[sounds]: sound}), [[sounds, 'swing', 'weapon', 'There is no item club.']])
+  assert.deepEqual(old.save({[sounds]: sound, items: item}), [])
+})
+
+test('a tile and the structure that shows it are saved together, and not without the tile', () => {
+  const p = openProject(copy()), trust = rulesOf(p).hash, tiles = 'data/tiles.json', world = 'data/world.json', untouched = print(p.root)
+  const save = changes => saveProject(p, Object.entries(changes).map(([file, change]) => {
+    const was = readDocument(p, file), d = JSON.parse(was)
+    change(d)
+    return {file, was, text: JSON.stringify(d, null, 1) + '\n'}
+  }), {trust})
+  const tile = id => t => { t.definitions.push({...t.definitions.find(d => d.id === 1), id}) }, shows = id => w => { w.structures.find(s => s.id === 2).object = id }
+  const missing = [[world, 'structure', '2', 'object', 'There is no tile 99.']], said = r => r.problems?.map(x => [x.file, x.type, x.key, x.path.join('/'), x.text])
+  // By itself, or beside another tile than the one it needs: neither file changes.
+  for (const changes of [{[world]: shows(99)}, {[tiles]: tile(98), [world]: shows(99)}, {[world]: shows(99), [tiles]: tile(98)}]) {
+    assert.deepEqual(said(save(changes)), missing)
+    assert.equal(print(p.root), untouched)
+  }
+  // With it, in whichever order the files are.
+  assert.equal(save({[world]: shows(99), [tiles]: tile(99)}).ok, true)
+  assert.equal(save({[tiles]: tile(100), [world]: shows(100)}).ok, true)
+  assert.equal(JSON.parse(readDocument(p, world)).structures.find(s => s.id === 2).object, 100)
+  // One that was there for the last save is held against what this one leaves.
+  const now = print(p.root), gone = save({[tiles]: t => { t.definitions = t.definitions.filter(d => d.id !== 100) }})
+  assert.equal(gone.ok, false)
+  assert.equal(print(p.root), now)
 })
 
 test('there are as many places for equipment as its screen has room for', () => {

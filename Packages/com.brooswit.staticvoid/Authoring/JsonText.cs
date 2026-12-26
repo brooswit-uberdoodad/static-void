@@ -133,6 +133,9 @@ namespace StaticVoid.Authoring
             return index > 0 ? Splice(all[index - 1].Value.End, all[index].Value.End, "") : Splice(all[0].Start, all[1].Start, "");
         }
 
+        /// Another name for a member of an object.
+        public TextChange Rename(JsonNode holder, int index, string key) => Splice(holder.Members[index].KeyStart, holder.Members[index].KeyEnd, Quote(key));
+
         public static string Quote(string value)
         {
             var s = new StringBuilder("\"");

@@ -208,7 +208,8 @@ see sounds, characters or what players see of items at all, and says nothing of 
 | --- | --- | --- |
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
 | Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
-| The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
+| World settings, structures, spawn lists, mounts and where they stand | yes, the same | the server refuses what it can't run, and every save asks it. It says so of the first thing only, and lets by what does nothing or not what it seems to, so their descriptions have each limit as well and say it at the field. [`cases/world.json`](cases/world.json) has what is left to the server, such as a structure that is a part of itself. What a creature is, only the game's rules and models know, so a misspelt one isn't found |
+| The rest of the world pack: building tilesets and their tiles, camps, called creatures, towns and all that is in them | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
 | Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a `.wav`, `.mp3` or `.ogg` in a folder called `Resources`, and the only one there of its name. Whether it is the right clip only ears can tell: the editor doesn't play it, but Load in the desktop app does |
 | What players see of items: their names, colours and tooltips, equipment slots, conditions, gathering spots, traders, looks of areas on the ground, default keys, and the settings of the inventory | yes, the same | only the client reads them, and it never says that one is wrong: a colour that it can't read is grey, a key that there isn't is the engine's own, and of two things in one place it takes one. So their descriptions have which keys, actions and slots there are, how a colour is written, what a number is cut to, and what only one of a kind can have. Whether the game's rules have such an item, slot or condition, and give the backpack as many places, isn't looked at |
 | Usable items, characters, props | no | nothing checks them |
@@ -217,7 +218,9 @@ see sounds, characters or what players see of items at all, and says nothing of 
 The save holds to this by itself. A changed file must be the same as it was in
 everything but its records of these kinds, or nothing is saved (`no-validator`).
 Such a record can be added, but not taken out or get another number or name, as
-saved worlds and a game's code may go by it. Sounds have neither, and nothing
+saved worlds and a game's code may go by it. A new one can until it is saved: a
+mount or a spawn list has its name at the top of its form for as long, if
+nothing goes by it yet. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
 kind. Default keys and looks of areas can all go, as the engine has its own for
 them. That counts when one is checked: with Pick up on X and nothing said of Drop,
@@ -234,9 +237,16 @@ five places that fit beside the backpack. Two sounds for the same event and
 thing are refused where the game would only ever hear one of them. The editor is told which kinds can
 be saved and locks the others, but that is only to say so sooner.
 
+A change to the world pack can change worlds that people play in: their land
+and structures are worked out from it and from the number of each world. The
+form says so. What must never change is only shown there (`fixed`): the numbers
+that worlds had before each room kept its own, and which databases have the
+playtest room.
+
 The first of a kind is made as the next one is: "New ..." is under the list of
 every kind that there can be another of, also where a game has none or not even
-a list for them. It gets what it can't be without, and its form says what is
+a list for them: a world pack without `ridables` gets that with its first mount,
+and loses it again if that is deleted before it is saved. It gets what it can't be without, and its form says what is
 left to fill in. There is no such button where a script writes all of a kind,
 and a new record never gets a name that a script gives to one of its own. The
 save reads a list that isn't there as one with nothing in it.
