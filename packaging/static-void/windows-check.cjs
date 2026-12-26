@@ -111,10 +111,13 @@ async function edited(it, dir) {
 
 let passed = 0
 async function step(name, run) {
-  const from = Date.now()
-  await run()
-  console.log(`PASS ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`)
-  passed++
+  const from = Date.now(), took = () => `(${((Date.now() - from) / 1000).toFixed(1)} s)`
+  try { await run(); passed++; console.log(`PASS ${name} ${took()}`) } catch (error) {
+    // The others say something too. None of them needs what this one left running.
+    console.log(`FAIL ${name} ${took()}\n`, error)
+    process.exitCode = 1
+    for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+  }
 }
 
 ;(async () => {

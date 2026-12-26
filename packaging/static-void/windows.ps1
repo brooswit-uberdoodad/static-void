@@ -19,7 +19,14 @@ function Windows-OfApp { @($auto::RootElement.FindAll($scope::Children, (Where-I
 function Wait-For([scriptblock]$look, [string]$what) {
   $until = (Get-Date).AddSeconds($Seconds)
   while ((Get-Date) -lt $until) { $found = & $look; if ($found) { return $found }; Start-Sleep -Milliseconds 200 }
-  throw "There is no $what"
+  throw "There is no $what, only:`n" + ((Windows-OfApp | ForEach-Object { Said $_ 0 }) -join "`n")
+}
+# What is in a window, for whoever has to find out why something isn't found.
+function Said($it, $depth) {
+  if ($depth -gt 7) { return }
+  $now = $it.Current
+  '  ' * $depth + "$($now.ControlType.ProgrammaticName -replace 'ControlType.') '$($now.Name)' $($now.ClassName) #$($now.AutomationId)"
+  if ($now.ClassName -notin 'DirectUIHWND', 'Chrome_RenderWidgetHostHWND') { foreach ($child in $it.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition)) { Said $child ($depth + 1) } }
 }
 function Find-Dialog {
   foreach ($window in Windows-OfApp) {
@@ -37,8 +44,9 @@ function Find-Button($dialog, $name) {
 switch ($Do) {
   'pick' {
     $dialog = Wait-For { Find-Dialog } 'folder window'
+    # Its number in every such window of Windows; the search field has another.
     $field = Wait-For { $dialog.FindFirst($scope::Descendants, (New-Object System.Windows.Automation.AndCondition(
-      (Where-Is $auto::ControlTypeProperty ([System.Windows.Automation.ControlType]::Edit)), (Where-Is $auto::NameProperty 'Folder:')))) } 'field for the folder'
+      (Where-Is $auto::ClassNameProperty 'Edit'), (Where-Is $auto::AutomationIdProperty '1152')))) } 'field for the folder'
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     $title = $dialog.Current.Name
     Press (Wait-For { Find-Button $dialog 'Select Folder' } 'button Select Folder')
