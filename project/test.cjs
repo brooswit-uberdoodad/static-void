@@ -14,7 +14,8 @@ const {test, after} = require('node:test')
 const {registry, openProject, soundsOf, kindOf, ProjectError} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
 const {inventory, valuesAt} = require('./inventory.cjs')
-const {check, rulesOf} = require('./check.cjs')
+const {check, prepare, rulesOf} = require('./check.cjs')
+const standing = require('./standing.cjs')
 const {ownership} = require('./ownership.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
 const {areLike} = require('./validate.cjs')
@@ -617,31 +618,167 @@ test('the plans of buildings and what they are made of are saved only if the ser
 test('towns are saved only if the server could make them', makes('towns'))
 test('the rules of towns are saved only if the server could make them', makes('town-rules'))
 
-test('a save that would found the towns of saved rooms anew is made only by who says that they may go', () => {
+// A game with towns, each kind of thing that they go by, and two orders from before.
+const withTowns = change => {
   const file = 'data/world.json', c = require('./cases/town-rules.json'), [{kind, good}] = c.kinds
-  const world = placed(c.document, registry.types.find(t => t.id === kind), Object.values(good)[0])
-  const p = openProject(copy(d => {
+  const world = placed(c.document, registry.types.find(t => t.id === kind), structuredClone(Object.values(good)[0]))
+  change?.(world)
+  return openProject(copy(d => {
     fs.writeFileSync(path.join(d, file), JSON.stringify(world, null, 1) + '\n')
     fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(c.beside.items))
     fs.appendFileSync(path.join(d, 'rules.ts'), "export const equipmentSlots: string[] = [], backpackSize = 4, items = {ram: {hand: 'two', worth: 1}};\n")
     edit(path.join(d, 'data/tiles.json'), t => { t.definitions.push(...c.beside.tiles.definitions.slice(5)) })
-  })), trust = rulesOf(p).hash
-  // As the editor's host does it.
-  const {all} = mine()
+  }))
+}
+/** Saves a change to its world, as the editor's host does it. */
+const changing = p => {
+  const file = 'data/world.json', trust = rulesOf(p).hash, {all} = mine()
   all.open(p.root)
-  const now = (change, agree) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return all.save(p.root, {trust, agree, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}) }
-  const further = d => { d.towns.distance.min += 20; d.towns.distance.max += 20 }, before = print(p.root), asked = now(further)
+  return (change, agree) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return all.save(p.root, {trust, agree, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}) }
+}
+/** The server's own code for a game, as a check has it. */
+const served = p => {
+  const out = path.join(scratch, 'served ' + ++made)
+  fs.mkdirSync(out)
+  prepare(out, p.paths)
+  return name => require(path.join(out, 'check', name + '.js'))
+}
+const further = d => { d.towns.distance.min += 20; d.towns.distance.max += 20 }
+
+test('a save that would found the towns of saved rooms anew is made only by who says that they may go', () => {
+  const p = withTowns(), now = changing(p), before = print(p.root), asked = now(further)
   assert.deepEqual([asked.ok, asked.code], [false, 'loses'])
-  assert.match(asked.problem, /^With this, ember doesn't lie as before\. In rooms that were saved it is founded anew, and loses its buildings, people, stock and training\./)
+  // That is all it had, so there is no more to say.
+  assert.match(asked.problem, /^With this, ember doesn't lie as before\. In rooms that were saved it is founded anew, and loses its buildings, people, stock and training\. Trees that were cut there stand again\.$/)
   for (const agree of [null, '', true, asked.agree.slice(1), '0'.repeat(64)]) assert.equal(now(further, agree).code, 'loses', String(agree))
   assert.equal(print(p.root), before)
   assert.deepEqual(now(further, asked.agree), {ok: true})
-  const {distance} = JSON.parse(readDocument(p, file)).towns
+  const {distance} = JSON.parse(readDocument(p, 'data/world.json')).towns
   assert.deepEqual(distance, {min: 165, max: 205})
   // What moves no town is nobody's loss, nor is what the server refuses anyway.
   assert.deepEqual(now(d => { d.towns.wood.each++ }), {ok: true})
   const refused = now(d => { further(d); d.towns.wood.stump = 1 })
   assert.deepEqual([refused.ok, refused.agree], [false, undefined])
+})
+
+test('a save asks as well where nobody can tell whether towns of saved rooms stay', () => {
+  const p = withTowns(), now = changing(p), before = print(p.root)
+  // Only a town that went over from one order to another as it was built goes by this, and none of those is looked at.
+  const needs = d => { delete d.towns.buildings.camp.needs }, asked = now(needs)
+  assert.deepEqual([asked.ok, asked.code], [false, 'loses'])
+  assert.match(asked.problem, /^It can't be told for certain whether the towns of saved rooms stay: this changes what towns are laid out by, and a room may have one from an older version of the game\. A town that doesn't lie as before is founded anew, and loses /)
+  assert.equal(print(p.root), before)
+  // A yes is for that change alone.
+  assert.equal(now(d => { needs(d); d.towns.buildings.camp.watch = true }, asked.agree).ok, false)
+  assert.equal(print(p.root), before)
+  assert.deepEqual(now(needs, asked.agree), {ok: true})
+  // The order from before goes to the others, so whoever has it goes on by it.
+  assert.deepEqual(now(d => { d.towns.former.push(d.towns.order); d.towns.order = [...d.towns.order, 'farm'] }), {ok: true})
+})
+
+test('a game that nobody can look through as it was may have rooms with towns', () => {
+  const none = d => { delete d.towns; delete d.deposits }, has = /^It can't be told for certain whether the towns of saved rooms stay: the game as it was can't be looked through \((.+)\)\. A town that doesn't lie as before is founded anew/
+  const file = d => path.join(d.root, 'data/world.json')
+  // The server takes this one, and then can't lay out its wall: no piece fits beside the gate.
+  const p = withTowns(d => { d.towns.structures.long = {...d.towns.structures.works, width: 4}; d.towns.ring.runs = ['long'] }), now = changing(p), before = print(p.root)
+  const mend = d => { d.towns.ring.runs = ['hut'] }
+  assert.equal(check(p, {trust: rulesOf(p).hash}).ok, true)
+  const asked = now(mend)
+  assert.equal(asked.code, 'loses', JSON.stringify(asked))
+  assert.match(asked.problem.match(has)?.[1] ?? '', /^World pack towns: no room for every building/, asked.problem)
+  assert.equal(print(p.root), before)
+  // The same again, as nothing is taken for known by then.
+  assert.deepEqual(now(mend), asked)
+  // What leaves it as it is moves none of them.
+  assert.deepEqual(now(d => { d.towns.wood.each++ }), {ok: true})
+  assert.deepEqual(now(mend, asked.agree), {ok: true})
+  // One that the server doesn't take may have been another before somebody spoiled it.
+  const q = withTowns(d => { d.towns.wood.stump = 1; d.towns.distance.min++ }), then = changing(q), spoiled = print(q.root)
+  const mended = then(d => { d.towns.wood.stump = 4; further(d) })
+  assert.equal(mended.code, 'loses')
+  assert.match(mended.problem, has)
+  assert.equal(print(q.root), spoiled)
+  // To mend it moves none of them, whatever they are.
+  assert.deepEqual(then(d => { d.towns.wood.stump = 4 }), {ok: true})
+  // One that isn't even JSON says nothing at all. It can't be saved from the editor, so this is what a check of another file says.
+  const r = withTowns(), whole = path.join(scratch, `whole ${++made}.json`)
+  fs.copyFileSync(file(r), whole)
+  fs.writeFileSync(file(r), '{')
+  assert.match(check(r, {trust: rulesOf(r).hash, instead: {world: whole}}).loses.text, has)
+  // And one without towns has none to lose.
+  const s = withTowns(none), text = fs.readFileSync(whole, 'utf8')
+  assert.equal(check(s, {trust: rulesOf(s).hash, instead: {world: whole}}).loses, undefined)
+  assert.equal(fs.readFileSync(whole, 'utf8'), text)
+})
+
+test('an order from before is looked at in every world that had it', () => {
+  // Two worlds, and a server that lays out the second otherwise by the first order alone.
+  const server = moved => {
+    const seeds = [1, 2], plan = (seed, order) => `${seed}:${moved && seed === 2 && order === 'OLD' ? 'MOVED' : order}`
+    const town = (seed, order) => ({index: 0, name: 'ember', order, plan: {works: [1, 2]}, seed})
+    return name => ({
+      survey: {towns: {towns: [{name: 'ember'}], former: [['hall']]}, seeds, seedFor: (_, i) => seeds[i % 2], formerSeedFor: (_, i) => seeds[i % 2], numberOf: s => s,
+        townsOf: seed => [town(seed, 'NOW')], townSince: (seed, here, past) => town(seed, past.length ? 'OLD' : 'NOW')},
+      townsfolk: {footing: (seed, here) => plan(seed, here.order), laidAs: (seed, today, row) => ['NOW', 'OLD'].map(o => town(seed, o)).find(t => plan(seed, t.order) === row.plan)}
+    })[name]
+  }
+  const {rows} = standing.townsAs(server(false), [], true)
+  assert.deepEqual(rows.map(r => r.plan), ['1:NOW', '1:OLD', '2:NOW', '2:OLD'])
+  const {lost} = standing.townsAs(server(true), rows)
+  assert.deepEqual(lost.map(r => r.plan), ['2:OLD'])
+  assert.match(standing.lossOf({rows, lost, labels: {ember: 'Ember'}, sure: false}), /^With this, Ember doesn't lie as before in 1 of 2 worlds\. .* Whether the other towns stay can't be told for certain\.$/)
+  // And by the server's own code: both of the worlds that rooms had, each with both orders from before.
+  const own = standing.townsAs(served(withTowns(d => { d.seeds = [7, 11, 13]; d.formerSeeds = [7, 13] })), [], true)
+  for (const seed of [7, 13]) assert.deepEqual(own.rows.filter(r => r.seed === seed).map(r => r.plan.split(':')[2]), [undefined, '0@Infinity', '1@Infinity'], String(seed))
+})
+
+test('what says that every town stays goes by all that the server lays them out by', () => {
+  // Only what is held to be the same is there to read. Whoever reads another field finds out here.
+  const strict = (o, whole, at = 'towns') => o === null || typeof o !== 'object' ? o : new Proxy(o, {get(t, k) {
+    if (typeof k === 'string' && !Object.hasOwn(t, k) && whole && Object.hasOwn(whole, k)) assert.fail(`${at}.${k} is read, and standing.cjs doesn't go by it`)
+    return typeof k === 'string' && Object.hasOwn(t, k) ? strict(t[k], whole?.[k], `${at}.${k}`) : t[k]
+  }})
+  const each = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]))
+  for (const p of [withTowns(), ...process.argv.slice(2).filter(a => !a.startsWith('--')).map(openProject)]) {
+    const js = served(p), {towns: whole} = js('survey'), {townSites, planTown, legacyLayout} = js('towns'), pack = JSON.parse(fs.readFileSync(p.paths.world, 'utf8'))
+    const b = standing.bearing(pack), {tile, radius, legacy, ...rest} = b.towns, [set] = Object.keys(whole.tilesets)
+    const little = JSON.parse(JSON.stringify({...rest, legacyStructures: legacy, tilesets: {[set]: {tileSize: tile}}, wood: {radius}, towns: b.names.map(name => ({name})), order: b.order, former: b.former,
+      structures: each(b.structures, s => ({width: s.width, depth: s.depth, openings: [{at: s.door}]})),
+      buildings: each(b.buildings, ({takes, ...x}) => ({...x, ...takes && {takes: [takes]}, watch: x.watch || undefined}))}))
+    const lands = [{height: (x, z) => Math.sin(x / 40) * 3 + Math.cos(z / 30) * 3, buildable: () => true}, {height: (x, z) => x / 20, buildable: x => x > -100, sea: -2}]
+    for (let seed = 1; seed <= 6; seed++) {
+      for (const land of lands) assert.deepEqual(townSites(strict(little, whole), seed, land), townSites(whole, seed, land))
+      for (const [few, all] of [[little, whole], [legacyLayout(little), legacyLayout(whole)]])
+        for (const past of [[], ...b.former.flatMap((_, order) => [3, 9].map(until => [{order, until}]))]) {
+          const by = {wood: {x: -30, z: 5}, gold: {x: 5, z: 90}}
+          const plan = def => { try { return planTown(def, seed, seed & 3, by, past) } catch (error) { if (error instanceof assert.AssertionError) throw error; return error.message } }
+          assert.deepEqual(plan(strict(few, all)), plan(all))
+        }
+    }
+  }
+})
+
+test('no town moves by a change that says so, whatever order it was begun by', () => {
+  const p = withTowns(d => { d.seeds = [7]; d.formerSeeds = [7]; delete d.towns.natural; delete d.towns.ring.land }), pack = JSON.parse(fs.readFileSync(p.paths.world, 'utf8'))
+  const was = served(p), {townsOf, townSince} = was('survey'), {footing} = was('townsfolk'), [here] = townsOf(7), rows = []
+  // Begun by one order, gone on by the next and by a third, at every point that it can have come to.
+  const add = past => { const t = townSince(7, here, past); for (let next = past.at(-1)?.until ?? 0; next <= t.plan.works.length; next++) rows.push({name: here.name, index: here.index, next, plan: footing(7, t, next)}) }
+  add([])
+  for (let until = 0; until <= 12; until++) { add([{order: 0, until}]); add([{order: 1, until}]); for (let then = until; then <= 12; then += 3) add([{order: 0, until}, {order: 1, until: then}]) }
+  assert.ok(rows.length > 500)
+  const kept = change => {
+    const next = structuredClone(pack)
+    change(next.towns, next)
+    const dir = withTowns(() => {})
+    fs.writeFileSync(dir.paths.world, JSON.stringify(next))
+    const js = served(openProject(dir.root)), [today] = js('survey').townsOf(7)
+    return [standing.stays(pack, next), rows.every(r => js('townsfolk').laidAs(7, today, r))]
+  }
+  const goes = (t, order) => { t.former.push(t.order); t.order = order }
+  for (const change of [t => { t.wood.each++; t.gold.each++; t.load++; t.raid.size++ }, t => goes(t, ['hall', 'farm', 'camp', 'ring']), t => { goes(t, ['hall', 'ring', 'shed']); goes(t, ['hall', 'shed']) },
+    t => { t.structures.long = {...t.structures.works, width: 3}; t.buildings.long = {structure: 'long'}; goes(t, [...t.order, 'long']) }, (t, w) => { w.seeds.push(5); w.terrain.steep = 2 }]) assert.deepEqual(kept(change), [true, true], String(change))
+  for (const change of [t => { t.order = ['hall', 'farm', 'camp', 'ring'] }, t => { t.former.shift() }, t => { t.former.reverse() }, t => { t.size++ }, t => { t.structures.hut.width = 2 }, t => { t.wood.radius++ }]) assert.equal(standing.stays(pack, (n => { change(n.towns); return n })(structuredClone(pack))), false, String(change))
+  assert.deepEqual(kept(t => { t.order = ['hall', 'farm', 'camp', 'ring'] }), [false, false])
 })
 
 test('the first of what a file had no place for is saved in one of its own, under a name that will do', () => {

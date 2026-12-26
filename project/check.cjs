@@ -16,7 +16,7 @@ const path = require('node:path')
 const {spawnSync} = require('node:child_process')
 const {createHash} = require('node:crypto')
 const {openProject, ProjectError} = require('./open.cjs')
-const {decides, townsAs, lossOf} = require('./standing.cjs')
+const {decides, stays, townsAs, lossOf} = require('./standing.cjs')
 
 const server = path.join(__dirname, '../network/world')
 
@@ -65,8 +65,8 @@ const environment = () => ({
  * nothing and throws 'untrusted'. instead: other files in place of its own
  * tiles or world, to check an edit before it is saved. {ok, problem?, hash, loses?}:
  * hash is the one the server and the game compare their tiles by. loses, with
- * instead: {text, hash}, what rooms that were saved would lose by it, for people,
- * and what stands for exactly that. */
+ * instead: {text, hash}, what rooms that were saved would or may lose by it, for
+ * people, and what stands for exactly that. */
 function check(project, {trust, instead = {}} = {}) {
   const rules = rulesOf(project)
   if (trust !== rules.hash) throw new ProjectError('untrusted', `Checking ${project.name} runs its rules (${rules.file}), a program that can do anything you can on this computer. ` +
@@ -77,19 +77,24 @@ function check(project, {trust, instead = {}} = {}) {
     const trusted = path.join(out, 'trusted-rules.ts')
     fs.writeFileSync(trusted, rules.bytes)
     const before = {tiles: project.paths.tiles, world: project.paths.world, rules: trusted}, after = {...before, ...instead}
-    const [was, now] = [before, after].map(({world}) => { try { return hashOf(decides(JSON.parse(fs.readFileSync(world, 'utf8')))) } catch { return '' } })
+    const packs = [before, after].map(({world}) => { try { return JSON.parse(fs.readFileSync(world, 'utf8')) } catch { return undefined } })
+    const said = packs.map(pack => { try { return hashOf(decides(pack)) } catch { return undefined } }), [was, now] = said
     let hash
     try { hash = prepare(out, after) } catch (error) { return {ok: false, problem: error.message} }
-    if (was !== now) {
-      // What was no game to the server has no rooms.
-      if (!rowsBy.has(was)) try { fs.mkdirSync(path.join(out, 'was')); prepare(path.join(out, 'was'), before) } catch { rowsBy.set(was, []) }
-      if (rowsBy.has(was)) fs.writeFileSync(path.join(out, 'was.json'), JSON.stringify(rowsBy.get(was)))
+    // Only what is known to have no towns has none to lose. One that can't be read, made or laid out is no such game: its rooms may be from before it was so.
+    if (Object.keys(instead).length && (!was || was !== now) && !(packs[0] && !packs[0].towns)) {
+      const old = {sure: false, labels: Object.fromEntries([packs[1], packs[0]].flatMap(pack => Array.isArray(pack?.towns?.towns) ? pack.towns.towns.map(t => [t?.name, t?.label ?? t?.name]) : []))}
+      try { old.sure = stays(...packs) } catch { /* Then nobody can say so. */ }
+      if (rowsBy.has(was)) old.rows = rowsBy.get(was)
+      else try { fs.mkdirSync(path.join(out, 'was')); prepare(path.join(out, 'was'), before) } catch (error) { old.unknown = error.message }
+      fs.writeFileSync(path.join(out, 'was.json'), JSON.stringify({...old, said}))
     }
     const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, cwd: out, stdio: ['ignore', 'pipe', 'pipe'], env: environment()})
     const last = (run.stdout ?? '').trim().split('\n').at(-1)
     try {
       const {rows, ...result} = JSON.parse(last)
-      if (rows) { remember(was, rows.was); remember(now, rows.now) }
+      if (rows?.was) remember(was, rows.was)
+      if (rows?.now) remember(now, rows.now)
       return {...result, hash}
     } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
   } finally { fs.rmSync(out, {recursive: true, force: true}) }
@@ -151,16 +156,23 @@ function buildable(out, seeds = 4, most = 60_000) {
   }
 }
 
-/** What rooms saved with the game as it was would lose with it as it is in out.
- * out/was has that game, or out/was.json what is known of its towns. */
+/** What rooms saved with the game as it was would or may lose with it as it is in
+ * out. out/was.json is what is known of that one: whether all its towns stay
+ * (sure), and the towns that it has (rows), or why nobody can say (unknown), or
+ * else out/was has it. rows: those of both to go by the next time, where all of
+ * them could be found. */
 function losing(out) {
-  const of = folder => name => require(path.join(folder, 'check', name + '.js')), known = path.join(out, 'was.json'), before = path.join(out, 'was')
-  if (!fs.existsSync(known) && !fs.existsSync(before)) return {}
-  let was = []
-  if (fs.existsSync(known)) was = JSON.parse(fs.readFileSync(known, 'utf8'))
-  else try { was = townsAs(of(before)).rows } catch { /* The server took no such game, so it has no rooms. */ }
-  const {rows: now, lost} = townsAs(of(out), was)
-  return {rows: {was, now}, ...lost.length && {loses: {text: lossOf(lost, was), hash: hashOf(JSON.stringify(lost))}}}
+  const of = folder => name => require(path.join(folder, 'check', name + '.js')), file = path.join(out, 'was.json')
+  if (!fs.existsSync(file)) return {}
+  const {sure, labels, said, ...old} = JSON.parse(fs.readFileSync(file, 'utf8'))
+  let {rows = [], unknown} = old, whole = !!old.rows
+  if (!whole && !unknown) try {
+    const was = townsAs(of(path.join(out, 'was')), [], true)
+    ;({rows, failed: [unknown]} = was)
+    whole = !unknown
+  } catch (error) { unknown = error.message }
+  const {rows: now, lost, failed} = townsAs(of(out), rows), text = lossOf({rows, lost, labels, sure, unknown})
+  return {rows: {was: whole ? rows : undefined, now: failed.length ? undefined : now}, ...text && {loses: {text, hash: hashOf(JSON.stringify([text, lost, said]))}}}
 }
 
 module.exports = {check, prepare, rulesOf}
