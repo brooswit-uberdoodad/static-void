@@ -16,7 +16,21 @@ With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
 
     tools/build-editor.sh /abs/new/folder
 
-Then:
+**As a desktop app**, which is how people get it, for Windows:
+
+    packaging/static-void/build.sh win32 x64 /abs/new/folder/unity/out static-void-windows-x64.zip
+
+What is in that archive runs on a computer that has nothing else: no checkout of
+the engine, Node, npm or SDK. Started alone it shows the start screen. A
+directory after its name is opened at once to edit, the game itself and not a
+copy:
+
+    "Static Void.exe" "C:\My Games\pocket yard"
+
+Another start while it runs is another window, and **File > New window** too.
+More on it is in [packaging](../packaging/README.md).
+
+**From a checkout**, for work on the editor:
 
     node project/host.cjs --app /abs/new/folder/unity/out
 
@@ -93,6 +107,7 @@ can be saved" below.
 | Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
 | Window | `EditorScreen` and what it uses, there too | Start screen (`GamePicker`), browser, forms, dialogs, pictures to work in |
 | Player | `Packages/com.brooswit.staticvoid.player`, and `project/play.cjs` | Plays any game's directory with the data that it finds beside its page |
+| Desktop app | `packaging/static-void` | Electron windows for the App, each with a host of its own, and the folder window |
 | App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
 
 Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
