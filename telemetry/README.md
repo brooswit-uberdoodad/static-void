@@ -204,5 +204,8 @@ exactly. The WebGL build in Electron on Linux sent nothing when off, and three
 batches when local, in an older scene that joins no world. Then Pocket Yard's own
 desktop app, with the real player and server and no network but its own: off, no
 batch; local, three, none refused, with frames, memory, nine chunks and a join of
-136 ms. Not run yet: the Static Void app with Unity's real builds and telemetry on,
-and anything on LaunchDarkly's side.
+136 ms. Last the Static Void app, with a copy of Prototype Night and real builds of
+both the editor and the player: a tile edited and saved by mouse, played, and back
+in the editor. Off, no batch; local, seven, none refused, with the editor's mount,
+load, save and preview beside the player's figures. Neither reached anything outside.
+Not run yet: anything on LaunchDarkly's side.

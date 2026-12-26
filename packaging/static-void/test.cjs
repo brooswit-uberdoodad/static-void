@@ -28,8 +28,8 @@ const build = path.join(scratch, 'unity/out')
 fs.mkdirSync(path.join(build, 'Build'), {recursive: true})
 for (const f of ['out.loader.js', 'out.framework.js', 'out.data', 'out.wasm']) fs.writeFileSync(path.join(build, 'Build', f), 'the ' + f)
 /** The player, as tools/assemble-browser.mjs leaves it. */
-const web = path.join(scratch, 'web')
-for (const [f, text] of [['index.html', '<script>window.StaticVoidNetworkReady = 1</script>'], ['Build/out.wasm', 'the player'], ['TemplateData/StaticVoidNetwork/network/client/index.js', 'the client']]) {
+const web = path.join(scratch, 'web'), unity = more => `<head><title>It</title></head><body><div id="unity-container"><canvas id="unity-canvas"></canvas></div>${more}</body>`
+for (const [f, text] of [['index.html', unity('<script>window.StaticVoidNetworkReady = 1</script>')], ['Build/out.wasm', 'the player'], ['TemplateData/StaticVoidNetwork/network/client/index.js', 'the client']]) {
   fs.mkdirSync(path.dirname(path.join(web, 'game', f)), {recursive: true})
   fs.writeFileSync(path.join(web, 'game', f), text)
 }
@@ -570,13 +570,24 @@ test('what is packaged: all of it named, with the server\'s own typescript, and 
   assert.throws(() => layOut(other, {...all, build: scratch}), /Missing .*out\.wasm/)
   // A player or a server that is one game's own would play that, whatever is opened.
   assert.throws(() => layOut(other, {...all, web: scratch}), /isn't what tools\/assemble-browser\.mjs made/)
-  const taken = path.join(scratch, 'web of a game'), its = path.join(scratch, 'server of a game')
+  // The page is Unity's own, and only its size is changed.
+  const its = fs.readFileSync(path.join(web, 'game/index.html'), 'utf8'), page = fs.readFileSync(path.join(installed, 'player/index.html'), 'utf8')
+  assert.equal(page.replace(/<style>[^]*?<\/style>\n/, ''), its)
+  assert.match(page, /#unity-canvas \{[^}]*width: 100% !important; height: 100% !important/)
+  const strange = path.join(scratch, 'web with another page')
+  fs.cpSync(web, strange, {recursive: true})
+  for (const change of [t => t.replace('id="unity-canvas"', ''), t => t.replace('</head>', ''), t => t + '</head>']) {
+    fs.writeFileSync(path.join(strange, 'game/index.html'), change(its))
+    assert.throws(() => layOut(other, {...all, web: strange}), /isn't the one that Unity makes/)
+  }
+  assert(!fs.existsSync(other))
+  const taken = path.join(scratch, 'web of a game'), strict = path.join(scratch, 'server of a game')
   fs.cpSync(web, taken, {recursive: true})
   fs.mkdirSync(path.join(taken, 'game/project'))
   assert.throws(() => layOut(other, {...all, web: taken}), /has a game in it/)
-  fs.mkdirSync(path.join(its, 'dist'), {recursive: true})
-  fs.writeFileSync(path.join(its, 'dist/bundle.js'), 'a game')
-  assert.throws(() => layOut(other, {...all, server: its}), /isn't the world server for any game/)
+  fs.mkdirSync(path.join(strict, 'dist'), {recursive: true})
+  fs.writeFileSync(path.join(strict, 'dist/bundle.js'), 'a game')
+  assert.throws(() => layOut(other, {...all, server: strict}), /isn't the world server for any game/)
   assert(!fs.existsSync(other))
   assert(!fs.existsSync(path.join(installed, 'project/test.cjs')))
 })

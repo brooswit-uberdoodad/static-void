@@ -83,6 +83,7 @@ but that. To play a game that process (`play.cjs`) puts the game's rules, world 
 in front of the world server and runs it with SpacetimeDB on 127.0.0.1. Then the page is the
 player's, and can reach only that server (and, with [telemetry](../telemetry/README.md)
 turned on, that one address). Nothing is built or downloaded for it.
+The game fills the window, whatever its size: `lay-out.cjs` puts that in the page that Unity made.
 
 A game's rules are a program with all that the user can do, so before they run Windows (or
 whichever system it is) asks whether to trust them, however the game was picked: in the start
