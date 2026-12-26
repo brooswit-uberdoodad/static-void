@@ -658,7 +658,7 @@ test('no two actions of an inventory get one key, whoever gave it to them', () =
 
 test('no default key is one that the engine itself has a use for in that game', () => {
   const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key) => ({action, key})
-  const has = (by, ...free) => `"${by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`
+  const has = (by, ...free) => `"${by}" has this key already, and can't get another. Free are ${free.join(', ')} and more.`
   const goals = d => fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 1, "milestone": "One", "version": 1, "goals": []}\n')
   const far = max => d => edit(path.join(d, 'data/world.json'), w => { w.terrain.profile = {name: 'coast-to-summit', version: 1, view: {default: 0, max}} })
   const go = (old, next, more) => {
@@ -684,6 +684,55 @@ test('no default key is one that the engine itself has a use for in that game', 
   assert.deepEqual(go(old, [...old, row('grip', 'B')], goals), [])
   assert.deepEqual(go(old, [old[0], row('drop', 'S')], goals), [['drop', 'key', has('Walking back', 'B', 'F', 'H', 'I', 'J')]])
   assert.deepEqual(go(old, [row('inventory', 'I'), old[1]], goals), [])
+})
+
+test('a change to one file is held against the others as the same save leaves them', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), world = 'data/world.json', sounds = 'data/combat-sounds.json'
+  const profile = max => ({name: 'coast-to-summit', version: 1, view: {default: 0, max}})
+  // A game with these keys, and saves to several of its files at once.
+  const start = (keys, max) => {
+    const {p, file} = shown(type, {items: [], quickSlots: []}, keys, d => {
+      edit(path.join(d, world), w => { if (max !== undefined) w.terrain.profile = profile(max) })
+      fs.writeFileSync(path.join(d, sounds), JSON.stringify({format: 1, sounds: [{event: 'swing', weapon: '', clips: [], volume: 1, near: 1, far: 2}]}))
+      edit(path.join(d, 'static-void.json'), m => { m.authored = [...m.authored ?? [], sounds] })
+    })
+    const trust = rulesOf(p).hash
+    return {p, file, save: changes => {
+      const before = print(p.root), files = Object.entries(changes).map(([name, change]) => {
+        const at = name === 'items' ? file : name, was = readDocument(p, at), d = JSON.parse(was)
+        change(d)
+        return {file: at, was, text: JSON.stringify(d, null, 1) + '\n'}
+      }), r = saveProject(p, files, {trust})
+      assert.equal(r.ok, print(p.root) !== before)
+      return r.ok ? [] : r.problems ? r.problems.map(x => [x.file, x.key, x.path.join('/'), x.text.split(' Free ')[0]]) : r.problem
+    }}
+  }
+  const see = max => w => { w.terrain.profile = profile(max) }, key = (...all) => d => { d.keys = all.map(([action, key]) => ({action, key})) }
+  const clash = (file, action, by) => [file, action, 'key', `"${by}" has this key already, and can't get another.`]
+
+  // Tayne's: O is free as long as the game has no view distance, and then it hasn't.
+  const g = start([])
+  assert.deepEqual(g.save({items: key(['inventory', 'O'])}), [])
+  assert.deepEqual(g.save({[world]: see(256)}), [clash(g.file, 'inventory', 'Showing the view distance')])
+  // Without one that can be turned on, it stays free.
+  assert.deepEqual(g.save({[world]: see(0)}), [])
+  // Together with another key for it that is free then, but not with one that isn't.
+  assert.deepEqual(g.save({[world]: see(256), items: key(['inventory', 'P'])}), [clash(g.file, 'inventory', 'Measuring the view distance')])
+  assert.deepEqual(g.save({items: key(['inventory', 'I']), [world]: see(256)}), [])
+  // And back, in whichever order the files are.
+  assert.deepEqual(g.save({items: key(['inventory', 'O'])}), [clash(g.file, 'inventory', 'Showing the view distance')])
+  assert.deepEqual(g.save({items: key(['inventory', 'O']), [world]: see(0)}), [])
+
+  // One that was so before stops nobody who doesn't touch it.
+  const old = start([['inventory', 'O'], ['drop', 'G']].map(([action, key]) => ({action, key})), 256)
+  assert.deepEqual(old.save({[world]: see(128)}), [])
+  assert.deepEqual(old.save({[world]: see(384), items: key(['inventory', 'O'], ['drop', 'H'])}), [])
+  assert.deepEqual(old.save({items: key(['inventory', 'O'], ['drop', 'P'])}), [clash(old.file, 'drop', 'Measuring the view distance')])
+
+  // What another file only has from the same save on is there.
+  const sound = d => { d.sounds.push({...d.sounds[0], weapon: 'club'}) }, item = d => { d.items.push({id: 'club', name: 'Club', color: '#a0c040', length: 1, width: 0.1}) }
+  assert.deepEqual(old.save({[sounds]: sound}), [[sounds, 'swing', 'weapon', 'There is no item club.']])
+  assert.deepEqual(old.save({[sounds]: sound, items: item}), [])
 })
 
 test('there are as many places for equipment as its screen has room for', () => {

@@ -86,7 +86,7 @@ namespace StaticVoid
             var held = open(game(4, new string[0])).TypeOf("key-binding").OnceHeld;
             Func<string, IEnumerable<string>> known = document => held.Where(h => h.Document == document).SelectMany(h => h.Keys).OrderBy(k => k);
             foreach (var when in new[] { ("always", ""), ("goals", "goals"), ("view", "world") }) That(known(when.Item2).SequenceEqual(Engine[when.Item1].OrderBy(k => k)), when.Item1 + ": " + string.Join(" ", Engine[when.Item1]));
-            foreach (var key in Engine["always"]) That(wrong(game(4, new[] { "inventory " + key.ToLowerInvariant() })).Any(w => w.Contains("nothing here can change that. Free are B, F, G, H, I and more.")), key + " in small letters");
+            foreach (var key in Engine["always"]) That(wrong(game(4, new[] { "inventory " + key.ToLowerInvariant() })).Any(w => w.Contains("can't get another. Free are B, F, G, H, I and more.")), key + " in small letters");
 
             // Any two actions on any keys of the engine's or a free one, with none to all of the quick slots.
             var all = Defaults.Values.Select(k => k.ToString()).Concat(new[] { "F", "W", "G" }).ToArray();

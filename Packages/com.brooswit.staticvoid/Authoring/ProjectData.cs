@@ -619,7 +619,7 @@ namespace StaticVoid.Authoring
             if (!one.Held) return "\"" + one.By + "\" has this key already. It is the engine's own for it, as long as it has none here.";
             var it = r.Type.Fields.First(f => f.Key == r.Type.Once[0]);
             var free = it.Options.Where(o => o != Said(it, r) && others.All(h => h.Value != o)).Take(5).Select(it.Say);
-            return "\"" + one.By + "\" has this key already, and nothing here can change that. Free are " + string.Join(", ", free) + " and more.";
+            return "\"" + one.By + "\" has this key already, and can't get another. Free are " + string.Join(", ", free) + " and more.";
         }
 
         // Of a list, any entry that both have is one too many.

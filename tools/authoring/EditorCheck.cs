@@ -107,6 +107,7 @@ static class EditorCheck
             Sounds(link, game);
             Items(link, game);
             Worlds(link, game);
+            Elsewhere(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -668,7 +669,7 @@ static class EditorCheck
         That(p.Sees("Walking forward"), "whose it is: " + p.All());
         Picture(p, game, "10-keys-engine");
         p.Hit(EditorKey.Enter);
-        That(Of(e, "key") == "I" && p.Sees("\"Walking forward\" has this key already, and nothing here can change that. Free are B, F, *"), "not to be picked: " + p.All());
+        That(Of(e, "key") == "I" && p.Sees("\"Walking forward\" has this key already, and can't get another. Free are B, F, *"), "not to be picked: " + p.All());
         p.Hit(EditorKey.Escape);
         bool goals = e.Data.Records(e.Data.TypeOf("goal")).Count > 0;
         p.Press(p.Beside("Key")[0]); p.Type("G"); p.Hit(EditorKey.Enter);
@@ -769,6 +770,36 @@ static class EditorCheck
         Picture(p, game, "11-placed");
         while (e.Data.CanUndo != null) e.Data.Undo();
         File.WriteAllText(link.Root + "/" + file, was);
+    }
+    /// A key that was free until the world got a use for it: the save says so at
+    /// the key, and takes both once there is another.
+    static void Elsewhere(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var kind = e.Data.TypeOf("key-binding");
+        var world = e.Data.Records(e.Data.TypeOf("world-settings"))[0];
+        if (e.Data.Records(kind).Count == 0 || world.Node.At(new[] { "terrain", "profile" }) != null) return;
+        var key = e.Data.Records(kind).FirstOrDefault(r => r.Key == "inventory") ?? e.Data.Records(kind)[0];
+        string[] files = { key.File, world.File }, was = files.Select(f => Now(link, f)).ToArray();
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        e.Data.Set(key, new[] { "key" }, "\"O\"");
+        save();
+        That(p.Sees("Saved *"), "O is free: " + p.All());
+        e.Go(e.Data.Again(world));
+        e.Data.Set(e.Data.Again(world), new[] { "terrain", "profile" }, "{\"name\": \"coast-to-summit\", \"version\": 1, \"view\": {\"default\": 0, \"max\": 256}}");
+        save();
+        That(p.Sees("Not saved. *\"Showing the view distance\" has this key already*") && e.Record != null && e.Record.Is(key), "not any more, and here is the key: " + p.All());
+        Same(Now(link, world.File), was[1], "nothing was saved");
+        Picture(p, game, "11-key-from-elsewhere");
+        e.Data.Set(e.Record, new[] { "key" }, "\"I\"");
+        save();
+        That(p.Sees("Saved *") && Now(link, world.File) != was[1], "both together: " + p.All());
+        for (int i = 0; i < files.Length; i++) File.WriteAllText(link.Root + "/" + files[i], was[i]);
     }
     static string Of(ResourceRecord r, params string[] path) => r.Node.At(path)?.Text ?? "0";
 

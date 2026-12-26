@@ -110,11 +110,14 @@ keys are checked as a new player gets them. Of the choices in `among` only as
 many count as the file has in that list. `held` is what the engine itself has
 some of them for (`keys`, and `by` what), in no file, so that nobody else can
 have them: in every game, or with `where` in those that have a kind of
-`document`, and in it something other than nothing `at` a place. `min` and `max` are how many there can
-be in one place. A kind of file may have a `format`, the only one that its
-records can be saved in. It is `whole` if the game takes nothing of it for one
-record that is wrong: then a save checks every record in it, also those that
-nobody changed. Its `note` is what to know of all that is in it, on every form. The `name` of a
+`document`, and in it something other than nothing `at` a place. A save looks
+at all the files as it would leave them, so a world that gets a view of far
+land is refused for an inventory that opens with its key, and both can change
+in one save. `min` and `max` are how many there can be in one place. A kind of
+file may have a `format`, the only one that its records can be saved in. It is
+`whole` if the game takes nothing of it for one record that is wrong: then a
+save checks every record in it, also those that nobody changed. Its `note` is
+what to know of all that is in it, on every form. The `name` of a
 `map` is what may stand there for a new record: its `label` and `help`, and
 `filled` or a `pattern` as a field has them.
 
