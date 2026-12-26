@@ -143,18 +143,25 @@ function titleOf(root, manifest) {
   return path.basename(root)
 }
 
-/** Opens a game's directory, or throws a ProjectError that says what is wrong with it.
- * Reads only. Files are given both as they stand in the game and in full. */
-function openProject(directory) {
+/** The folder that a path leads to, and a word to whoever gave it if there is none. */
+function folderAt(directory) {
   if (typeof directory !== 'string' || !directory.trim()) fail('no-path', 'Pick the folder of a Static Void game.')
   const asked = path.resolve(directory)
   const there = stat(asked)
   if (!there) fail('missing', `There is no folder at ${asked}.`)
   if (!there.isDirectory()) fail('not-a-folder', `${asked} is a file. Pick the folder the game is in.`)
-  const root = fs.realpathSync(asked)
+  return fs.realpathSync(asked)
+}
+/** Whether a folder says that it is a game. Whether that opens is another question. */
+function isGame(folder) { try { return Boolean(manifestOf(folder)) } catch { return false } }
+
+/** Opens a game's directory, or throws a ProjectError that says what is wrong with it.
+ * Reads only. Files are given both as they stand in the game and in full. */
+function openProject(directory) {
+  const root = folderAt(directory)
   let manifestFile
   try { manifestFile = manifestOf(root) }
-  catch (error) { if (error instanceof ProjectError) throw error; fail('unreadable', `${asked} can't be read.`) }
+  catch (error) { if (error instanceof ProjectError) throw error; fail('unreadable', `${root} can't be read.`) }
   const manifest = readJson(manifestFile, show(root, manifestFile))
   if (!isObject(manifest)) fail('bad-manifest', `${show(root, manifestFile)} must be a JSON object.`)
   const files = rolesOf(root, manifestFile, manifest)
@@ -187,4 +194,4 @@ function openProject(directory) {
     paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, authored, generated, problems}
 }
 
-module.exports = {openProject, ProjectError, kindOf, MANIFEST, PIN}
+module.exports = {openProject, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

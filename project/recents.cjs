@@ -1,6 +1,6 @@
 'use strict'
-// The games opened lately, kept in one file of the player's own (the desktop
-// app's data folder), never in a game's directory. Losing it loses nothing.
+// The games opened lately, kept in one file of the user's own (games.cjs says
+// where), never in a game's directory. Losing it loses nothing.
 const fs = require('node:fs')
 const path = require('node:path')
 const {openProject} = require('./open.cjs')
@@ -22,14 +22,15 @@ function recents(file, {now = () => new Date().toISOString(), open = openProject
     fs.renameSync(next, file)
   }
   return {
-    /** Puts an opened game first. */
-    add(project) {
-      write([{path: project.root, name: project.name, opened: now()}, ...read().filter(p => p.path !== project.root)].slice(0, most))
+    /** Puts an opened game first. copy: it is one that was made to work on. */
+    add(project, copy = false) {
+      write([{path: project.root, name: project.name, opened: now(), ...copy && {copy}}, ...read().filter(p => p.path !== project.root)].slice(0, most))
     },
     /** Those that still open, newest first. One that doesn't (a drive that is out) stays in the file. */
     list() {
       return read().flatMap(p => { try { return [{...p, name: open(p.path).name}] } catch { return [] } })
     },
+    isCopy(directory) { return read().some(p => p.path === directory && p.copy === true) },
     remove(directory) { write(read().filter(p => p.path !== directory)) }
   }
 }

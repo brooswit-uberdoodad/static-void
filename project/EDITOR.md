@@ -4,11 +4,11 @@ It opens a game's directory, shows everything in it, and changes what people
 make by hand. It is a Static Void app: the engine's own client draws it and
 the engine's own rules decide what is valid. It knows no game.
 
-**Now there is** the editor for one game that is named as it starts: its data,
-saving, the whole window with its lists, forms and pickers, a picture to drag
-boxes in, and beside it the tile as the engine draws it. What it saved can be
-played, by a command of its own (below). What is missing is asking which game
-to open, and a button in the window for playing.
+**Now there is** a start screen that asks which game to open, and for that game
+its data, saving, the whole window with its lists, forms and pickers, a picture
+to drag boxes in, and beside it the tile as the engine draws it. What it saved
+can be played, by a command of its own (below). What is missing is
+what **Load** in the start screen needs to play a game there.
 
 ## Starting it
 
@@ -16,15 +16,44 @@ With Unity 6000.3.30f1 in `UNITY`, build it once. The build knows no game:
 
     tools/build-editor.sh /abs/new/folder
 
-Then, for any game's directory, with a folder that isn't there yet for the copy:
+Then:
 
-    node project/host.cjs GAME --copy NEWFOLDER --app /abs/new/folder/unity/out
+    node project/host.cjs --app /abs/new/folder/unity/out
 
 It answers with one line. The `link` in it opens the editor in a browser on this
-computer, for as long as that program runs. The game itself is only read.
+computer, for as long as that program runs. It asks which game to open. One that
+is named is opened without asking:
+
+    node project/host.cjs GAME --app ...                    # the game itself
+    node project/host.cjs GAME --copy NEWFOLDER --app ...   # a copy, made there
 
 In Unity's own editor there is no page: set `SV_EDITOR_LINK` to that link before
 Unity starts, put an `EditorApp` on an empty object in an empty scene, and play.
+
+## Which game
+
+Static Void starts by asking for a game's folder, and whether to load that game
+or to edit it. The path can be typed or pasted, and **Choose a folder…** opens
+the computer's own window for that, where whoever started the host has one
+(`pick` of `host.cjs`). Elsewhere **Look for a folder…** goes through the folders
+in the start screen itself. Below are the games that were loaded or edited
+lately: a click puts the folder of one in place.
+
+- **Load** plays the game, where whoever started the host can (`load` of
+  `host.cjs`). Started as above it only edits, and says so.
+- **Edit** opens it in the editor. Unless **Change the game itself** is picked
+  that is a copy, made then, and the game is only read. Otherwise what is saved
+  goes into the game's own files, and the ones that change are kept as they were
+  before. A copy that was made here is gone on with as it is.
+
+A folder that isn't there, isn't a game or has something missing is said in
+words, with what is missing. **Games** in the window goes back to the start
+screen, and the game that was open stays as it is until another is picked.
+
+What the editor remembers is in `.static-void` in the user's home, or in the
+folder that `STATIC_VOID_HOME` names, and never in a game's directory:
+`recents.json`, `copies` and `backups`. The editor never deletes a copy or a
+backup. Taking a game off the list leaves its folder alone too.
 
 ## Playing what it saved
 
@@ -60,9 +89,9 @@ can be saved" below.
 
 | Part | Where | Does |
 | --- | --- | --- |
-| Host | `project/host.cjs` and what it uses | Finds and opens a directory, copies it, runs the engine's check, saves |
+| Host | `project/host.cjs`, with `games.cjs` and what that uses | Finds and opens a directory, copies it, remembers it, runs the engine's check, saves |
 | Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
-| Window | `EditorScreen` and what it uses, there too | Browser, forms, dialogs, pictures to work in |
+| Window | `EditorScreen` and what it uses, there too | Start screen (`GamePicker`), browser, forms, dialogs, pictures to work in |
 | Player | `Packages/com.brooswit.staticvoid.player`, and `project/play.cjs` | Plays any game's directory with the data that it finds beside its page |
 | App | `Packages/com.brooswit.staticvoid.editor`, and its page in `project/app/` | An `ISurface` that Unity draws, an `IHost` that asks over HTTP, a tile as the engine draws it |
 
@@ -85,9 +114,8 @@ it and what the engine thinks of the game, whatever the editor did.
 
 The host runs beside the editor and is asked over HTTP, on this computer only
 and only with the key that it made as it started, so a web page can't read a
-game through it. `--copy` works on a new copy, and the window says so. `--here`
-works on the game itself, and keeps the files as they were before each save in
-`.static-void/backups` in the user's home.
+game through it. A window says which game each save is for, so two windows with
+two games don't mix them up, and only a game that was opened can be saved to.
 
 Saving runs the game's rules in the engine's check. The window shows them first
 and asks, once for exactly those rules.

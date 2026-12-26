@@ -10,7 +10,7 @@ node project/check.cjs DIRECTORY --trust-rules     # whether the engine takes it
 ```
 
 ```sh
-node project/host.cjs DIRECTORY --copy NEWFOLDER   # gives the editor a copy of it (EDITOR.md)
+node project/host.cjs [DIRECTORY]                  # gives the editor the games that it asks for (EDITOR.md)
 node project/play.cjs DIRECTORY --player PLAYER --out NEWFOLDER --trust-rules   # makes it playable (EDITOR.md): RUNS THE GAME'S RULES
 ```
 
@@ -19,11 +19,11 @@ What uses `open.cjs` today is those four and their tests, and no more:
 | | Today | To be |
 | --- | --- | --- |
 | Listing and checking a game | through `open.cjs` | |
-| Recent games | `recents.cjs`, with nothing that shows them | the desktop app asks which game to open |
+| Which game to open | the editor asks, with the recent ones and folders to go through ([EDITOR.md](EDITOR.md)) | the desktop app asks as well |
 | World server's build | `network/world/build.sh`, given the three files by name; `play.cjs` gives it an opened game's | from an opened game |
 | Playing a game from its directory | `play.cjs`, with one player for all games that shows what the engine draws by itself | from the desktop app |
 | The game people play | its data is baked into its own Unity build | opens a directory |
-| Editor | opens the directory it is started with ([EDITOR.md](EDITOR.md)) | asking which directory to open |
+| Editor | opens the directory it is started with, or asks | |
 
 ## What makes a directory a game
 
@@ -138,7 +138,7 @@ has what can be saved and why, and is about the editor itself.
 ## Recent games
 
 `recents.cjs` keeps the last twelve games opened in a file of the player's own,
-never in a game's directory. One that can't be opened right now isn't listed,
+never in a game's directory. [`games.cjs`](games.cjs) says where. One that can't be opened right now isn't listed,
 and comes back when it can.
 
 ## Tests

@@ -27,21 +27,73 @@ namespace StaticVoid.Authoring
         public string RulesFile, RulesText, RulesHash;
     }
 
-    /// Whoever has the game's folder (project/host.cjs). Its answers may come
-    /// in a later pass, and the editor can be drawn meanwhile.
+    /// A game that was opened lately.
+    public sealed class RecentGame
+    {
+        public string Path, Name;
+        public bool Copy;
+        /// How many days ago that was. 0: today.
+        public int Days;
+    }
+
+    /// What there is to begin picking a game from.
+    public sealed class KnownGames
+    {
+        /// Newest first.
+        public List<RecentGame> Recent = new List<RecentGame>();
+        /// Whether the host can ask for a folder with the computer's own window for that (IHost.Pick).
+        public bool Picks;
+        /// Whether it can load a game, to be played (IHost.Load).
+        public bool Loads;
+        /// Why the game that this was started with isn't open, or "".
+        public string Problem = "";
+    }
+
+    /// A folder on the way to a game, and what is in it.
+    public sealed class GameFolder
+    {
+        /// Up: the folder that it is in, or null.
+        public string Path, Up;
+        public readonly List<(string name, string path, bool game)> Folders = new List<(string, string, bool)>();
+        /// How many more there are than those.
+        public int More;
+        /// What the game is called that is here, or null. Problem: why it can't be opened.
+        public string Game, Problem = "";
+        public bool Copy;
+    }
+
+    /// Whoever has the games' folders (project/host.cjs). Its answers may come
+    /// in a later pass, and the editor can be drawn meanwhile. failed is given
+    /// words for people.
     public interface IHost
     {
-        void Open(Action<OpenedGame> opened, Action<string> failed);
+        /// The game at root, which is open there, as it is now. root null: what
+        /// to begin with, and opened gets null if the user is to pick a game.
+        void Open(string root, Action<OpenedGame> opened, Action<string> failed);
         /// trust: the hash of the rules that the user said may run, or null.
-        void Save(IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer);
+        void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer);
+
+        void Recents(Action<KnownGames> answer, Action<string> failed);
+        /// Takes one off that list, and nothing else.
+        void Forget(string path, Action<KnownGames> answer, Action<string> failed);
+        /// path "": where to begin looking.
+        void Folder(string path, Action<GameFolder> answer, Action<string> failed);
+        /// Has the user pick a folder in the computer's own window for that, where KnownGames.Picks. "": none after all.
+        void Pick(Action<string> answer, Action<string> failed);
+        /// Starts the game there, in place of the editor, where KnownGames.Loads.
+        void Load(string path, Action done, Action<string> failed);
+        /// Opens another game to edit: the one there, or a new copy of it.
+        void Take(string path, bool copy, Action<OpenedGame> opened, Action<string> failed);
     }
 
     /// What goes to and from the host, as JSON. How it gets there is up to where the editor runs.
     public static class HostMessages
     {
+        /// Null: there is none yet.
         public static OpenedGame Opened(string json)
         {
             var d = new JsonText(json);
+            if (FieldType.Yes(d.Root, "none")) return null;
             var files = d.Root["files"];
             return new OpenedGame
             {
@@ -49,8 +101,38 @@ namespace StaticVoid.Authoring
                 Root = FieldType.Text(d.Root["project"], "root"), Copy = FieldType.Yes(d.Root, "copy"),
             };
         }
-        public static string Saving(IEnumerable<(string file, string was, string text)> changes, string trust) =>
-            "{\"trust\":" + (trust == null ? "null" : JsonText.Quote(trust)) + ",\"changes\":[" +
+        public static string At(string root) => "{\"root\":" + JsonText.Quote(root) + "}";
+        public static string Path(string path) => "{\"path\":" + JsonText.Quote(path) + "}";
+        public static string Taking(string path, bool copy) => "{\"path\":" + JsonText.Quote(path) + ",\"copy\":" + (copy ? "true" : "false") + "}";
+        public static KnownGames Recents(string json)
+        {
+            var d = new JsonText(json).Root;
+            return new KnownGames
+            {
+                Picks = FieldType.Yes(d, "picks"), Loads = FieldType.Yes(d, "loads"), Problem = FieldType.Text(d, "started"),
+                Recent = d["recents"].Members.Select(m => new RecentGame
+                {
+                    Path = FieldType.Text(m.Value, "path"), Name = FieldType.Text(m.Value, "name"), Copy = FieldType.Yes(m.Value, "copy"), Days = Number(m.Value["days"]),
+                }).ToList(),
+            };
+        }
+        public static string Picked(string json) => FieldType.Text(new JsonText(json).Root, "path");
+        public static GameFolder Folder(string json)
+        {
+            var d = new JsonText(json).Root;
+            var game = d["game"];
+            bool any = game != null && game.Kind == JsonKind.Object;
+            var folder = new GameFolder
+            {
+                Path = FieldType.Text(d, "path"), Up = d["up"]?.Kind == JsonKind.String ? d["up"].Text : null, More = Number(d["more"]),
+                Game = any ? FieldType.Text(game, "name") : null, Problem = any ? FieldType.Text(game, "problem") : "", Copy = any && FieldType.Yes(game, "copy"),
+            };
+            foreach (var m in d["folders"].Members) folder.Folders.Add((FieldType.Text(m.Value, "name"), FieldType.Text(m.Value, "path"), FieldType.Yes(m.Value, "game")));
+            return folder;
+        }
+        static int Number(JsonNode n) => n != null && n.TryNumber(out double v) ? (int)v : 0;
+        public static string Saving(string root, IEnumerable<(string file, string was, string text)> changes, string trust) =>
+            "{\"root\":" + JsonText.Quote(root) + ",\"trust\":" + (trust == null ? "null" : JsonText.Quote(trust)) + ",\"changes\":[" +
             string.Join(",", changes.Select(c => "{\"file\":" + JsonText.Quote(c.file) + ",\"was\":" + JsonText.Quote(c.was) + ",\"text\":" + JsonText.Quote(c.text) + "}")) + "]}";
         public static SaveAnswer Saved(string json)
         {

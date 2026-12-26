@@ -8,7 +8,7 @@ using UnityEngine.Networking;
 
 namespace StaticVoid.EditorApp
 {
-    /// Asks the program that has the game's folder (project/host.cjs). It gives
+    /// Asks the program that has the games' folders (project/host.cjs). It gives
     /// its address and key as http://127.0.0.1:PORT/#KEY.
     public sealed class HttpHost : IHost
     {
@@ -25,22 +25,32 @@ namespace StaticVoid.EditorApp
             key = link.Substring(at + 1);
         }
 
-        public void Open(Action<OpenedGame> opened, Action<string> failed)
+        public void Open(string root, Action<OpenedGame> opened, Action<string> failed) =>
+            Get("/game", root == null ? null : HostMessages.At(root), HostMessages.Opened, "The game's data can't be read: ", opened, failed);
+        public void Take(string path, bool copy, Action<OpenedGame> opened, Action<string> failed) =>
+            Get("/open", HostMessages.Taking(path, copy), HostMessages.Opened, "The game's data can't be read: ", opened, failed);
+        public void Recents(Action<KnownGames> answer, Action<string> failed) => Get("/recents", null, HostMessages.Recents, "", answer, failed);
+        public void Forget(string path, Action<KnownGames> answer, Action<string> failed) => Get("/forget", HostMessages.Path(path), HostMessages.Recents, "", answer, failed);
+        public void Folder(string path, Action<GameFolder> answer, Action<string> failed) => Get("/folder", HostMessages.Path(path), HostMessages.Folder, "", answer, failed);
+        public void Pick(Action<string> answer, Action<string> failed) => Get("/pick", "{}", HostMessages.Picked, "", answer, failed);
+        public void Load(string path, Action done, Action<string> failed) => Get("/load", HostMessages.Path(path), text => true, "", ok => done(), failed);
+
+        void Get<T>(string path, string body, Func<string, T> read, string unread, Action<T> answer, Action<string> failed)
         {
-            if (address == null) { failed("The editor wasn't told which game to open. Use the whole link that its program gave, up to its end."); return; }
-            runs.StartCoroutine(Ask("/game", null, (status, text) =>
+            if (address == null) { failed("This window wasn't told where the program is that has the games' files. Use the whole link that it gave, up to its end."); return; }
+            runs.StartCoroutine(Ask(path, body, (status, text) =>
             {
                 string problem = HostMessages.Problem(text);
                 if (problem != null || status != 200) { failed(problem ?? NoAnswer); return; }
-                OpenedGame game;
-                try { game = HostMessages.Opened(text); }
-                catch (Exception e) { Debug.LogException(e); failed("The game's data can't be read: " + e.Message); return; }
-                opened(game);
+                T said;
+                try { said = read(text); }
+                catch (Exception e) { Debug.LogException(e); failed(unread + e.Message); return; }
+                answer(said);
             }, () => failed(NoAnswer)));
         }
 
-        public void Save(IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer) =>
-            runs.StartCoroutine(Ask("/save", HostMessages.Saving(changes, trust), (status, text) =>
+        public void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer) =>
+            runs.StartCoroutine(Ask("/save", HostMessages.Saving(root, changes, trust), (status, text) =>
             {
                 SaveAnswer a;
                 try { a = HostMessages.Saved(text); }
