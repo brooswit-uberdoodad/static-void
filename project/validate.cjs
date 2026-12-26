@@ -48,8 +48,8 @@ function wrongIn(f, value) {
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
- * known: {any: kind => whether the game has records of it at all; record: (kind, key, by, as, place) => whether there is such a record, or one that
- * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}.
+ * known: {any: kind => whether the game has records of it at all; record: (kind, key, by, as, place, split) => whether there is such a record, or one that
+ * has it in a field of those in by, or, with as, only one that has it there: as one of a list or, with split, between two of those; asset: (kind, name) => whether there is such a file, or why it can't be used}.
  * home: the record that this one is in, or itself: what is drawn has the size and
  * the signs that home says (drawn), and some fields are only for some homes
  * (given). place: whose records those in this one or beside it are (here). A reference with
@@ -73,14 +73,14 @@ function described(type, record, known, home = record, place) {
     }
   }
   // Whether something can go by a name: one of the few there always are, one as they are written, or a record of the game's, if it has any of those.
-  const isKey = (keys, key) => key !== '' && (keys.options?.includes(key) || keys.pattern && new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, []))
+  const isKey = (keys, key) => key !== '' && (keys.options?.includes(key) || keys.pattern && new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, [], keys.as, keys.here && place, keys.split))
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
     if (f.kind === 'record' && value) inside(f.fields, value, path)
     if (f.kind === 'signs') {
       for (const [sign, e] of Object.entries(value)) {
-        if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? f.keys.options ? `The game has no ${sign || 'place without a name'} to put this in.` : `There is no ${f.keys.to.replaceAll('-', ' ')} ${sign}.` : 'Each of these goes by one sign, such as a letter.')
+        if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? f.keys.options ? `The game has no ${sign || 'place without a name'} to put this in.` : `There is no ${f.keys.what ?? f.keys.to.replaceAll('-', ' ')} ${sign}.` : 'Each of these goes by one sign, such as a letter.')
         look(f.of, e, [...path, sign])
       }
       if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
@@ -88,7 +88,8 @@ function described(type, record, known, home = record, place) {
     // Only what is in the record that another field names, if there is one of that name: without it, that field is what is wrong.
     const whose = f.in && type.fields.find(o => o.key === f.in), within = whose && JSON.stringify([record[f.in]])
     if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place)))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place), f.split))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
+    else if (f.where && !known.fits(f.to, value, f.where, f.here && place)) say(path, f.fits)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
@@ -187,7 +188,13 @@ const validators = {
   // building on the ground: the description doesn't. Two things on one cell and
   // stairs that can't turn are the server's to say.
   tileset: described,
-  'tileset-tile': described
+  'tileset-tile': described,
+  // As mason.ts checkMason has them. What stands in the way of a door or on the
+  // floor of another, and who can get to where they work, are the server's to say.
+  // That nothing says how often is asked for here is only so for people to read.
+  'town-tileset': described,
+  'town-tile': described,
+  'town-link': described
 }
 const saves = id => Object.hasOwn(validators, id)
 

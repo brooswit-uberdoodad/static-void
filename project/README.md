@@ -135,11 +135,13 @@ that hasn't. `not` is for other fields that this one can't be there with,
 also when it is `required` without them. `only` is for a yes or no that can
 only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
 what the record has in that field: a structure is a part of another by its
-name. Where several records make up one thing by having the same there, as tiles do
+name. What it has there may be a list, as the sides of a tile are, and with `split`
+each of those may be several with that between them (`open|door`). Where several records make up one thing by having the same there, as tiles do
 a group, `what` is what to call that, and it is picked by its name, once. `here` is for one that can only be to a record beside it, as the stairs of
 a tileset are two of its own tiles. `in` names the field of the same record that says in which
 one it has to be, as a plan's rooms are its `tileset`'s: only those are offered, and one of another
-tileset is refused. `or` has the other kinds that it can be to
+tileset is refused. `where` has what the record has to have in some of its fields to be picked at all, and
+`fits` is what is wrong with any other: stairs begin and end on tiles that can be turned. `or` has the other kinds that it can be to
 as well, and `free` is for one that may be any name in a game that has none of
 those at all. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,
@@ -163,9 +165,12 @@ says what each holds. With `keys` its fields are named after records instead, th
 of the kind in `to`, or after the `options` there: a set of gear has an item for
 each place that something is worn or held in, and `min` is how many it has at least.
 Each place that has nothing yet is there to be filled. Without `options` there can be
-hundreds, as for how many of each item a recipe makes, and one more is picked from a list. A list of text that is `drawn` is rows of those signs, as
+hundreds, as for how many of each item a recipe makes, and one more is picked from a list.
+They can go by what the records have in a field too, with `as` and `split`. A list of text that is `drawn` is rows of those signs, as
 many each way as the field `size` of the record it is in says, by the `signs` in
-another field there. The `view` `drawing` paints them.
+another field there. The `view` `drawing` paints them, and shows what the engine has as
+`objects`, `void`, `stations` and `sockets` with them. A type that is of use only beside
+another says so by `with`: a town's tiles are not offered in a game without towns.
 
 What several kinds have alike is written once, in `parts` at the top of the file:
 a price, somebody's skills, a set of gear, a recipe. A `record` then gives the name of one as

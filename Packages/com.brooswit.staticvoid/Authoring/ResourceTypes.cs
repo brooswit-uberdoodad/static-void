@@ -18,6 +18,8 @@ namespace StaticVoid.Authoring
         public string Fixed = "";
         /// The field by which a reference calls a record, where that isn't its key.
         public string As = "";
+        /// What stands between several words in that field, where a reference is to any one of them.
+        public string Split = "";
         /// What to call that then, where it isn't a record of its own: several tiles make up a group.
         public string What = "";
         /// Other fields of the same record that it can't be there with.
@@ -71,6 +73,9 @@ namespace StaticVoid.Authoring
         public bool Picks => Keys != null && Keys.Options.Length == 0;
         public FieldType[] Fields = { };
         /// Another field of the same record and the values it must have for this one to mean anything.
+        /// Of a reference: only to one that has one of these in each of these fields, and what to say of any other.
+        public readonly Dictionary<string, string[]> Where = new Dictionary<string, string[]>();
+        public string Fits = "";
         public string WhenKey;
         public string[] WhenValues = { };
         /// What a new record has here at first, by what it has in another field of its own.
@@ -82,7 +87,7 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), What = Text(n, "what"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text", AsNumber = Text(n, "written") == "number",
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Fits = Text(n, "fits"), Split = Text(n, "split"), What = Text(n, "what"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text", AsNumber = Text(n, "written") == "number",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), Or = Texts(n["or"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
@@ -93,6 +98,7 @@ namespace StaticVoid.Authoring
             if (n["first"] != null) f.First = Plain(n["first"]);
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
+            if (n["where"] != null) foreach (var m in n["where"].Members) f.Where[m.Key] = Texts(m.Value);
             var start = n["start"];
             if (start != null && start.Members.Count == 1) { f.StartBy = start.Members[0].Key; foreach (var m in start.Members[0].Value.Members) f.Starts[m.Key] = m.Value.Text; }
             return f;

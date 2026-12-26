@@ -1,4 +1,12 @@
 {"parts":{
+  "legend":[
+    {"key":"legend","kind":"signs","label":"What each sign stands for","help":"For the drawings of its tiles. A dot and a space are nothing, unless they are here.","of":{"kind":"record","nothing":true,"fields":[{"key":"id","kind":"ref","to":"tile","label":"Tile","required":true,"not":["void"]},{"key":"turns","label":"Quarter turns","not":["void"],"kind":"int","min":0,"max":3},{"key":"y","kind":"int","label":"Height above the floor","min":0,"max":7,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"],"help":"In cubes, and less than a storey."},{"key":"tall","kind":"int","label":"How many on each other","min":1,"max":8,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"]},{"key":"under","kind":"ref","to":"tile","label":"Block under it","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"],"help":"Fills the cubes below it. A plain one, 1 high."},{"key":"void","kind":"bool","only":true,"label":"No floor there","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"help":"As over a stairwell."}]}}],
+  "over":[
+    {"key":"over","kind":"list","label":"What hangs over that","drawn":{"size":"tileSize","signs":"legend"},"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"of":{"kind":"text"}}],
+  "objects":[
+    {"key":"objects","kind":"list","label":"Placed by themselves","help":"Beside the drawing. The south-west cell is 0, 0.","of":{"kind":"record","fields":[{"key":"id","kind":"ref","to":"tile","label":"Tile","required":true},{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true},{"key":"turns","label":"Quarter turns","required":true,"kind":"int","min":0,"max":3},{"key":"y","kind":"int","label":"Height above the floor","min":0,"max":7,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."}}]}}],
+  "holes":[
+    {"key":"void","kind":"list","label":"Cells with no floor","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"of":{"kind":"record","fields":[{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true}]}}],
   "price":[
     {"key":"gold","kind":"int","label":"Gold","min":0,"max":100000},
     {"key":"wood","kind":"int","label":"Wood","min":0,"max":100000},
@@ -81,7 +89,7 @@
     {"key":"floor","kind":"ref","to":"tile","label":"Floor","help":"Under every cell of a building, and in a tower on each cell of a storey that nothing else fills."},
     {"key":"storeyHeight","kind":"int","label":"Height of a storey","min":2,"max":8,"needs":["floor","entrance"],"help":"In cubes. With it, towers are built from this, and without it buildings on the ground."},
     {"key":"stairs","kind":"record","label":"Stairs","needs":["storeyHeight"],"help":"For more than one storey. Both have to be allowed to turn.","fields":[{"key":"foot","kind":"ref","to":"tileset-tile","here":true,"label":"Lower end","required":true},{"key":"head","kind":"ref","to":"tileset-tile","here":true,"label":"Upper end","required":true}]},
-    {"key":"legend","kind":"signs","label":"What each sign stands for","help":"For the drawings of its tiles. A dot and a space are nothing, unless they are here.","of":{"kind":"record","nothing":true,"fields":[{"key":"id","kind":"ref","to":"tile","label":"Tile","required":true,"not":["void"]},{"key":"turns","label":"Quarter turns","not":["void"],"kind":"int","min":0,"max":3},{"key":"y","kind":"int","label":"Height above the floor","min":0,"max":7,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"],"help":"In cubes, and less than a storey."},{"key":"tall","kind":"int","label":"How many on each other","min":1,"max":8,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"]},{"key":"under","kind":"ref","to":"tile","label":"Block under it","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"not":["void"],"help":"Fills the cubes below it. A plain one, 1 high."},{"key":"void","kind":"bool","only":true,"label":"No floor there","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"help":"As over a stairwell."}]}},
+    "legend",
     {"key":"tiles","kind":"records","to":"tileset-tile","label":"Tiles","min":1,"required":true}]},
   {"id":"tileset-tile","label":"Building tile","document":"world","shape":"list","at":["tilesets","*","tiles"],"key":"name","spare":true,"view":"drawing","fields":[
     {"key":"name","kind":"text","label":"Name","required":true,"filled":true},
@@ -89,9 +97,9 @@
     {"key":"rotate","kind":"bool","label":"Can be turned","help":"In quarter turns."},
     {"key":"weight","kind":"int","label":"How often","min":1,"max":1000000,"help":"Beside the other tiles: one with 2 comes twice as often as one with 1. 1 without it."},
     {"key":"rows","kind":"list","label":"What stands on it","drawn":{"size":"tileSize","signs":"legend"},"of":{"kind":"text"}},
-    {"key":"over","kind":"list","label":"What hangs over that","drawn":{"size":"tileSize","signs":"legend"},"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"of":{"kind":"text"}},
-    {"key":"objects","kind":"list","label":"Placed by themselves","help":"Beside the drawing. The south-west cell is 0, 0.","of":{"kind":"record","fields":[{"key":"id","kind":"ref","to":"tile","label":"Tile","required":true},{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true},{"key":"turns","label":"Quarter turns","required":true,"kind":"int","min":0,"max":3},{"key":"y","kind":"int","label":"Height above the floor","min":0,"max":7,"given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."}}]}},
-    {"key":"void","kind":"list","label":"Cells with no floor","given":{"key":"storeyHeight","says":"Only a tileset with a height for its storeys can have this."},"of":{"kind":"record","fields":[{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true}]}}]},
+    "over",
+    "objects",
+    "holes"]},
   {"id":"spawn-list","label":"Spawn list","document":"world","shape":"map","at":["spawnLists"],"name":{"label":"Name","filled":true,"help":"What structures call it by."},"fields":[
     {"key":"entries","kind":"list","label":"Who comes","min":1,"max":64,"required":true,"of":{"kind":"record","fields":[{"key":"creature","label":"Creature","pattern":"^[a-z0-9][a-z0-9_-]{0,31}$","says":"This must be small letters, digits, - and _, and 32 of them at most.","help":"The name the game draws it by.","kind":"text","required":true},{"key":"weight","kind":"int","label":"How often","min":1,"max":1000000,"required":true,"help":"Beside the others: one with 2 comes twice as often as one with 1."},{"key":"stance","kind":"choice","label":"Stance","options":["friendly","neutral","hostile"],"required":true},{"key":"health","kind":"int","label":"Health","min":1,"max":1000000,"help":"1 without it."}]}},
     {"key":"empty","kind":"int","label":"How often nobody","min":0,"max":1000000,"help":"Beside the others."}]},
@@ -134,10 +142,36 @@
     {"key":"playtest","kind":"bool","label":"Only in the playtest room","only":true},
     {"key":"returns","kind":"int","label":"Seconds until another stands there","min":5,"max":86400,"help":"Once it is lost. None does without it."}]},
   {"id":"world-usable","label":"Usable item, as the server has it","document":"world","shape":"list","at":["usables"],"key":"id","title":"name"},
-  {"id":"town-tileset","label":"Town tileset","document":"world","shape":"map","at":["towns","tilesets"],"refs":[{"at":["floor"],"to":"tile"},{"at":["legend","*","id"],"to":"tile"},{"at":["legend","*","under"],"to":"tile"}]},
+  {"id":"town-tileset","label":"Town tileset","with":"town-building","document":"world","shape":"map","at":["towns","tilesets"],"name":{"label":"Name","filled":true,"help":"What plans call it by."},"fields":[
+    {"key":"tileSize","kind":"int","label":"Cells along each side of a tile","min":4,"max":8,"step":2,"required":true,"first":6},
+    {"key":"storeyHeight","kind":"int","label":"Height of a storey","min":3,"max":8,"required":true,"first":4,"help":"In blocks. A plan can have another for one of its floors."},
+    {"key":"floor","kind":"ref","to":"tile","label":"Floor","where":{"shape":["floor"]},"fits":"This must be a tile with the shape of a floor.","required":true,"help":"Under every floor of a building."},
+    {"key":"passable","kind":"list","label":"Ways through","min":1,"required":true,"help":"Where a side of a tile says one of these, people can go through it.","of":{"kind":"ref","to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","here":true,"label":"Side"}},
+    {"key":"wide","kind":"list","label":"Open all along","required":true,"help":"Nothing may stand along a side that says one of these.","of":{"kind":"ref","to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","here":true,"label":"Side"}},
+    {"key":"weights","kind":"signs","label":"What comes more often","help":"For each side that says it, a tile comes this many times as often.","keys":{"to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","here":true},"of":{"kind":"number","above":0,"max":1000,"first":2,"label":"Times as often"}},
+    "legend",
+    {"key":"tiles","kind":"records","to":"town-tile","label":"Tiles","min":1,"required":true},
+    {"key":"links","kind":"records","to":"town-link","label":"Stairs and ladders","required":true}]},
   {"id":"town-wall-pattern","label":"Town wall pattern","document":"world","shape":"map","at":["towns","tilesets","*","frames"],"refs":[{"at":["*","*","*"],"to":"tile","other":["0"]}]},
-  {"id":"town-tile","label":"Town tile","document":"world","shape":"list","at":["towns","tilesets","*","tiles"],"key":"name","refs":[{"at":["objects","*","id"],"to":"tile"}]},
-  {"id":"town-link","label":"Stairs and ladders","document":"world","shape":"list","many":true,"at":["towns","tilesets","*","links"],"key":"kind"},
+  {"id":"town-tile","label":"Town tile","document":"world","shape":"list","at":["towns","tilesets","*","tiles"],"key":"name","spare":true,"view":"drawing","fields":[
+    {"key":"name","kind":"text","label":"Name","required":true,"filled":true},
+    {"key":"group","kind":"text","label":"Group","required":true,"filled":true,"first":"room","help":"Plans say which groups a floor is made of."},
+    {"key":"room","kind":"text","label":"Room","filled":true,"help":"Only for a floor whose plan asks for this room, and once for each time it does."},
+    {"key":"sockets","kind":"list","label":"Its sides","min":4,"max":4,"required":true,"names":["North","East","South","West"],"help":"Two tiles go next to each other only if they say the same where they meet. With | between several, such as open|door|solid, each of them will do.","of":{"kind":"text","first":"solid","pattern":"^[^|]+(\\|[^|]+)*$","says":"This must be a word, or several with | between them."}},
+    {"key":"rotate","kind":"bool","label":"Can be turned","help":"In quarter turns. The ends of stairs and ladders have to be."},
+    {"key":"weight","kind":"int","label":"How often","min":1,"max":1000000,"help":"Beside the other tiles: one with 2 comes twice as often as one with 1. 1 without it."},
+    {"key":"rows","kind":"list","label":"What stands on it","required":true,"drawn":{"size":"tileSize","signs":"legend"},"of":{"kind":"text"}},
+    "over","objects","holes",
+    {"key":"stations","kind":"list","label":"Places to work at","max":64,"help":"One person each, on the floor, off its sides and not in the middle. The south-west cell is 0, 0.","of":{"kind":"record","fields":[{"key":"kind","kind":"text","label":"Kind","pattern":"^[a-z][a-z0-9-]{0,31}$","says":"This must be small letters, digits and -, with a letter first, and 32 of them at most.","required":true,"first":"desk","help":"Buildings say which kind each job is done at."},{"key":"x","kind":"int","label":"East","min":1,"max":6,"required":true},{"key":"z","kind":"int","label":"North","min":1,"max":6,"required":true}]}}]},
+  {"id":"town-link","label":"Stairs and ladders","document":"world","shape":"list","many":true,"at":["towns","tilesets","*","links"],"key":"kind","fields":[
+    {"key":"kind","kind":"text","label":"Kind","required":true,"filled":true,"help":"What plans call it by. Where several have the same, it is one of them each time."},
+    {"key":"weight","kind":"int","label":"How often","min":1,"max":100,"help":"Beside the others: one with 2 comes twice as often as one with 1. 1 without it."},
+    {"key":"foot","kind":"ref","to":"town-tile","here":true,"where":{"rotate":["true"]},"fits":"This must be a tile that can be turned.","label":"Lower end","required":true,"help":"The tile it stands on. The upper end is right above it."},
+    {"key":"head","kind":"ref","to":"town-tile","here":true,"where":{"rotate":["true"]},"fits":"This must be a tile that can be turned.","label":"Upper end","required":true},
+    {"key":"enter","kind":"choice","label":"Come in from","options":["0","1","2","3"],"written":"number","said":{"0":"North","1":"East","2":"South","3":"West"},"required":true,"help":"Below, by this side of the lower end."},
+    {"key":"leave","kind":"choice","label":"Go out to","options":["0","1","2","3"],"written":"number","said":{"0":"North","1":"East","2":"South","3":"West"},"required":true,"help":"Above, by this side of the upper end."},
+    {"key":"from","kind":"record","label":"Begins at","required":true,"help":"The cell of the lower end that people climb from. The south-west cell is 0, 0.","fields":[{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true}]},
+    {"key":"to","kind":"record","label":"Ends at","required":true,"help":"The cell of the upper end that they come out on.","fields":[{"key":"x","kind":"int","label":"East","min":0,"max":7,"required":true},{"key":"z","kind":"int","label":"North","min":0,"max":7,"required":true}]}]},
   {"id":"town-structure","label":"Town structure","document":"world","shape":"map","at":["towns","structures"],"name":{"label":"Name","pattern":"^[a-z0-9][a-z0-9_-]{0,31}$","says":"This must be small letters, digits, - and _, and 32 of them at most.","help":"What buildings call it by."},"fields":[
     {"key":"tileset","kind":"ref","to":"town-tileset","label":"Tileset","required":true,"help":"Its rooms, stairs and walls are out of this one."},
     {"key":"width","kind":"int","label":"Width","min":1,"max":16,"required":true,"first":2,"help":"In tiles, from west to east."},
@@ -157,9 +191,9 @@
       {"key":"level","kind":"choice","written":"number","label":"On","required":true,"options":["0","1","2","3","4","5"],"said":{"0":"Ground floor","1":"Floor 2","2":"Floor 3","3":"Floor 4","4":"Floor 5","5":"Floor 6"}},
       {"key":"side","kind":"choice","written":"number","label":"Side","required":true,"first":2,"options":["0","1","2","3"],"said":{"0":"North","1":"East","2":"South","3":"West"}},
       {"key":"at","kind":"int","label":"Which tile","min":0,"max":15,"help":"Counted from the west or the south, the first is 0. Without this it is another one from building to building."},
-      {"key":"socket","kind":"text","label":"Made as","filled":true,"required":true,"help":"One of the words that its tiles have for their sides, such as entry or gate."},
+      {"key":"socket","kind":"ref","to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","in":"tileset","label":"Made as","required":true,"help":"One of the words that its tiles have for their sides, such as entry or gate."},
       {"key":"terrace","kind":"bool","label":"Out to a terrace","help":"Onto the roof of the floor below, where this floor steps back."}]}},
-    {"key":"border","kind":"text","label":"Outer sides","filled":true,"required":true,"help":"The word that its tiles have for a side with a wall. It is so wherever there is no door."},
+    {"key":"border","kind":"ref","to":"town-tile","as":"sockets","split":"|","what":"side of a town tile","in":"tileset","label":"Outer sides","required":true,"help":"The word that its tiles have for a side with a wall. It is so wherever there is no door."},
     {"key":"climb","kind":"bool","label":"Has stairs of its own","help":"It does without this. One that says no is walked onto from what stands beside it."},
     {"key":"links","kind":"list","label":"Kinds of stairs","help":"Any that its tileset has without this.","of":{"kind":"ref","to":"town-link","in":"tileset","as":"kind","what":"kind of stairs","label":"Kind"}},
     {"key":"roof","kind":"bool","label":"Has a roof"},

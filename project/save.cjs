@@ -147,18 +147,19 @@ function alikeInAll({once, fields}, records, root, held) {
 }
 
 /** What is wrong with the records of a kind that has no name for each: several may
- * have the same key, and nothing goes by it. So they can be taken out, added and
+ * have the same key, and nothing says which of them is which. So they can be taken out, added and
  * moved, and one that is as it was is found by all that is in it.
  * [{key, at, path, text}]: at is which of the file's records of the kind it is. */
 function several(type, old, records, known) {
-  const all = [], say = (at, path, text) => { all.push({key: String(records[at]?.key ?? ''), ...at === undefined ? {} : {at}, path, text}) }
+  const all = [], say = (i, path, text) => { all.push({key: String(records[i]?.key ?? ''), ...i === undefined ? {} : {at: records[i].at}, path, text}) }
+  const check = r => validators[type.id](type, r.record, known, r.home, r.place)
   const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact))
   // As it was where it was, or else anywhere.
   const stayed = text.map((t, i) => left[i] === t && delete left[i])
-  records.forEach(({record}, i) => {
+  records.forEach((r, i) => {
     const moved = stayed[i] ? -1 : left.indexOf(text[i])
     if (stayed[i] || moved >= 0 && delete left[moved]) return
-    for (const p of validators[type.id](type, record, known)) say(i, p.path, p.text)
+    for (const p of check(r)) say(i, p.path, p.text)
     for (const p of twice(type, records, i)) say(i, p.path, p.text)
   })
   if (records.length < type.min) say(undefined, [], `There must be at least ${type.min} of these.`)
@@ -203,6 +204,25 @@ function one(type, old, records, {say, known, whole, missing}) {
   else say(o.key, [], `It can't be taken out or get another ${type.key || 'name'}: nothing here can tell what still needs it.`)
 }
 
+/** What a game has by some state of its files, as validate.cjs asks for it.
+ * then: (file) => what that one holds. */
+function knowing(project, then) {
+  const there = new Map(), whole = new Map()
+  // Read once, however many ask.
+  const kept = (of, key, make) => of.get(key) ?? of.set(key, make()).get(key)
+  const all = kind => kept(there, kind, () => project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
+    .flatMap(d => keyedRecordsOf(t, kept(whole, d.file, () => parse(then(d.file)))))))
+  // Whether a value is it, or a list has it, or it is one of several with split between them.
+  const has = (value, key, split) => Array.isArray(value) ? value.some(v => has(v, key, split)) : split && typeof value === 'string' ? value.split(split).includes(key) : value === key
+  return {
+    any: kind => all(kind).length > 0,
+    record: (kind, key, by, as, place, split) =>
+      all(kind).some(r => (place === undefined || r.place === place) && (as ? has(r.record?.[as], key, split) : r.key === key || by.some(b => r.record?.[b] === key))),
+    fits: (kind, key, where, place) => all(kind).some(r => (place === undefined || r.place === place) && r.key === key && Object.entries(where).every(([k, values]) => values.includes(String(r.record?.[k] ?? '')))),
+    asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
+  }
+}
+
 /** Refuses a new text for a file that differs in anything but records of kinds
  * that can be checked, and says what is wrong with those that do, and with
  * the others too where the game takes all that is in such a file or nothing.
@@ -222,28 +242,20 @@ function checked(project, {file, was: before_, text}, then) {
   if (JSON.stringify(left) !== JSON.stringify(now)) no(`something besides its records is different in it. ${nothing}`)
   for (const t of [before_, text]) { const name = doubled(t); if (name !== undefined) fail('bad-json', `${file} can't be saved: "${name}" is there twice in one place.`) }
 
-  const all = [], there = new Map(), known = {
-    // Read once, however many ask.
-    all: kind => {
-      if (!there.has(kind)) there.set(kind, project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
-        .flatMap(d => keyedRecordsOf(t, parse(then(d.file))))))
-      return there.get(kind)
-    },
-    any: kind => known.all(kind).length > 0,
-    record: (kind, key, by, as, place) =>
-      known.all(kind).some(r => (place === undefined || r.place === place) && (as ? r.record?.[as] === key : r.key === key || by.some(b => r.record?.[b] === key))),
-    asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
-  }
+  const all = [], known = knowing(project, then)
   for (const type of types) if (saves(type.id)) {
     const inside = type.at.includes('*'), say = (key, path, problem, at) => { all.push({file, type: type.id, key: String(key ?? ''), ...inside && at !== undefined ? {at} : {}, path, text: problem}) }
     const was = recordsIn(type, before_), now = recordsIn(type, text)
-    if (type.many) { all.push(...several(type, was, now, known).map(p => ({file, type: type.id, ...p}))); continue }
     // The game's reader has more to say of the whole than of each: nothing in it, or not even a place for it.
     if (whole && type.shape === 'record' && !now.length) for (const p of validators[type.id](type, {}, known)) say('', p.path, p.text)
     const missing = whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)
     if (missing) say('', [], 'There must be a list of these.')
     // Those in one other record are by themselves: each tileset can have a tile called wall.
-    for (const place of new Set(inside ? [...was, ...now].map(r => r.place) : [undefined])) one(type, was.filter(r => r.place === place), now.filter(r => r.place === place), {say, known, whole, missing})
+    for (const place of new Set(inside ? [...was, ...now].map(r => r.place) : [undefined])) {
+      const [old, records] = [was, now].map(all => all.filter(r => r.place === place))
+      if (type.many) all.push(...several(type, old, records, known).map(p => ({file, type: type.id, ...p})))
+      else one(type, old, records, {say, known, whole, missing})
+    }
   }
   return all
 }
@@ -269,6 +281,30 @@ function clashes(project, was, then) {
   return all
 }
 
+/** The kinds of record that the fields of one refer to. */
+const referred = fields => (fields ?? []).flatMap(f => [f.to, ...f.or ?? [], f.keys?.to, ...referred(f.fields), ...f.of ? referred([f.of]) : []]).filter(Boolean)
+
+/** What refers to something that isn't there any more once the changes are made,
+ * though nobody touched it: a plan that is built of a group of tiles, when the
+ * last of them gets another. What led nowhere before is left. As Beside in the
+ * editor's ProjectData.cs. */
+function adrift(project, changes, was, then) {
+  const kinds = new Set(project.types.types.filter(t => changes.some(c => project.documents.find(d => d.file === c.file).document === t.document)).map(t => t.id))
+  const before = knowing(project, was), after = knowing(project, then), all = []
+  for (const type of project.types.types) if (saves(type.id) && referred(type.fields).some(k => kinds.has(k)))
+    for (const {file} of project.documents.filter(d => d.document === type.document)) {
+      const left = new Map(recordsIn(type, was(file)).map(o => [JSON.stringify([o.place, o.exact]), o])), inside = type.at.includes('*')
+      for (const r of recordsIn(type, then(file))) {
+        const old = left.get(JSON.stringify([r.place, r.exact]))
+        if (!old) continue
+        const wrong = (r, known) => validators[type.id](type, r.record, known, r.home ?? r.record, r.place ?? JSON.stringify([r.key])), now = wrong(r, after)
+        const had = now.length ? new Set(wrong(old, before).map(p => JSON.stringify(p))) : undefined
+        for (const p of now) if (!had.has(JSON.stringify(p))) all.push({file, type: type.id, key: String(r.key ?? ''), ...inside || type.many ? {at: r.at} : {}, path: p.path, text: p.text})
+      }
+    }
+  return all
+}
+
 /** Saves changes, [{file, was, text}]: was is what the file held when it was read.
  * trust: as check wants it. Without it nothing is saved ('untrusted').
  * backup: a folder outside the game that gets the files as they were.
@@ -286,7 +322,8 @@ function saveProject(project, changes, {trust, backup} = {}) {
   }
   const read = new Map(), was = file => read.get(file) ?? read.set(file, readDocument(now, file)).get(file)
   const then = file => changes.find(c => c.file === file)?.text ?? was(file)
-  const problems = changes.flatMap(c => checked(now, c, then)).concat(clashes(now, was, then))
+  const problems = changes.flatMap(c => checked(now, c, then)).concat(clashes(now, was, then)), said = new Set(problems.map(p => JSON.stringify([p.file, p.type, p.key, p.path, p.text])))
+  problems.push(...adrift(now, changes, was, then).filter(p => !said.has(JSON.stringify([p.file, p.type, p.key, p.path, p.text]))))
   if (problems.length) {
     const [{type, key, path: at, text}] = problems, {label} = now.types.types.find(t => t.id === type)
     return {ok: false, problem: `${label}${key ? ` ${key}` : ''}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}

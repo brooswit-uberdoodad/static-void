@@ -8,7 +8,8 @@ namespace StaticVoid.Authoring
     /// Rows of signs as what they stand for, from above, to paint in. It goes
     /// by the fields that are described as drawn: how large they are, and what
     /// each sign is, are said by the record that this one is in. Beside them it
-    /// shows what the engine has under objects and void: things and holes on a cell.
+    /// shows what the engine has under objects, void and stations: things, holes and
+    /// places to work at on a cell.
     public sealed class DrawingView : IView
     {
         const float Side = 58, Line = 20, Pot = 28;
@@ -78,7 +79,7 @@ namespace StaticVoid.Authoring
         public float Tall(EditorScreen screen, ResourceRecord r, string[] path, float width)
         {
             var layers = Layers(r);
-            int size = layers.Count == 0 ? 0 : ProjectData.DrawnSize(r, layers[0]);
+            int size = layers.Count == 0 ? 0 : ProjectData.DrawnSize(r.Home, layers[0]);
             if (size == 0) return 0;
             int pots = Signs(screen, r, layers[0]).Count(s => s.Is.Kind != JsonKind.Null) + 1;
             return 22 + (layers.Count > 1 ? 32 : 0) + 2 * Line + Cell(width, size) * size + 12 + (pots + Across(width) - 1) / Across(width) * (Pot + 4) + 22 + 34;
@@ -89,7 +90,7 @@ namespace StaticVoid.Authoring
             var c = screen.C;
             var layers = Layers(r);
             var on = layers.FirstOrDefault(f => f.Key == layer) ?? layers[0];
-            int size = ProjectData.DrawnSize(r, on);
+            int size = ProjectData.DrawnSize(r.Home, on);
             var signs = Signs(screen, r, on);
             string blank = Blank(signs);
             if (brush != null && signs.All(s => s.Key != brush || s.Is.Kind == JsonKind.Null)) brush = null;
@@ -110,8 +111,8 @@ namespace StaticVoid.Authoring
             Func<int, string> side = i => sides != null && sides.Kind == JsonKind.Array && i < sides.Members.Count && sides.Members[i].Value.Kind == JsonKind.String ? sides.Members[i].Value.Text : "";
             c.Line(new Box(box.X, rest.Y, box.W, Line), side(0), Look.Small, Look.Dim, Align.Middle);
             c.Line(new Box(box.X, grid.Bottom, box.W, Line), side(2), Look.Small, Look.Dim, Align.Middle);
-            c.Line(new Box(grid.X - Side, grid.Y, Side - 6, grid.H), side(3), Look.Small, Look.Dim, Align.Right);
-            c.Line(new Box(grid.Right + 6, grid.Y, Side - 6, grid.H), side(1), Look.Small, Look.Dim);
+            Beside(c, new Box(grid.X - Side, grid.Y, Side - 6, grid.H), side(3), Align.Right);
+            Beside(c, new Box(grid.Right + 6, grid.Y, Side - 6, grid.H), side(1), Align.Left);
 
             c.S.Fill(grid, Look.Back);
             var by = signs.ToDictionary(s => s.Key);
@@ -135,6 +136,12 @@ namespace StaticVoid.Authoring
                 c.Frame(cell, Look.Ink);
                 Front(c, cell, Whole(thing["turns"]), Look.Ink);
             }
+            // Where somebody works, and at what.
+            foreach (var place in Entries(r.Node["stations"])) if (On(grid, size, k, place, out var cell))
+            {
+                c.Frame(cell.In(2), Look.Accent);
+                c.Line(cell.In(3), place["kind"]?.Text ?? "", Look.Small, Look.Ink, Align.Middle);
+            }
 
             if (free) Paint(screen, r, on, grid, k, size, blank);
             rest = new Box(box.X, grid.Bottom + Line + 12, box.W, 0);
@@ -144,6 +151,13 @@ namespace StaticVoid.Authoring
             var what = signs.Find(s => s.Key == brush);
             if (free) c.Line(new Box(box.X, y, box.W, 22), what == null ? "Nothing" : (what.Key == " " ? "space" : what.Key) + "  " + what.Name + Turned(what) + what.More, Look.Small, Look.Ink);
             c.Words(box.X, y + (free ? 20 : 0), box.W, !free ? "A mark on an edge is the side something faces." : signs.Any(s => s.Is.Kind != JsonKind.Null) ? "Pick what to paint with, then press or drag in the drawing." : "What there is to paint with is said in its " + screen.Data.HomeOf(r).Type.Label.ToLowerInvariant() + ".", Look.Small, Look.Dim);
+        }
+        // Several words of a side, one under the other, as there is little room for them.
+        static void Beside(Controls c, Box b, string words, Align align)
+        {
+            var each = words.Split('|');
+            float y = b.Y + (b.H - each.Length * 16) / 2;
+            for (int i = 0; i < each.Length; i++) c.Line(new Box(b.X, y + i * 16, b.W, 16), each[i] + (i < each.Length - 1 ? " |" : ""), Look.Small, Look.Dim, align);
         }
         static string Turned(Sign s) => Whole(s.Is["turns"]) >= 0 && Whole(s.Is["turns"]) < 4 ? ", facing " + Facing[Whole(s.Is["turns"])] : "";
         static readonly string[] Facing = { "north", "west", "south", "east" };

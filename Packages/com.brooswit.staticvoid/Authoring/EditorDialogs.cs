@@ -114,7 +114,7 @@ namespace StaticVoid.Authoring
             if (row.Field.What != "")
             {
                 // By what they have in common, once each.
-                var some = all.GroupBy(r => ProjectData.Calls(row.Field, r)).Where(g => g.Key != "").ToDictionary(g => g.Key, g => g.ToList());
+                var some = all.SelectMany(r => ProjectData.Calls(row.Field, r).Select(word => new KeyValuePair<string, ResourceRecord>(word, r))).GroupBy(p => p.Key, p => p.Value).Where(g => g.Key != "").ToDictionary(g => g.Key, g => g.ToList());
                 PickFrom(row.Label, some.Keys.ToList(), o => o, o => some[o].Count == 1 ? NameOf(some[o][0]) : some[o].Count + " " + Plural(row.To.Label.ToLowerInvariant()), o => null,
                     text => some.Keys.Where(o => o.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)));
                 return;
@@ -122,7 +122,7 @@ namespace StaticVoid.Authoring
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
                 x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : row.Field.Say((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
                 text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(all.Contains)).ToList(),
-                x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r) : (string)x) == row.Value.Text,
+                x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r).Contains(row.Value.Text) : (string)x == row.Value.Text),
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
 
@@ -130,10 +130,17 @@ namespace StaticVoid.Authoring
         void PickKey(FormRow row)
         {
             var type = Data.TypeOf(row.Field.Keys.To);
+            Action<string> add = key => { var path = row.Path.Append(key).ToArray(); if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); };
+            if (row.Field.Keys.What != "")
+            {
+                // Words that they have in common, once each.
+                var words = Data.KeysLeft(Record, row.Field.Keys, row.Value).ToList();
+                PickFrom(row.Label, words, w => w, w => "", w => null, text => words.Where(w => w.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), w => false, add);
+                return;
+            }
             // Two towns may each have one of the same name, and they go by that.
-            var all = Data.KeysLeft(row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).ToList();
-            PickFrom(row.Label, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => false,
-                r => { var path = row.Path.Append(r.Key).ToArray(); if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); });
+            var all = Data.KeysLeft(Record, row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).ToList();
+            PickFrom(row.Label, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => false, r => add(r.Key));
         }
 
         /// What a new record goes by, where its kind goes by others: the tile that a price is for.

@@ -305,7 +305,7 @@ namespace StaticVoid.Authoring
         string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + (r.Field.Kind == "choice" ? r.Field.Say(r.Value.Text) : r.Value.Text)));
         // What an entry looks like where that is up to the record it names.
         int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
-        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds ? null : Data.Choices(Record, row.Field, row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
+        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds || row.Field.Split != "" ? null : Data.Choices(Record, row.Field, row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r).Contains(row.Value.Text));
 
         // ---- one value
 
@@ -318,7 +318,7 @@ namespace StaticVoid.Authoring
             if (Chips(row)) return ChipRow(row, id, box);
             if (IsDrawn(row))
             {
-                int size = ProjectData.DrawnSize(Record, row.Field);
+                int size = ProjectData.DrawnSize(Record.Home, row.Field);
                 C.Line(box, (size != row.Value.Members.Count ? row.Value.Members.Count + " rows" : size + " by " + size + " cells") + ", drawn in the picture", Look.Text, Look.Dim);
                 return 0;
             }
