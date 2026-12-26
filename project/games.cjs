@@ -5,11 +5,12 @@
 //   recents.json    the games opened lately
 //   copies/         copies to work on, by the game's name and when they were made
 //   backups/        files as they were before a save to a game itself
+//   goes.json       which items go in which places, as the check of the last few games found it (check.cjs)
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const {openProject, folderAt, isGame, ProjectError} = require('./open.cjs')
-const {rulesOf} = require('./check.cjs')
+const {placingOf, rulesOf} = require('./check.cjs')
 const {copyProject, readDocument, saveProject} = require('./save.cjs')
 const {recents} = require('./recents.cjs')
 
@@ -26,22 +27,45 @@ function whole(asked) {
   return path.resolve(at)
 }
 
-/** A game as the editor gets it, as it is now: what openProject says and its files' text. */
-function given(project, copy) {
+/** A game as the editor gets it, as it is now: what openProject says and its files' text.
+ * goes: which items go in which places, where that is known. */
+function given(project, copy, goes) {
   const files = {}
   // One that can't be shown as it is doesn't keep the rest from being opened.
   const documents = project.documents.filter(({file}) => {
     try { files[file] = readDocument(project, file); return true } catch (error) { project.problems.push({file, problem: error.message}); return false }
   })
-  return {project: {...project, documents}, files, copy}
+  return {project: {...project, documents}, files, copy, ...goes && {goes}}
 }
 
-/** What became of the editor's {trust, agree, changes}. Never throws for what a user can do something about. */
-function save(root, {trust, agree, changes}, backup) {
+/** What went where in the last few games that were checked. It takes running their
+ * rules to find out, so it is kept, by what decides it (placingOf): once any of
+ * that is another, nothing is known until the next check. */
+function places(file, most = 12) {
+  const read = () => {
+    try { const {format, known} = JSON.parse(fs.readFileSync(file, 'utf8')); return format === 1 && Array.isArray(known) ? known : [] } catch { return [] }
+  }
+  return {
+    of(project) { const by = placingOf(project); return by && read().find(k => k?.by === by)?.places },
+    keep({by, places}) {
+      const known = read()
+      if (known[0]?.by === by) return
+      fs.mkdirSync(path.dirname(file), {recursive: true})
+      fs.writeFileSync(file + '.new', JSON.stringify({format: 1, known: [{by, places}, ...known.filter(k => k?.by !== by)].slice(0, most)}) + '\n')
+      fs.renameSync(file + '.new', file)
+    },
+  }
+}
+
+/** What became of the editor's {trust, agree, changes}. keep: gets what goes where. Never throws for what a user can do something about. */
+function save(root, {trust, agree, changes}, backup, keep) {
   if (!Array.isArray(changes) || !changes.length || changes.some(c => ['file', 'was', 'text'].some(k => typeof c?.[k] !== 'string'))) fail('bad-request', 'There is nothing to save.')
   try {
-    const {hash, ...answer} = saveProject(openProject(root), changes, {trust, agree, backup})
-    return answer
+    const {hash, goes, ...answer} = saveProject(openProject(root), changes, {trust, agree, backup})
+    if (!goes) return answer
+    // Not being able to write it down is no reason to call a save anything else.
+    try { keep(goes) } catch { /* it isn't known the next time */ }
+    return {...answer, goes: goes.places}
   } catch (error) {
     if (!(error instanceof ProjectError)) throw error
     const answer = {ok: false, code: error.code, problem: error.message}
@@ -53,7 +77,7 @@ function save(root, {trust, agree, changes}, backup) {
 }
 
 function games({home = ownFolder(), now = () => new Date()} = {}) {
-  const lately = recents(path.join(home, 'recents.json'), {now: () => now().toISOString()}), copies = path.join(home, 'copies')
+  const lately = recents(path.join(home, 'recents.json'), {now: () => now().toISOString()}), copies = path.join(home, 'copies'), goes = places(path.join(home, 'goes.json'))
   // By where they are: what it is called, and whether it is a copy. A window saves to the game that it
   // shows, also when another was opened since.
   const open = new Map()
@@ -83,7 +107,7 @@ function games({home = ownFolder(), now = () => new Date()} = {}) {
       remember(project, isCopy)
       open.set(project.root, {copy: isCopy, name: project.name})
       last = project.root
-      return given(project, isCopy)
+      return given(project, isCopy, goes.of(project))
     },
     /** Where a game is that is to be played. It counts as opened lately, and is gone back to if it is open. */
     look(asked) {
@@ -100,12 +124,13 @@ function games({home = ownFolder(), now = () => new Date()} = {}) {
     again(root = last) {
       if (root === undefined) return null
       if (!open.has(root)) fail('not-open', 'That game isn\'t open here any more. Open it again.')
-      return given(openProject(root), open.get(root).copy)
+      const project = openProject(root)
+      return given(project, open.get(root).copy, goes.of(project))
     },
     save(root, body) {
       if (!open.has(root)) fail('not-open', 'That game isn\'t open here any more. Open it again.')
       const {copy, name} = open.get(root)
-      return save(root, body, copy ? undefined : newFolder('backups', name))
+      return save(root, body, copy ? undefined : newFolder('backups', name), goes.keep)
     },
     /** Those that still open, newest first, each with how many days ago that was. */
     recents() {

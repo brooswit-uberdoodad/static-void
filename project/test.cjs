@@ -644,6 +644,46 @@ const served = p => {
 }
 const further = d => { d.towns.distance.min += 20; d.towns.distance.max += 20 }
 
+test('a save says which items go in which places, and that is known again until something that decides it is another', () => {
+  const items = `{helmet: {slots: ['head']}, ring: {slots: ['left', 'right']}, sword: {hand: 'one', dual: true}, axe: {hand: 'two'}, shield: {hand: 'off'}, gold: {resource: 'gold', stack: 9}}`
+  const {home, all} = mine(), file = 'data/world.json', rules = "export const equipmentSlots: string[] = ['head', 'left', 'right', 'feet'], backpackSize = 4, items = " + items + ';\n'
+  const p = openProject(copy(d => fs.appendFileSync(path.join(d, 'rules.ts'), rules)))
+  const save = change => { const was = readDocument(p, file), data = JSON.parse(was); change?.(data); return all.save(p.root, {trust: rulesOf(p).hash, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}) }
+  const right = [{places: ['head'], items: ['helmet']}, {places: ['left', 'right'], items: ['ring']}, {places: ['feet', 'quick:0', 'quick:1', 'quick:2', 'quick:3'], items: []},
+    {places: ['kit0.mainHand', 'kit1.mainHand'], items: ['sword', 'axe']}, {places: ['kit0.offHand', 'kit1.offHand'], items: ['sword', 'shield']}]
+  // Finding out runs the rules, so opening a game doesn't.
+  assert.equal(all.open(p.root).goes, undefined)
+  assert.deepEqual(save(), {ok: true, goes: right})
+  assert.deepEqual(all.again(p.root).goes, right)
+  // Kept with the user's own things, so it is there the next time, and for a copy.
+  const next = () => games({home}).open(p.root)
+  assert.deepEqual(next().goes, right)
+  assert.deepEqual(games({home}).open(p.root, {copy: true}).goes, right)
+  // Another tile changes nothing of it.
+  save(d => { d.sight = {...d.sight} })
+  assert.deepEqual(next().goes, right)
+  // Other rules may say anything.
+  const was = fs.readFileSync(p.paths.rules)
+  fs.appendFileSync(p.paths.rules, '\n')
+  assert.equal(next().goes, undefined)
+  fs.writeFileSync(p.paths.rules, was)
+  assert.deepEqual(next().goes, right)
+  // So may items of the world's own.
+  const world = fs.readFileSync(p.paths.world)
+  edit(p.paths.world, d => { d.usables = [{id: 'potion'}] })
+  assert.equal(next().goes, undefined)
+  fs.writeFileSync(p.paths.world, world)
+  // Losing the file, or half of one, loses only that.
+  for (const text of ['{', '[]', '{"format":1,"known":[null]}']) { fs.writeFileSync(path.join(home, 'goes.json'), text); assert.equal(next().goes, undefined, text) }
+  assert.deepEqual(save().goes, right)
+  assert.deepEqual(next().goes, right)
+  // Without items in its rules, a game has nothing to say of it.
+  const q = openProject(copy()), text = readDocument(q, file)
+  all.open(q.root)
+  const plain = all.save(q.root, {trust: rulesOf(q).hash, changes: [{file, was: text, text: text + '\n'}]})
+  assert.deepEqual([plain.ok, 'goes' in plain, all.again(q.root).goes], [true, false, undefined])
+})
+
 test('a save that would found the towns of saved rooms anew is made only by who says that they may go', () => {
   const p = withTowns(), now = changing(p), before = print(p.root), asked = now(further)
   assert.deepEqual([asked.ok, asked.code], [false, 'loses'])

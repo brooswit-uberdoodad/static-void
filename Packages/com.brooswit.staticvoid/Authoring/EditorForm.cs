@@ -156,7 +156,7 @@ namespace StaticVoid.Authoring
                 if (left > x && left + wide > x + w) { left = x; y += 30; }
                 var box = new Box(left, y + 4, wide, 24);
                 left += wide + 6;
-                string raw = Form.Fresh(Data, row.Field, null, Record);
+                string raw = Form.Fresh(Data, row.Field, null, Record, null, row.Path.Last());
                 bool needed = row.Field.Required;
                 if (Chip("add " + Id(row.Path), box, "+ " + row.Label, false, raw != null, needed)) { C.Leave(); if (Change(row.Path, raw)) Pick(row.Path); }
             }
@@ -277,7 +277,7 @@ namespace StaticVoid.Authoring
                     C.Leave();
                     if (row.Field.Picks) { PickKey(row); return y + 36; }
                     var path = row.Path.Append(Form.FreeSign(Data, Record, row.Field, row.Value)).ToArray();
-                    if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path);
+                    if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record, null, path.Last()))) Pick(path);
                 }
                 y += 32;
             }

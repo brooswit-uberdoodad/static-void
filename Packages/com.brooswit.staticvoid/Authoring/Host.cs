@@ -29,6 +29,8 @@ namespace StaticVoid.Authoring
         /// What stands for all that rooms which were saved would lose by it, as Problem
         /// says. Null unless it waits for a yes to that, and then this comes with the next.
         public string Agree;
+        /// Which items go in which places, as the check found it (ProjectData.Takes), or null.
+        public Dictionary<string, HashSet<string>> Takes;
     }
 
     /// A game that was opened lately.
@@ -101,11 +103,25 @@ namespace StaticVoid.Authoring
             var d = new JsonText(json);
             if (FieldType.Yes(d.Root, "none")) return null;
             var files = d.Root["files"];
-            return new OpenedGame
+            var game = new OpenedGame
             {
                 Data = new ProjectData(d.Raw(d.Root["project"]), file => files[file].Text),
                 Root = FieldType.Text(d.Root["project"], "root"), Copy = FieldType.Yes(d.Root, "copy"),
             };
+            game.Data.Takes = Takes(d.Root);
+            return game;
+        }
+        /// Which items go in which places, or null where nobody knows.
+        static Dictionary<string, HashSet<string>> Takes(JsonNode said)
+        {
+            if (said["goes"] == null) return null;
+            var all = new Dictionary<string, HashSet<string>>();
+            foreach (var group in said["goes"].Members)
+            {
+                var items = new HashSet<string>(FieldType.Texts(group.Value["items"]));
+                foreach (string place in FieldType.Texts(group.Value["places"])) all[place] = items;
+            }
+            return all;
         }
         public static string At(string root) => "{\"root\":" + JsonText.Quote(root) + "}";
         public static string Path(string path) => "{\"path\":" + JsonText.Quote(path) + "}";
@@ -147,6 +163,7 @@ namespace StaticVoid.Authoring
             if (d["problems"] != null)
                 foreach (var p in d["problems"].Members)
                     a.Problems.Add((FieldType.Text(p.Value, "file"), FieldType.Text(p.Value, "type"), FieldType.Text(p.Value, "key"), p.Value["at"] == null ? -1 : Number(p.Value["at"]), FieldType.Texts(p.Value["path"]), FieldType.Text(p.Value, "text")));
+            a.Takes = Takes(d);
             if (d["agree"] != null) a.Agree = FieldType.Text(d, "agree");
             var rules = d["rules"];
             if (rules != null) { a.RulesFile = FieldType.Text(rules, "file"); a.RulesText = FieldType.Text(rules, "text"); a.RulesHash = FieldType.Text(rules, "hash"); }

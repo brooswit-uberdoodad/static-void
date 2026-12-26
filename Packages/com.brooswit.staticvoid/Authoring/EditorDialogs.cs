@@ -119,11 +119,14 @@ namespace StaticVoid.Authoring
                     text => some.Keys.Where(o => o.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)));
                 return;
             }
-            PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
-                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : row.Field.Say((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(all.Contains)).ToList(),
+            // What doesn't go there comes last, and can't be had.
+            Func<object, bool> misfit = x => x is ResourceRecord r && Data.Misfit(row.Field, row.Path.Last(), r.Key);
+            PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).OrderBy(misfit).ToList(),
+                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : row.Field.Say((string)x), x => misfit(x) ? "doesn't go there" : x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
+                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(all.Contains)).OrderBy(misfit).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r).Contains(row.Value.Text) : (string)x == row.Value.Text),
-                x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
+                x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)),
+                x => misfit(x) ? "The game's rules don't let this item go there." : null);
         }
 
         /// One of what a field of the record that is open could name, for a picture to paint with.
@@ -138,7 +141,7 @@ namespace StaticVoid.Authoring
         void PickKey(FormRow row)
         {
             var type = Data.TypeOf(row.Field.Keys.To);
-            Action<string> add = key => { var path = row.Path.Append(key).ToArray(); if (Change(path, Alone(row.Field.Of) ? Form.KeyOf(Data.Records(type).First(r => r.Key == key), null) : Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); };
+            Action<string> add = key => { var path = row.Path.Append(key).ToArray(); if (Change(path, Alone(row.Field.Of) ? Form.KeyOf(Data.Records(type).First(r => r.Key == key), null) : Form.Fresh(Data, row.Field.Of, null, Record, null, key))) Pick(path); };
             if (row.Field.Keys.What != "")
             {
                 // Words that they have in common, once each.
@@ -322,6 +325,7 @@ namespace StaticVoid.Authoring
                 if (a.Ok)
                 {
                     Data.MarkSaved();
+                    Data.Takes = a.Takes;
                     made = -1;
                     Say("Saved " + string.Join(", ", files.Select(f => f.file)) + ". The engine takes the game as it is now.");
                     return;

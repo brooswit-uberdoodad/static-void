@@ -696,6 +696,14 @@ static class ProjectDataCheck
         Same(string.Join(" ", p.UsedBy(p.Find("equipment-slot", "head")).Select(r => r.Key)) + " " + string.Join(" ", p.UsedBy(p.Find("item", "cap")).Select(r => r.Key)), "hand hand", "a place and an item that are used");
         Same(Form.Fresh(p, gear().Field, gear().Value, hand(p)), "{\"kit0.mainHand\": \"club\"}", "one more set");
 
+        // Once the rules have said what goes where, one more is something that does, if anything is.
+        p.Takes = new Dictionary<string, HashSet<string>> { ["kit0.mainHand"] = new HashSet<string>(), ["head"] = new HashSet<string> { "cap" }, ["feet"] = new HashSet<string>() };
+        Func<string, string> another = place => Form.Fresh(p, gear().Field.Of.Of, null, hand(p), null, place);
+        Same(another("head") + " " + (another("feet") ?? "nothing") + " " + another("kit0.offHand"), "\"cap\" nothing \"club\"", "something that goes there");
+        Same(Form.Fresh(p, gear().Field, gear().Value, hand(p)), "{\"kit0.offHand\": \"club\"}", "a set begins where something goes");
+        That(told(p) == "" && p.Choices(hand(p), gear().Field.Of.Of, p.TypeOf("item"), "feet").Count == 2, "and what is there is for the check to judge");
+        p.Takes = null;
+
         // Places are the game's, or as the engine writes those that a player can put things in.
         p.Set(hand(p), P("gear", "0", "tail"), "\"cap\"");
         Same(told(p), "gear/0/tail: The game has no tail to put this in.", "no such place");
