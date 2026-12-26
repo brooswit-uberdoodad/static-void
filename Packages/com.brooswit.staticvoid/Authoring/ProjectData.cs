@@ -524,6 +524,7 @@ namespace StaticVoid.Authoring
             others = f == null ? new string[0] : f.Other;
             if (f != null && f.Kind == "ref")
             {
+                if (Unsaid(f)) return null;
                 var to = TypeOf(f.To);
                 if (to != null && f.By.Length > 0)
                     others = others.Concat(f.By.SelectMany(by => Records(to).Select(o => Said(o, by))).Where(v => !string.IsNullOrEmpty(v)).Distinct().OrderBy(v => v, StringComparer.Ordinal)).Distinct().ToArray();
@@ -534,7 +535,13 @@ namespace StaticVoid.Authoring
             return null;
         }
         static string Said(ResourceRecord r, string field) => r.Node.Kind == JsonKind.Object ? r.Node[field]?.Text : null;
-        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || !(TypeOf(f.To) is ResourceType to) || Records(to).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && (!f.Here || Together(from, r)));
+        /// The kinds of record that a reference may be to.
+        IEnumerable<ResourceType> Kinds(FieldType f) => f.Or.Prepend(f.To).Select(TypeOf).Where(t => t != null);
+        /// The records that a field of this one may say the key of.
+        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(t => For(r, t, f.Here)).ToList();
+        /// Whether any name will do, as nothing here says which there are.
+        bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
+        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && Unsaid(f) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && (!f.Here || Together(from, r)));
         /// What a field says for a record that it refers to.
         internal static string Calls(FieldType f, ResourceRecord r) => f.As == "" ? r.Key : Said(r, f.As) ?? "";
         /// Records that hold this one's key where a key of its kind belongs.
@@ -563,7 +570,7 @@ namespace StaticVoid.Authoring
         }
         static IEnumerable<(string to, string key, string[] path, string by, bool here)> KeysIn(JsonNode node, FieldType f, string[] path)
         {
-            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) yield return (f.To, node.Text, path, f.As, f.Here); }
+            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) foreach (string to in f.Or.Prepend(f.To)) yield return (to, node.Text, path, f.As, f.Here); }
             else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
             else if ((f.Kind == "list" || f.Kind == "signs") && f.Of != null)
                 foreach (var e in Entries(node))
@@ -713,7 +720,7 @@ namespace StaticVoid.Authoring
                     if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
                 }
-            else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + f.To.Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
+            else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }
             else if (f.Kind == "list" || f.Kind == "records")

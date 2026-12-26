@@ -107,7 +107,7 @@ function rest(types, data) {
     const over = isObject(holder) ? holder[t.at.at(-2)] : undefined
     if (isObject(over) && !Object.keys(over).length) delete holder[t.at.at(-2)]
   }
-  return JSON.stringify(left)
+  return left
 }
 
 /** Whether another record has what only one of its kind can have: all of those
@@ -215,18 +215,23 @@ function checked(project, {file, was: before_, text}, then) {
   // The engine's check reads one file of tiles, and that is the one.
   if (!types.some(t => saves(t.id)) || document === 'tiles' && file !== project.files.tiles) no(`it holds ${label.toLowerCase()} data. ${nothing}`)
   if (format !== undefined && before.format !== format) no(`it isn't in format ${format}, the only one that can be checked here.`)
-  const other = types.find(t => !saves(t.id) && JSON.stringify(seen(t, before)) !== JSON.stringify(seen(t, after)))
+  // One that nothing can check may still hold some that can be, as a town does its studies.
+  const left = rest(types, before), now = rest(types, after)
+  const other = types.find(t => !saves(t.id) && JSON.stringify(seen(t, left)) !== JSON.stringify(seen(t, now)))
   if (other) no(`${other.label} data is different in it. ${nothing}`)
-  if (rest(types, before) !== rest(types, after)) no(`something besides its records is different in it. ${nothing}`)
+  if (JSON.stringify(left) !== JSON.stringify(now)) no(`something besides its records is different in it. ${nothing}`)
   for (const t of [before_, text]) { const name = doubled(t); if (name !== undefined) fail('bad-json', `${file} can't be saved: "${name}" is there twice in one place.`) }
 
   const all = [], there = new Map(), known = {
     // Read once, however many ask.
-    record: (kind, key, by, as, place) => {
+    all: kind => {
       if (!there.has(kind)) there.set(kind, project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
         .flatMap(d => keyedRecordsOf(t, parse(then(d.file))))))
-      return there.get(kind).some(r => (place === undefined || r.place === place) && (as ? r.record?.[as] === key : r.key === key || by.some(b => r.record?.[b] === key)))
+      return there.get(kind)
     },
+    any: kind => known.all(kind).length > 0,
+    record: (kind, key, by, as, place) =>
+      known.all(kind).some(r => (place === undefined || r.place === place) && (as ? r.record?.[as] === key : r.key === key || by.some(b => r.record?.[b] === key))),
     asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
   }
   for (const type of types) if (saves(type.id)) {

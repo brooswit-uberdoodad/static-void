@@ -213,7 +213,7 @@ test('kinds are told apart, each by its own and no other', () => {
   const fields = list => list.flatMap(f => [f, ...fields(f.fields ?? []), ...f.of ? fields([f.of]) : []])
   for (const f of fields(registry.types.flatMap(t => t.fields ?? []))) {
     assert(['int', 'number', 'text', 'bool', 'choice', 'colour', 'list', 'record', 'records', 'signs', 'ref', 'asset'].includes(f.kind), f.kind)
-    if (f.kind === 'ref' || f.kind === 'records') assert(kinds.has(f.to), f.to)
+    if (f.kind === 'ref' || f.kind === 'records') for (const to of [f.to, ...f.or ?? []]) assert(kinds.has(to), to)
   }
   assert.equal(kindOf({tilesets: {}, spawnLists: {}, structures: []}), undefined)
   assert.equal(kindOf(null), undefined)
@@ -353,7 +353,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'tileset', 'tileset-tile']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'called-unit', 'study', 'tileset', 'tileset-tile']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -543,8 +543,8 @@ const placed = (world, type, value) => {
 }
 
 test('what a world is made of is saved only if the server could make it', () => {
-  const {document, beside, kinds} = require('./cases/world.json'), file = 'data/world.json'
-  for (const {kind, good, bad, in: home} of kinds) {
+  const file = 'data/world.json'
+  for (const {kind, good, bad, in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
     const type = registry.types.find(t => t.id === kind), of = {...type, at: type.at.map(k => k === '*' ? home : k)}, covered = new Set(), one = type.shape === 'record'
     // As the file has them: its one record, each by its name, or in a row.
     const whole = records => placed(document, of, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
@@ -572,6 +572,16 @@ test('what a world is made of is saved only if the server could make it', () => 
       assert.equal(print(p.root), before)
     }
     assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [], kind)
+    // What else is in the record that these are in stays, as nothing can check it.
+    if (kind === 'called-unit') {
+      const other = whole(good), rum = structuredClone(other)
+      assert.throws(() => now({...other, towns: {...other.towns, towns: [{...other.towns.towns[0], workers: 2}]}}), e => e.code === 'no-validator' && e.message.includes('Town data is different'))
+      // Where no items are listed, only the game's rules say which there are, and any name will do.
+      rum.towns.towns[0].called[0].equipment = 'rum'
+      fs.writeFileSync(path.join(p.root, 'data/items.json'), JSON.stringify({...beside.items, items: []}))
+      assert.equal(now(rum).problem, undefined)
+      continue
+    }
     // The engine takes all of the good ones, which the file had already.
     assert.equal(now({...whole(good), spawn: {clear: 2}}).problem, undefined, kind)
   }

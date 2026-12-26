@@ -91,7 +91,7 @@ namespace StaticVoid.Authoring
             string name = NameOf(r), type = r.Type.Label;
             bool same = name == type;
             C.Line(new Box(bar.X, head.Y, bar.W, 24), same ? name : type + " " + name, 17, Look.Ink, Align.Left, true);
-            C.Line(new Box(bar.X, head.Y + 23, bar.W, 16), r.File + (r.Inside ? ", in " + r.HomePath.Last() : ""), Look.Small, Look.Off);
+            C.Line(new Box(bar.X, head.Y + 23, bar.W, 16), r.File + (r.Inside ? ", in " + (Data.HomeOf(r)?.Name ?? r.HomePath.Last()) : ""), Look.Small, Look.Off);
 
             var body = new Box(pane.X, pane.Y + 56, pane.W, pane.H - 56);
             C.S.Fill(new Box(body.X, body.Y - 1, body.W, 1), Look.Line);
@@ -299,7 +299,7 @@ namespace StaticVoid.Authoring
         string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + r.Value.Text));
         // What an entry looks like where that is up to the record it names.
         int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
-        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds ? null : Data.For(Record, row.To, row.Field.Here).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
+        ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds ? null : Data.Choices(Record, row.Field, row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
 
         // ---- one value
 
@@ -438,7 +438,7 @@ namespace StaticVoid.Authoring
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
             string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? Form.Spoken(row.Value.Text) : row.Value.Text;
-            if (to != null && to.Title == "" && name == to.Key) name = row.To.Label + " " + name;
+            if (to != null && to.Title == "" && name == to.Key) name = to.Type.Label + " " + name;
             if (row.Locked != null) C.Line(box, name, Look.Text, Look.Dim);
             else if (C.Button("pick " + id, box, name + "  ▼")) { C.Leave(); picked = id; PickRecord(row); }
             if (to != null && C.Button("go " + id, go, "Go")) Go(to);

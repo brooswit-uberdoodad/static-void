@@ -133,7 +133,9 @@ also when it is `required` without them. `only` is for a yes or no that can
 only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
 what the record has in that field: a structure is a part of another by its
 name. `here` is for one that can only be to a record beside it, as the stairs of
-a tileset are two of its own tiles. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
+a tileset are two of its own tiles, `or` has the other kinds that it can be to
+as well, and `free` is for one that may be any name in a game that has none of
+those at all. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,
 unless it is `written` as `text`, such as `#a0c040`. An `asset` is the name of a
 file of the game's that isn't data, as Unity's `Resources.Load` has it. So far

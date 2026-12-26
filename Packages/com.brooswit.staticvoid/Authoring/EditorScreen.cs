@@ -387,7 +387,7 @@ namespace StaticVoid.Authoring
         string Under(ResourceRecord r)
         {
             // Two tilesets may each have a wall.
-            if (r.Inside) return "in " + r.HomePath.Last();
+            if (r.Inside) return "in " + (Data.HomeOf(r)?.Name ?? r.HomePath.Last());
             var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key && x.Not.Length == 0);
             string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? (r.Type.Fields.Any(x => x.Not.Contains(f.Key)) ? "" : "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant());
             return words.Trim() != "" && what == "" ? r.Type.Label : what;

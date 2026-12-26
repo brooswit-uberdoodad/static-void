@@ -108,6 +108,7 @@ static class EditorCheck
             Items(link, game);
             Worlds(link, game);
             Buildings(link, game);
+            Studies(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -771,6 +772,59 @@ static class EditorCheck
         p.Press("New placed mount", all("placed-ridable").Count == 0 ? 1 : 0); Wait(p);
         That(e.Record.Type.Id == "placed-ridable", "one that stands somewhere: " + p.All());
         Picture(p, game, "11-placed");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        File.WriteAllText(link.Root + "/" + file, was);
+    }
+    /// What a town's people learn, and those that they call: whom it can be for, and what only the server finds.
+    static void Studies(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var all = e.Data.Records(e.Data.TypeOf("study")).Where(r => e.Data.Locked(r) == null).ToList();
+        if (all.Count == 0) return;
+        string file = all[0].File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        var study = all[0];
+        var town = e.Data.HomeOf(study);
+        e.Go(study); Wait(p);
+        That(p.Sees("Studied at") && p.Sees("For whom (*") && p.Sees("Cost") && p.Sees(file + ", in " + town.Name), "a study of a town: " + p.All());
+        Picture(p, game, "13-study");
+        // Those of its own town: that it trains, and that they call.
+        var called = e.Data.In(town, e.Data.TypeOf("called-unit"));
+        var other = e.Data.Records(e.Data.TypeOf("called-unit")).First(r => !called.Any(c => c.Is(r)));
+        p.Press(p.Beside("#1")[0]);
+        p.Type(called[0].Name);
+        That(p.Sees(called[0].Name), "one that is called: " + p.All());
+        Picture(p, game, "13-whom");
+        p.Type(other.Name);
+        That(p.Sees("Nothing has *"), "not that of another town: " + p.All());
+        p.Type(called[0].Name); p.Hit(EditorKey.Enter);
+        Same(Of(e, "units", "0"), called[0].Key, "for that one now");
+        p.Press("Undo");
+        That(!e.Data.Changed, "as it was");
+        p.Reach("Takes", p.Find("#1"));
+        p.Press(p.Beside("Takes")[0]);
+        p.Type("47"); p.Hit(EditorKey.Enter);
+        Same(Of(e, "seconds"), "47", "how long it takes");
+        save();
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string[] a = was.Split('\n'), b = Now(link, file).Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) == 1, "one line of the file");
+
+        // One more that nobody calls: only the server knows, and nothing is saved.
+        string then = Now(link, file);
+        e.Go(called[0]); Wait(p);
+        That(p.Sees("Stays for") && p.Sees("Holds"), "one that is called: " + p.All());
+        Picture(p, game, "13-called");
+        p.Press("Duplicate"); Wait(p);
+        Same(e.Record.Key, called[0].Key + "-copy", "another");
+        save();
+        That(p.Sees("*is called by nobody*") && Now(link, file) == then, "what the server says of it: " + p.All());
+        Picture(p, game, "13-called-by-nobody");
         while (e.Data.CanUndo != null) e.Data.Undo();
         File.WriteAllText(link.Root + "/" + file, was);
     }
