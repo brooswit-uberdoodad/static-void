@@ -74,13 +74,23 @@ namespace StaticVoid.Authoring
             t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => Data.Types.Where(t => Data.Records(t).Count > 0 && t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
             t => t == kind, t => { kind = t; words = ""; list.At = 0; });
 
+        /// Another file of the game for a field that names one: by its own name, beside the folder it is in.
+        void PickAsset(FormRow row)
+        {
+            var all = Data.Assets(row.Field.Asset).ToList();
+            PickFrom("Which " + row.Field.Asset, all, FileOf, o => o.Substring(0, Math.Max(0, o.Length - FileOf(o).Length - 1)), o => null,
+                text => all.Where(o => text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).All(w => o.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToList(),
+                o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)));
+        }
+        static string FileOf(string name) => name.Substring(name.LastIndexOf('/') + 1);
+
         /// Another record for a field that holds the key of one.
         void PickRecord(FormRow row)
         {
             var all = Data.Records(row.To).ToList();
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
-                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? "None" : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => o.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
+                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
+                text => row.Others.Where(o => (o == "" ? Empty(row) : o).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? r.Key : (string)x) == row.Value.Text,
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value) : JsonText.Quote((string)x)));
         }
@@ -171,13 +181,14 @@ namespace StaticVoid.Authoring
                 var buttons = new Box(box.X, box.Bottom - 32, box.W, 32);
                 box = new Box(box.X, box.Y, box.W, box.H - 44);
                 float y = C.BeginScroll("changed", box, sheet);
+                int n = 0;
                 foreach (var c in changes.ToList())
                 {
                     var row = new Box(box.X, y, box.W - 12, 44);
                     y += 44;
                     if (!C.Shows(row)) continue;
-                    var r = Data.Records(c.Type).FirstOrDefault(o => o.File == c.File && o.Name == c.Name);
-                    if (C.Item("change " + c.File + c.Type.Id + c.Name, row, false) && r != null) { Close(); Go(r); return; }
+                    var r = c.Record;
+                    if (C.Item("change " + n++, row, false) && r != null) { Close(); Go(r); return; }
                     C.Line(row.In(8, 4).Top(18, out var low), c.Type.Label + " " + (r == null ? c.Name : NameOf(r)));
                     C.Line(low, (c.What == "new" ? "New" : c.What == "gone" ? "Taken out" : c.What) + ", in " + c.File, Look.Small, Look.Dim);
                 }
@@ -211,7 +222,7 @@ namespace StaticVoid.Authoring
             Work();
             foreach (var c in changes)
             {
-                var r = c.What == "gone" ? null : Data.Records(c.Type).FirstOrDefault(o => o.File == c.File && o.Name == c.Name);
+                var r = c.Record;
                 var problem = r == null ? null : Data.Problems(r).FirstOrDefault();
                 if (problem == null) continue;
                 Go(r, problem.Path);
@@ -244,7 +255,7 @@ namespace StaticVoid.Authoring
                 // Where the answer is lost, nobody knows whether it was saved.
                 if (a.Code == "lost") { Say(a.Problem, true); return; }
                 Say("Not saved. " + a.Problem, true);
-                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(Data.Find(p.type, p.key, p.file), p.path); Say("Not saved. " + a.Problem, true); }
+                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(p.at < 0 ? Data.Find(p.type, p.key, p.file) : Data.Records(Data.TypeOf(p.type)).Where(r => r.File == p.file).ElementAtOrDefault(p.at), p.path); Say("Not saved. " + a.Problem, true); }
                 else if (a.Code == "changed") Ask("The files were changed by something else", a.Problem + " Opening the game again shows what they are now, and drops what you changed here.", "Open again", () => { Say(""); Open(); });
             });
         }

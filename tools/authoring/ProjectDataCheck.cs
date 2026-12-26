@@ -26,7 +26,13 @@ static class ProjectDataCheck
         Whole(args[0], File.ReadAllText(args[1]));
         Kept(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
         Lists(File.ReadAllText(args[1]));
-        foreach (var cases in args.Skip(4)) Cases(File.ReadAllText(args[1]), File.ReadAllText(cases));
+        foreach (var cases in args.Skip(4))
+        {
+            // Those of one kind, or of a few in a game with these items and sounds.
+            var all = new JsonText(File.ReadAllText(cases));
+            foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
+            if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
+        }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
         Console.WriteLine("PASS editor data: " + checks + " checks on " + Path.GetFileName(args[0]));
         return 0;
@@ -235,7 +241,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -275,19 +281,19 @@ static class ProjectDataCheck
     }
 
     // What is said of a record, field by field, is what the save says of it.
-    static void Cases(string description, string cases)
+    static void Cases(string description, JsonText all, JsonNode cases)
     {
-        var all = new JsonText(cases);
-        var good = all.Root["good"];
-        string kind = all.Root["kind"].Text;
-        Func<ProjectData> game = () => Holding(description, kind, all, all.Root["document"], good.Members.Select(m => m.Value));
+        var good = cases["good"];
+        string kind = cases["kind"].Text;
+        Func<ProjectData> game = () => Holding(description, kind, all, cases["document"], good.Members.Select(m => m.Value));
         var type = game().TypeOf(kind);
         That(type.Saves && game().Records(type).Count == good.Members.Count, "a game with each " + kind);
         That(game().Problems().Count == 0, "a good " + kind + ": " + string.Join("; ", game().Problems().Select(x => x.Text)));
-        foreach (var c in all.Root["bad"].Members.Select(m => m.Value))
+        foreach (var c in cases["bad"].Members.Select(m => m.Value))
         {
             var p = game();
-            var record = p.Find(kind, type.Shape == "record" ? "" : good[c[kind].Text][type.Key].Text);
+            // By where it is: several may have the same key.
+            var record = p.Records(p.TypeOf(kind))[good.IndexOf(c[kind].Text)];
             string field = c["field"].Text;
             if (c["value"] == null) p.Remove(record, P(field)); else p.Set(record, P(field), all.Raw(c["value"]));
             var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
@@ -330,12 +336,60 @@ static class ProjectDataCheck
         That(p.Locked(p.Find("goal", "g0", "a")).Contains("isn't in format 1") && p.Locked(p.Find("goal-list", "", "a")) != null && p.Locked(p.Find("goal", "g0", "b")) == null, "another format is only looked at");
     }
     // A game of one file, with these records of a kind and what else is in it.
-    static ProjectData Holding(string description, string kind, JsonText from, JsonNode document, IEnumerable<JsonNode> records)
+    static ProjectData Holding(string description, string kind, JsonText from, JsonNode document, IEnumerable<JsonNode> records, JsonText of = null)
     {
         var type = new JsonText(description).Root["types"]["types"].Members.Select(m => m.Value).First(t => t["id"].Text == kind);
-        Func<JsonNode, string> inside = o => string.Join(",", o.Members.Select(m => JsonText.Quote(m.Key) + ":" + from.Raw(m.Value)));
-        string text = "{" + inside(document) + "," + (type["shape"].Text == "record" ? inside(records.Single()) : JsonText.Quote(type["at"].Members[0].Value.Text) + ":[" + string.Join(",", records.Select(from.Raw)) + "]") + "}";
-        return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => text);
+        Func<JsonNode, string> inside = o => string.Join(",", o.Members.Select(m => JsonText.Quote(m.Key) + ":" + (of != null ? m.Value.Text : from.Raw(m.Value))));
+        string text = "{" + inside(document) + "," + (type["shape"].Text == "record" ? inside(records.Single()) : JsonText.Quote(type["at"].Members[0].Value.Text) + ":[" + string.Join(",", records.Select((of ?? from).Raw)) + "]") + "}";
+        // What else it has: items, and sounds that can be played.
+        var items = from.Root["items"];
+        return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}" + (items == null ? "" : ",{\"document\":\"items\",\"file\":\"i\"}") + "],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[]," +
+            (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : text);
+    }
+    // Records with no name of their own: any of them can go, and which was changed is told by what is in them.
+    static void Sounds(string description, JsonText from)
+    {
+        const string sound = "{\"event\": \"EVENT\", \"weapon\": \"ITEM\", \"clips\": [\"sounds/hit\"], \"volume\": 1, \"near\": 1, \"far\": 9}";
+        Func<string, string, string> one = (what, item) => sound.Replace("EVENT", what).Replace("ITEM", item);
+        Func<string[], ProjectData> game = some => { var d = new JsonText("{\"format\":1,\"sounds\":[" + string.Join(",", some) + "]}"); return Holding(description, "combat-sound", from, new JsonText("{\"format\":1}").Root, d.Root["sounds"].Members.Select(m => m.Value), d); };
+        var p = game(new[] { one("swing", ""), one("swing", "sword"), one("flesh", "").Replace("9}", "9, \"mine\": 1.5}") });
+        Func<int, ResourceRecord> at = i => p.Records(p.TypeOf("combat-sound"))[i];
+        Func<string> told = () => string.Join("; ", p.Changes().Select(c => c.Name + ": " + c.What + (c.Record == null ? "" : " " + c.Record.Path[1])));
+        string was = p.TextOf("t");
+        Same(at(0).Name + ", " + at(1).Name, "swing, sword (swing)", "by event, and what it is for");
+        // Another like it is one too many until it is for something else.
+        var more = p.Duplicate(at(0));
+        That(more.Path[1] == "1" && p.Problems().Count == 2 && p.Problems().All(x => x.Path.Single() == "event" && x.Text.StartsWith("Another combat sound")), "two alike, and both say so");
+        Same(told(), "swing: new 1", "that one is new, and the ones after it only moved");
+        var weapon = Form.Of(p, at(1)).Single(r => r.Label == "Weapon");
+        Same(string.Join(",", weapon.Others) + " " + weapon.To.Id, ",fists,kick item", "what it can be for");
+        p.Set(at(1), P("weapon"), "\"kick\"");
+        That(p.Problems().Count == 0, "now it is for something else");
+        Same(told(), "kick (swing): new 1", "and still new");
+        p.Set(at(2), P("volume"), "0.5");
+        Same(told(), "sword (swing): Volume 2; kick (swing): new 1", "one changed further down");
+        // Out with one that was there.
+        p.Delete(at(0));
+        Same(told(), "sword (swing): Volume 1; kick (swing): Weapon 0", "as if it had become the new one");
+        p.Delete(at(0));
+        Same(told(), "sword (swing): Volume 0; swing: gone", "and gone with that one");
+        p.Undo();
+        That(p.Problems().Count == 0, "nothing goes by it");
+        Same(Refused(() => p.Delete(at(2))), "This has to stay, as nothing can check \"mine\" in it.", "but what nobody described stays");
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("t"), was, "all taken back");
+        p = game(new[] { one("wall", "") });
+        Same(Refused(() => p.Delete(at(0))), "There must be at least 1 of these.", "the last one");
+        // Clips are those that the game has.
+        var clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
+        That(!clips.CanAdd && string.Join(",", p.Assets("sound")) == "sounds/hit" && p.Assets("picture") == null, "each is offered once");
+        p.Remove(at(0), P("clips", "0"));
+        clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
+        That(clips.CanAdd && p.Problems().Count == 0, "silent, and can have one");
+        Same(Form.Fresh(p, clips.Field, clips.Value), "\"sounds/hit\"", "the first there is");
+        // By the item, its cue or its kind.
+        var use = Holding(description, "use-sound", from, new JsonText("{\"format\":1}").Root, new[] { new JsonText(one("use", "").Replace("weapon", "of")).Root }, new JsonText(one("use", "").Replace("weapon", "of")));
+        Same(string.Join(",", Form.Of(use, use.Records(use.TypeOf("use-sound"))[0]).Single(r => r.Field.Key == "of").Others), ",blades,slash", "cues and kinds");
     }
     // And what nobody described stays, by the same cases as in the save.
     static void Kept(string description, string cases)

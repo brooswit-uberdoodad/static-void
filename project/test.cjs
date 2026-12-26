@@ -359,8 +359,8 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal']
-  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), can)
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound']
+  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
   for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && !can.includes(t.id))) {
@@ -464,6 +464,66 @@ test('a playtest goal is saved only if the game would take the whole list', () =
   const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 2, "milestone": "a", "version": 1, "goals": []}'); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }), before = print(dir)
   assert.throws(() => save(openProject(dir), 'data/goals.json', d => { d.version = 2 }), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, /isn't in format 1/); return true })
   assert.equal(print(dir), before)
+})
+
+/** A game with these sounds in its Resources, these items, and one more file by hand. */
+const heard = (file, data, {items, sounds} = require('./cases/sounds.json')) => {
+  const dir = copy(d => {
+    for (const s of sounds) { const to = path.join(d, 'Assets/Resources', s + '.wav'); fs.mkdirSync(path.dirname(to), {recursive: true}); fs.writeFileSync(to, '') }
+    fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify({items, equipmentSlots: []}))
+    fs.writeFileSync(path.join(d, file), JSON.stringify(data, null, 1) + '\n')
+    edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
+  })
+  return openProject(dir)
+}
+
+test('a sound is saved only if the game would play it as it is written', () => {
+  for (const {kind, document, good, bad} of require('./cases/sounds.json').kinds) {
+    const type = registry.types.find(t => t.id === kind), one = type.shape === 'record', file = 'data/sounds.json', covered = new Set(), all = Object.values(good)
+    const whole = records => one ? {...document, ...records[0]} : {...document, sounds: records}
+    const p = heard(file, whole(all)), before = print(p.root), was = readDocument(p, file), trust = rulesOf(p).hash
+    assert.deepEqual(p.documents.at(-1), {document: type.document, file})
+    const now = records => saveProject(p, [{file, was, text: JSON.stringify(whole(records))}], {trust})
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]]), says = `${c.at ?? c.field}: ${c.says}`, at = all.indexOf(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      const r = now(all.map((g, i) => i === at ? record : g))
+      assert.equal(r.ok, false, says)
+      // Several have the same key, so it says which of them it is.
+      assert(r.problems.some(x => x.type === kind && x.at === (one ? undefined : at) && x.path.join('/') + ': ' + x.text === says), JSON.stringify([says, r]))
+      assert.equal(print(p.root), before)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [])
+    for (const change of [d => { d.format = 2 }, d => { d.also = 1 }]) { assert.throws(() => save(p, file, change), {code: 'no-validator'}); assert.equal(print(p.root), before) }
+  }
+  // What the game has of sounds: the files that the engine could load by their name.
+  const p = openProject(copy(d => { for (const f of ['Assets/Resources/a/b.WAV', 'Packages/x/Resources/build/c.d.ogg', 'Assets/Sounds/e.wav', 'Resources/f.txt', 'Assets/Build/Resources/g.wav']) { fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true}); fs.writeFileSync(path.join(d, f), '') } }))
+  assert.deepEqual(p.assets, {sound: ['a/b', 'build/c.d']})
+})
+
+test('sounds have no names: they are added, moved and taken out, and lose nothing that nobody described', () => {
+  const sound = (event, item, more) => ({event, item, clips: ['sounds/hit'], volume: 1, near: 1, far: 9, ...more})
+  const any = sound('draw', ''), sword = sound('draw', 'sword'), mine = sound('stow', '', {mine: 1.5}), wrong = sound('stow', 'spoon'), file = 'data/sounds.json'
+  const p = () => heard(file, {format: 1, sounds: [any, sword, mine, wrong]})
+  const put = change => { const g = p(), r = save(g, file, d => { d.sounds = change(d.sounds) }); assert.equal(r.problem, undefined); return JSON.parse(readDocument(g, file)).sounds }
+  const stuck = (change, says, at) => { const g = p(), before = print(g.root), r = save(g, file, d => { d.sounds = change(d.sounds) }); assert.equal(r.ok, false); assert.deepEqual([r.problem, r.problems[0].at], [says, at]); assert.equal(print(g.root), before) }
+  // One that was wrong before is only wrong for itself: the game takes the others.
+  const loud = {...any, volume: .5}
+  assert.deepEqual(put(([, ...rest]) => [loud, ...rest]), [loud, sword, mine, wrong])
+  assert.deepEqual(put(([a, , m, w]) => [m, w, a]), [mine, wrong, any])
+  assert.deepEqual(put(l => [sound('move', 'sword'), ...l]), [sound('move', 'sword'), any, sword, mine, wrong])
+  assert.deepEqual(put(([a, s, m]) => [a, s, {...m, volume: .5}]), [any, sword, {...mine, volume: .5}])
+  stuck(l => l.with(3, {...wrong, volume: .5}), 'Gear sound stow, item: There is no item spoon.', 3)
+  stuck(l => [...l, any], 'Gear sound draw, event: Another gear sound is for the same event and item. Only one of them is heard.', 4)
+  stuck(l => l.with(2, sound('stow', '')), 'Gear sound stow, mine: Nothing can check this field, so it has to stay as it was.', 2)
+  stuck(([a, s, , w]) => [a, s, w], 'Gear sound: #3 has to stay, as nothing can check "mine" in it.', undefined)
+  stuck(l => [...l, sound('move', '', {mine: 2})], 'Gear sound move, mine: Nothing can check this field, so it has to stay as it was.', 4)
+  stuck(([a]) => [], 'Gear sound: There must be at least 1 of these.', undefined)
+  // Two that are the same in all: one of them goes.
+  const twice = heard(file, {format: 1, sounds: [any, any]})
+  assert.equal(save(twice, file, d => { d.sounds.pop() }).problem, undefined)
+  assert.deepEqual(JSON.parse(readDocument(twice, file)).sounds, [any])
 })
 
 test('no save loses, changes or adds what nobody described', () => {

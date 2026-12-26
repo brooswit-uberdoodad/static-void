@@ -137,6 +137,7 @@ namespace StaticVoid.Authoring
                 {
                     // The first choice that isn't there yet.
                     if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
+                    if (f.Of.Kind == "asset" && project.Assets(f.Of.Asset) is IReadOnlyList<string> some) return some.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
                     return Fresh(project, f.Of);
                 }
                 return null;
@@ -149,12 +150,13 @@ namespace StaticVoid.Authoring
                     return (f.Kind == "int" ? Math.Ceiling(n) : n).ToString(CultureInfo.InvariantCulture);
                 case "colour": return "8421504";
                 case "choice": return f.Options.Length > 0 ? JsonText.Quote(f.Options[0]) : null;
-                case "text":
-                case "asset": return "\"\"";
+                case "asset": return f.Filled && project.Assets(f.Asset) is IReadOnlyList<string> files ? files.Take(1).Select(JsonText.Quote).FirstOrDefault() : "\"\"";
+                case "text": return "\"\"";
                 case "bool": return "true";
                 case "list": return "[]";
                 case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required && x.WhenKey == null).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
                 case "ref":
+                    if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
                     var first = to == null ? null : project.Records(to).FirstOrDefault();
                     return first == null ? null : KeyOf(first, null);

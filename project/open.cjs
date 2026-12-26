@@ -14,6 +14,8 @@ const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
 const roles = ['tiles', 'rules', 'world']
 const skipped = new Set(['node_modules', 'library', 'temp', 'obj', 'logs', 'usersettings', 'build', 'builds'])
 const largest = 32 << 20
+// What Unity takes as a sound.
+const audio = /\.(wav|mp3|ogg|aiff?|flac|mod|it|s3m|xm)$/i
 
 /** What went wrong in words for whoever picked the directory, and a code for programs. */
 class ProjectError extends Error {
@@ -124,13 +126,14 @@ function typesOf(root, manifest) {
   return all
 }
 
-function* jsonFiles(root, folder = root, depth = 0) {
+function* dataFiles(root, folder = root, depth = 0) {
   if (depth > 12) return
   for (const d of fs.readdirSync(folder, {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : 1)) {
     if (d.name.startsWith('.') || d.name.endsWith('~')) continue
     const full = path.join(folder, d.name)
-    if (d.isDirectory()) { if (!skipped.has(d.name.toLowerCase())) yield* jsonFiles(root, full, depth + 1) }
-    else if (d.isFile() && d.name.toLowerCase().endsWith('.json') && fs.statSync(full).size <= largest) yield full
+    // What is in a folder called Resources is the game's, whatever its folders are called.
+    if (d.isDirectory()) { if (!skipped.has(d.name.toLowerCase()) || show(root, folder).split('/').includes('Resources')) yield* dataFiles(root, full, depth + 1) }
+    else if (d.isFile() && (audio.test(d.name) || d.name.toLowerCase().endsWith('.json') && fs.statSync(full).size <= largest)) yield full
   }
 }
 
@@ -180,8 +183,11 @@ function openProject(directory) {
       if (!taken.has(file)) { taken.add(file); found.push({document, file}) }
     }
   }
-  for (const full of jsonFiles(root)) {
+  const assets = {sound: []}
+  for (const full of dataFiles(root)) {
     const file = show(root, full)
+    // As Resources.Load has it: from the last folder of that name on, without how it ends.
+    if (audio.test(file)) { const at = /^(?:.*\/)?Resources\/(.+)\.[^.]+$/.exec(file); if (at) assets.sound.push(at[1]); continue }
     if (taken.has(file) || full === manifestFile || file === manifest.types) continue
     let data
     try { data = JSON.parse(fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '')) }
@@ -191,7 +197,7 @@ function openProject(directory) {
   }
   const {authored, generated} = ownersOf(root, manifestFile, manifest, found, types)
   return {root, name: titleOf(root, manifest), manifest: show(root, manifestFile), files,
-    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, authored, generated, problems}
+    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, authored, generated, problems}
 }
 
 module.exports = {openProject, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

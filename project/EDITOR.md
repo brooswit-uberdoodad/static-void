@@ -123,7 +123,7 @@ and sounds, and controls such as its attacks.
 
 ## Saving
 
-**Tiles and playtest goals can be saved.** Every other kind of data can be
+**Tiles, playtest goals and sounds can be saved.** Every other kind of data can be
 looked at and no more, until there is a way to tell whether a change to it is
 right. See "What can be saved" below.
 
@@ -193,13 +193,17 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | Tile | yes, where the game says it is made by hand | each field is checked by its description, and shapes, ledges, beams and paint by the server as well |
 | Playtest goal, and what a list of them says of itself | yes, the same | `PlaytestRun.cs` refuses a list for one goal that is wrong, and their descriptions have all that it asks and more. So every goal in a list is checked when it is saved, also one that was wrong before, which the editor then goes to. Which events there are only a game's code knows, so a misspelt one isn't found |
 | The world pack: structures, buildings, towns, camps and so on | no | the server refuses much that is wrong with it, but nobody has gone through what it lets by |
-| Items, conditions, usable items, characters, props, sounds | no | nothing checks them |
+| Sounds of moving, fighting, gear and used items, and the settings of the first | yes, the same | the client reads them with something in place of what is missing and never says that one is wrong: it is silent, or as loud from anywhere. So their descriptions have which events there are, what each may be for, and that it ends further away than it starts to fade. Each clip has to be a sound file in a folder called `Resources`. Whether it is the right clip only ears can tell, and the editor doesn't play it yet |
+| Items, conditions, usable items, characters, props | no | nothing checks them |
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
 
 The save holds to this by itself. A changed file must be the same as it was in
 everything but its records of these kinds, or nothing is saved (`no-validator`).
 Such a record can be added, but not taken out or get another number or name, as
-saved worlds and a game's code may go by it. The editor is told which kinds can
+saved worlds and a game's code may go by it. Sounds have neither, and nothing
+goes by which they are, so they can be taken out as well, but never all of one
+kind. Two for the same event and thing are refused where the game would only
+ever hear one of them. The editor is told which kinds can
 be saved and locks the others, but that is only to say so sooner.
 
 To make another kind savable, describe all of its fields, add its validator

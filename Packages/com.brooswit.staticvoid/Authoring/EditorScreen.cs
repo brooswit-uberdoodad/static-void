@@ -126,7 +126,7 @@ namespace StaticVoid.Authoring
                 // What was said is of the data as it was then.
                 if (made >= 0) Say("");
                 changes = Data.Changes();
-                changed = new HashSet<string>(changes.Select(c => c.File + "|" + c.Type.Id + "|" + c.Name));
+                changed = new HashSet<string>(changes.Where(c => c.Record != null).Select(c => Where(c.Record)));
                 // What a record is called where something else has a name for it.
                 named.Clear();
                 foreach (var t in Data.Types) if (t.KeyTo != "" && t.Title != "")
@@ -159,7 +159,8 @@ namespace StaticVoid.Authoring
         /// What to call a record in a list or a button.
         public string NameOf(ResourceRecord r) =>
             r.Title == "" && named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")" : r.Name;
-        bool IsChanged(ResourceRecord r) => changed.Contains(r.File + "|" + r.Type.Id + "|" + r.Name);
+        bool IsChanged(ResourceRecord r) => changed.Contains(Where(r));
+        static string Where(ResourceRecord r) => r.File + "|" + r.Type.Id + "|" + string.Join("/", r.Path);
 
         // ---- one pass
 
@@ -360,10 +361,10 @@ namespace StaticVoid.Authoring
             return true;
         }
         static double Size(JsonNode b) { double all = 1; foreach (var k in new[] { "width", "depth", "height" }) all *= b[k] != null && b[k].TryNumber(out double v) ? v : 0; return all; }
-        // The first choice of its kind says what it is, or else the file it is in when there are several.
+        // The first choice of its kind that it isn't listed by says what it is, or else the file it is in when there are several.
         string Under(ResourceRecord r)
         {
-            var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice");
+            var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key);
             string what = f == null || r.Node.Kind != JsonKind.Object ? "" : r.Node[f.Key]?.Text ?? "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant();
             return words.Trim() != "" && what == "" ? r.Type.Label : what;
         }

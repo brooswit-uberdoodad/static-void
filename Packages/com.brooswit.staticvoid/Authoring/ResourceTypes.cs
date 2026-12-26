@@ -4,10 +4,12 @@ using System.Collections.Generic;
 namespace StaticVoid.Authoring
 {
     /// What one field of a record is, for its form (project/resource-types.json).
-    /// Only its key and kind are certain; the rest helps people.
+    /// Only its key and kind are certain; the rest helps people. Asset: what kind
+    /// of file of the game's Resources it names. Over: another field of the same
+    /// record that it has to be more than. None: what to call an empty one.
     public sealed class FieldType
     {
-        public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "";
+        public string Key = "", Kind = "", Label = "", Help = "", To = "", View = "", Asset = "", Over = "", None = "";
         public double? Min, Max, Above;
         public bool Required, Long;
         /// Text that can't be empty.
@@ -15,6 +17,8 @@ namespace StaticVoid.Authoring
         public string[] Options = { };
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
+        /// Fields of the records a reference is to, any of whose values it may say as well.
+        public string[] By = { };
         /// What an entry of a list is.
         public FieldType Of;
         public FieldType[] Fields = { };
@@ -27,8 +31,8 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"),
-                Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]),
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"),
+                Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
             var when = n["when"];
@@ -58,10 +62,14 @@ namespace StaticVoid.Authoring
         /// Note: what to know of a record of KeyTo that has one of these.
         public string Id, Label, Document, Shape, Key, Title, View, KeyTo, Note;
         public string[] At, Keys;
-        /// How many there can be in one place, where that has an end.
-        public double? Max;
-        /// Several may have the same key: it only says what to list them by.
+        /// How many there can be in one place, and have to be, where that has an end.
+        public double? Max, Min;
+        /// Several may have the same key: it only says what to list them by, and
+        /// nothing else in the game goes by it, so that any can be taken out.
         public bool Many;
+        /// Of those, which fields no two should have alike, and why not.
+        public string[] Once;
+        public string OnceSays;
         /// Whether whoever saves the game can tell if a change to one is right
         /// (project/validate.cjs). The rest can only be looked at.
         public bool Saves;
@@ -72,7 +80,8 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
+            Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),

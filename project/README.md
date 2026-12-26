@@ -95,9 +95,13 @@ A type is a `list` of records, a `map` of them by name, or one `record` with
 the `keys` that are its own. `at` is the path to it, where `*` is every
 entry. `refs` says where in a record there are keys of other records: for
 pickers, for what uses a record, and for references to nothing. Where something
-else may stand there as well, `other` lists it. `many` is for a list whose
+else may stand there as well, `other` lists it, and `none` is what to call it if
+that is nothing at all. `by` is for a reference that may also be to what a
+record has in one of those fields. `many` is for a list whose
 `key` is only what its records are listed by, so that several may have the
-same. `min` and `max` are how many there can be in one place. A kind of file may have a
+same: they are told apart by where they stand and can be taken out. `once` is
+what no two of them may have the same of (`fields`), and what to say of it
+(`says`). `min` and `max` are how many there can be in one place. A kind of file may have a
 `format`, the only one that its records can be saved in. It is `whole` if the
 game takes nothing of it for one record that is wrong: then a save checks every
 record in it, also those that nobody changed.
@@ -105,7 +109,10 @@ record in it, also those that nobody changed.
 Of a field, `required` is that it has to be there and `filled` that its text
 can't be empty. `when` is for which records it is: there it is needed if it is
 `required`, and anywhere else it may not be. `min`, `max` and `above` are for
-numbers, and `long` is for text of a few lines. [RESOURCES.md](RESOURCES.md) is where each stands.
+numbers, `over` is another field that a number has to be more than, and `long` is
+for text of a few lines. An `asset` is the name of a file of the game's that isn't
+data, as Unity's `Resources.Load` has it. So far that is `sound`, and `openProject`
+lists those there are (`assets`). [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.
@@ -139,7 +146,7 @@ read, puts the game with the changes through the check first, and saves all of
 the files or none. It also refuses a save that loses, changes or puts in a field
 that nobody described, wherever that is ([`untouched.cjs`](untouched.cjs)).
 
-**It saves tiles and playtest goals only, so far.** A kind of data that has no validator in
+**It saves tiles, playtest goals and sounds only, so far.** A kind of data that has no validator in
 [`validate.cjs`](validate.cjs) is refused, whoever asks. [EDITOR.md](EDITOR.md)
 has what can be saved and why, and is about the editor itself.
 
