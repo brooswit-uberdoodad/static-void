@@ -120,6 +120,30 @@ const load = (it, dir) => it.run(`void fetch('/load', {method: 'POST', headers: 
 async function plays(it, dir, health = 3) {
   assert.equal(await it.run("fetch('project/tiles.json').then(r => r.text())"), fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'))
   if (await it.run('window.played !== undefined')) assert.deepEqual(await it.run('played'), {health: [health], chunks: 9, ofItsTiles: true})
+  await fills(it)
+}
+
+/** The game has all of the page, without Unity's line of buttons under it. How wide and high that is. */
+async function fills(it) {
+  await until("the game's canvas", () => it.run('document.getElementById("unity-canvas") !== null'))
+  const {width, height, box, buttons} = await it.run(`(() => { const {x, y, width, height} = document.getElementById('unity-canvas').getBoundingClientRect(), under = document.getElementById('unity-footer')
+    return {width: innerWidth, height: innerHeight, box: [x, y, width, height], buttons: under.getClientRects().length} })()`)
+  assert.deepEqual([box, buttons], [[0, 0, width, height], 0])
+  return `${width},${height}`
+}
+/** And still has when somebody makes the window smaller and larger again. */
+async function sizes(app, it) {
+  let was = await fills(it)
+  const seen = new Set([was])
+  for (const size of ['800,560', '1000,700']) {
+    await app.windows('size', size)
+    await until(`a window of ${size}`, async () => await it.run('`${innerWidth},${innerHeight}`') !== was)
+    // The window is made larger in more than one go.
+    await wait(1000)
+    was = await fills(it)
+    seen.add(was)
+  }
+  assert.equal(seen.size, 3, [...seen].join(' and '))
 }
 
 /** Makes one tile's colour another through the editor's own way of saving, and looks at the file. */
@@ -248,8 +272,11 @@ async function step(name, run, needs = () => true) {
     assert.match(body.problem, /isn’t played, because that runs its rules/)
     await load(it, game)
     await app.windows('press', yes)
-    await plays(await app.player(), game)
+    const player = await app.player()
+    await plays(player, game)
     await app.shoot('6 playing')
+    await sizes(app, player)
+    await app.shoot('7 playing in another size')
     await app.windows('key', '+{F5}')
     it = await app.page()
     const {at, started} = (await it.ask('GET', '/recents')).body
@@ -299,7 +326,7 @@ async function step(name, run, needs = () => true) {
       const it = await app.page(), {at, started} = (await it.ask('GET', '/recents')).body
       assert.match(started, why)
       assert.deepEqual([at, print(dir)], [dir, was])
-      await it.picture('7 ' + name)
+      await it.picture('8 ' + name)
       await app.close()
     }
   })
