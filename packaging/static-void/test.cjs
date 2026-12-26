@@ -74,7 +74,7 @@ const print = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
   .map(f => path.relative(dir, f) + ' ' + createHash('sha256').update(fs.readFileSync(f)).digest('hex')).join('\n')
 
 /** Electron as far as the app uses it, with a user who gives these answers. */
-function electron({first = true, picks = [], closes = [], trusts = [], beside = installed} = {}) {
+function electron({first = true, picks = [], closes = [], trusts = [], fails = [], beside = installed} = {}) {
   const e = {windows: [], said: [], asked: [], trusted: [], quits: 0, menu: null}
   apps.push(e)
   const app = Object.assign(new EventEmitter(), {isPackaged: true, getPath: name => { assert.equal(name, 'exe'); return path.join(beside, 'Static Void') }, whenReady: async () => {}, quit: () => { e.quits++ }, requestSingleInstanceLock: data => { e.lock = data; return first }})
@@ -90,6 +90,7 @@ function electron({first = true, picks = [], closes = [], trusts = [], beside = 
     async loadURL(address) {
       if (this.unsaved && !this.#leaves()) return new Promise(() => {})
       this.unsaved = false
+      if (fails.length) throw Object.assign(Error('(-176)'), {code: fails.shift()})
       this.at = address
       if (address.startsWith('http:')) this.link = address
       this.emit('loaded', address)
@@ -494,6 +495,17 @@ test('what stops by itself is said', async () => {
   win.webContents.emit('render-process-gone', {}, {reason: 'crashed'})
   assert.deepEqual([win.webContents.reloads, e.asked[0].message], [1, 'Static Void stopped.'])
   await gone(e)
+
+  // Windows that is short of something for a moment is asked again, and one that stays so is said.
+  e = await started([], electron({fails: Array(3).fill('ERR_NO_BUFFER_SPACE')}))
+  assert.equal((await ask(e.windows[0], 'GET', '/game')).status, 200)
+  assert.deepEqual(e.said, [])
+  await gone(e)
+  e = electron({fails: Array(5).fill('ERR_NO_BUFFER_SPACE')})
+  const short = new Promise(resolve => { e.told = resolve })
+  await started([], e, 0)
+  await short
+  assert.match(e.said[0], /can’t start here/)
 
   // An app with a file missing says which.
   const broken = path.join(scratch, 'broken')

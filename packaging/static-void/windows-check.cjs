@@ -48,7 +48,9 @@ async function page(target) {
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(Error('The page can\'t be reached')) })
   let last = 0
   socket.onmessage = ({data}) => { const {id, result, error} = JSON.parse(data); waiting.get(id)?.(error ? Promise.reject(Error(error.message)) : result); waiting.delete(id) }
-  const send = (method, params = {}) => new Promise(resolve => { waiting.set(++last, resolve); socket.send(JSON.stringify({id: last, method, params})) })
+  // It may be gone before it answers.
+  socket.onclose = () => { for (const answer of waiting.values()) answer(Promise.reject(Error('The page is gone'))) }
+  const send = (method, params = {}) => new Promise((resolve, reject) => { if (socket.readyState !== 1) return reject(Error('The page is gone')); waiting.set(++last, resolve); socket.send(JSON.stringify({id: last, method, params})) })
   const run = async code => {
     const {result, exceptionDetails} = await send('Runtime.evaluate', {expression: code, awaitPromise: true, returnByValue: true, userGesture: true})
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -62,7 +64,7 @@ async function page(target) {
     async picture(name) { fs.writeFileSync(path.join(pictures, name + '.png'), Buffer.from((await send('Page.captureScreenshot', {format: 'png'})).data, 'base64')) }}
 }
 
-const running = new Set()
+const running = new Map() // the app of each process
 /** Starts the exe with a command line exactly as written. */
 async function start(exe, line = '', {cwd = profile} = {}) {
   const port = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => resolve(port)) }) })
@@ -71,10 +73,9 @@ async function start(exe, line = '', {cwd = profile} = {}) {
   let said = ''
   for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { said += d })
   const ended = new Promise(resolve => { child.on('exit', code => { running.delete(child); resolve(code) }); child.on('error', error => { said += error; resolve(-1) }) })
-  running.add(child)
   const powershell = path.join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
   const app = {child, ended,
-    all: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === 'page'),
+    all: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`, {signal: AbortSignal.timeout(10000)})).json()).filter(t => t.type === 'page'),
     pages: async () => (await app.all()).filter(t => t.url.startsWith('http://127.0.0.1:')),
     async page(at = () => true) {
       const target = await until('a window with a page', async () => (await app.pages()).find(at)).catch(error => { throw Error(`${error.message}\n${said}`) })
@@ -96,7 +97,7 @@ async function start(exe, line = '', {cwd = profile} = {}) {
     },
     async windows(what, text = '') {
       const {stdout} = await promisify(execFile)(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'windows.ps1'), '-App', child.pid, '-Do', what, ...text ? ['-Text', text] : []])
-        .catch(async error => { await app.shoot('failed'); throw Error(`${what} ${text}: ${error.stderr || error.message}`) })
+        .catch(async error => { throw Error(`${what} ${text}: ${error.stderr || error.message}`) })
       return stdout.trim().replace(/\r/g, '')
     },
     shoot: name => promisify(execFile)(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'windows.ps1'), '-App', child.pid, '-Do', 'shoot', '-Text', path.join(pictures, name + '.png')]).catch(() => {}),
@@ -105,6 +106,7 @@ async function start(exe, line = '', {cwd = profile} = {}) {
       const code = await Promise.race([ended, wait(20000).then(() => 'still there')])
       assert.equal(code, 0, `it ended with ${code}\n${said}`)
     }}
+  running.set(child, app)
   return app
 }
 
@@ -134,11 +136,17 @@ let passed = 0
 async function step(name, run, needs = () => true) {
   if (!needs()) return console.log(`SKIP ${name}: it goes on with what one before it didn't get to`)
   const from = Date.now(), took = () => `(${((Date.now() - from) / 1000).toFixed(1)} s)`
-  try { await run(); passed++; console.log(`PASS ${name} ${took()}`) } catch (error) {
+  try {
+    await Promise.race([run(), wait(240000).then(() => { throw Error('Not done within 4 minutes') })])
+    passed++; console.log(`PASS ${name} ${took()}`)
+  } catch (error) {
     // The others say something too.
     console.log(`FAIL ${name} ${took()}\n`, error)
     process.exitCode = 1
-    for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+    for (const [child, app] of running) {
+      await app.shoot('failed ' + name.replace(/[^a-z0-9]+/gi, ' ').slice(0, 40).trim())
+      spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+    }
   }
 }
 
@@ -299,7 +307,7 @@ async function step(name, run, needs = () => true) {
   })
   console.log(`${passed} of 9 passed`)
 })().catch(async error => { console.error(error); process.exitCode = 1 }).finally(async () => {
-  for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+  for (const child of running.keys()) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
   try { fs.rmSync(scratch, {recursive: true, force: true, maxRetries: 5, retryDelay: 500}) } catch { /* Windows still has one of its files */ }
   process.exit()
 })

@@ -53,10 +53,16 @@ function start({app, BrowserWindow, Menu, dialog, protocol}) {
       if (go === 1) event.preventDefault() // so nothing stops it from going
       else stays?.()
     })
+    // Windows can be short of something for a moment, and then even this computer isn't reached (ERR_NO_BUFFER_SPACE).
+    const load = (address, tries = 5) => win.loadURL(address).catch(async error => {
+      if (closed || tries === 1 || error.code === 'ERR_ABORTED') throw error
+      await new Promise(resolve => setTimeout(resolve, 500))
+      return load(address, tries - 1)
+    })
     /** Whether the window went to a page: the user can keep the one that it has. */
     const to = address => new Promise((resolve, reject) => {
       stays = () => resolve(false)
-      win.loadURL(address).then(() => resolve(true), reject)
+      load(address).then(() => resolve(true), reject)
     }).finally(() => { stays = undefined })
     contents.on('render-process-gone', (_event, {reason}) => {
       if (closed || reason === 'clean-exit') return
