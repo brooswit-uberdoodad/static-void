@@ -103,11 +103,33 @@ function rest(types, data) {
 /** Whether another record has what only one of its kind can have: all of those
  * fields alike, or of a list any entry. As Problems in the editor's ProjectData.cs. */
 function twice(type, records, i) {
-  if (!type.once) return []
+  if (!type.once || type.once.unsaid) return []
   // A field that isn't there is read as nothing: 0, or empty.
   const all = v => Array.isArray(v) ? v : [v || ''], {fields, says} = type.once, {record} = records[i]
   const other = records.some((r, j) => j !== i && fields.every(k => all(record?.[k]).some(v => all(r.record?.[k]).includes(v))))
   return other ? [{path: [fields[0]], text: says}] : []
+}
+
+/** The same where the game has something of its own for each choice nobody made a
+ * record for (once.unsaid): what is alike in all that it goes by then, as the
+ * default keys of an inventory. Those of once.among only count as far as the
+ * file has as many in that list. [{at, other, path, text, as}]: other is a
+ * record too, or none, and as is the same for the same two. As Problems in
+ * the editor's ProjectData.cs. */
+function alikeInAll({once, fields}, records, root) {
+  if (!once?.unsaid) return []
+  const by = fields.find(f => f.key === once.unsaid), it = fields.find(f => f.key === once.fields[0]), all = []
+  const has = Object.entries(once.among).flatMap(([list, choices]) => choices.slice(valuesAt(root, [list]).flat().filter(v => typeof v === 'string' && v).length))
+  for (const choice of by.options) if (!has.includes(choice)) {
+    let at, value = it.start[by.key][choice]
+    records.forEach(({record}, i) => {
+      const said = record?.[by.key] === choice && it.options.find(o => o.toLowerCase() === String(record[it.key]).toLowerCase())
+      if (said) [at, value] = [i, said]
+    })
+    all.push({choice, at, value})
+  }
+  return all.flatMap(a => all.filter(b => a.at !== undefined && b !== a && b.value === a.value).map(b => ({at: a.at, other: b.at, path: [it.key], as: JSON.stringify([a.choice, b.choice, a.value]),
+    text: b.at === undefined ? `"${by.said[b.choice]}" has this key already. It is the engine's own for it, as long as it has none here.` : once.says})))
 }
 
 /** What is wrong with the records of a kind that has no name for each: several may
@@ -171,16 +193,21 @@ function checked(project, {file, was, text}) {
     if (whole && type.shape === 'list' && !valuesAt(next, type.at).some(Array.isArray)) say('', [], 'There must be a list of these.')
     else if (records.length < type.min) say('', [], `There must be at least ${type.min} of these.`)
     if (records.length > type.max) say(records[type.max].key, [], `There can be at most ${type.max} of these.`)
+    const changed = new Set()
     records.forEach(({key, record, exact}, i) => {
       const stood = stoodAs(key, i)
       if (now.has(String(key))) say(key, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
       now.add(String(key))
       found.add(stood)
       const same = stood !== undefined && JSON.stringify(stood.exact) === JSON.stringify(exact)
+      if (!same) changed.add(i)
       // Where one that is wrong costs the game all of them, those that nobody touched count as well.
       if (!same || whole) for (const p of [...validators[type.id](type, record, known), ...twice(type, records, i)]) say(key, p.path, p.text)
       if (!same) for (const p of untouched({kind: 'record', fields: type.fields}, stood?.exact, exact)) say(key, p.path, p.text)
     })
+    // Any of them may make one wrong that nobody touched, and so may one that goes and how many of a list there are.
+    const before = new Set(alikeInAll(type, old, parse(was)).map(p => p.as))
+    for (const p of alikeInAll(type, records, next)) if (!before.has(p.as) || changed.has(p.at) || changed.has(p.other)) say(records[p.at].key, p.path, p.text)
     // Worlds that were saved, the game's own code and data nobody can check may still go by it.
     for (const o of old) if (!found.has(o)) if (type.spare) for (const p of untouched({kind: 'record', fields: type.fields}, o.exact, undefined)) say(o.key, p.path, p.text)
     else say(o.key, [], `It can't be taken out or get another ${type.key}: nothing here can tell what still needs it.`)

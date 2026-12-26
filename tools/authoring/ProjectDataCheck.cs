@@ -356,6 +356,18 @@ static class ProjectDataCheck
         That(first.Key == "inventory" && first.File == "i" && p.Problems().Count == 0 && p.CanUndo == "New default key", "right as it is: " + first.Key + " " + first.File + " " + p.CanUndo + " " + string.Join("; ", p.Problems().Select(x => x.Record.Name + "/" + string.Join("/", x.Path) + " " + x.Text)));
         var second = p.New(of("key-binding"));
         That(second.Key == "pickUp" && second.Node["key"].Text == "E" && p.Problems().Count == 0, "the next one is for something else");
+        // The engine has X for dropping things until something else is said here, and then until that goes again.
+        Func<string> wrong = () => string.Join("; ", p.Problems().Select(x => x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
+        p.Set(p.Find("key-binding", "pickUp"), P("key"), "\"X\"");
+        Same(wrong(), "pickUp key: \"Drop\" has this key already. It is the engine's own for it, as long as it has none here.", "a key that the engine gave away");
+        while (p.Records(of("key-binding")).All(r => r.Key != "drop")) p.New(of("key-binding"));
+        Same(wrong(), "pickUp key: Another action has the same key.; drop key: Another action has the same key.", "both say it");
+        p.Set(p.Find("key-binding", "drop"), P("key"), "\"G\"");
+        Same(wrong(), "", "each its own");
+        p.Delete(p.Find("key-binding", "drop"));
+        That(wrong().StartsWith("pickUp key: \"Drop\" has"), "it has the engine's again");
+        while (p.Find("key-binding", "pickUp").Node["key"].Text != "E") p.Undo();
+        Same(wrong(), "", "as before");
         while (p.CanMake(of("key-binding"))) p.New(of("key-binding"));
         That(p.Records(of("key-binding")).Count == 9 && p.Problems().Count == 0 && Refused(() => p.New(of("key-binding"))) != null, "and there is one for each");
         while (p.CanUndo != null) p.Undo();

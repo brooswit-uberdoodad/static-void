@@ -652,6 +652,13 @@ static class EditorCheck
         That(e.Record == null && p.Sees("There are none yet."), "taken back: " + p.All());
         p.Press("Redo");
         That(e.Record != null && Of(e, "key") == "I", "and there again");
+        // The engine's own for dropping things, which nothing in this list says.
+        p.Press(p.Beside("Key")[0]); p.Type("X"); p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "X" && p.Sees("\"Drop\" has this key already.*"), "one that the engine gave away: " + p.All());
+        Picture(p, game, "10-taken");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(!p.Sees("Saved *") && e.Data.Changed && Now(link, file).Contains("\"keys\": []") | some, "not saved: " + p.All());
         p.Press(p.Beside("Key")[0]); p.Type("Tab"); p.Hit(EditorKey.Enter);
         p.Hit(EditorKey.Save); Wait(p);
         if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }

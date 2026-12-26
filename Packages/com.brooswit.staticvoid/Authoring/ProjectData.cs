@@ -503,7 +503,8 @@ namespace StaticVoid.Authoring
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
             if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
-            if (r.Type.Once.Length > 0 && r.Node.Kind == JsonKind.Object && Records(r.Type).Any(o => o.File == r.File && !o.Is(r) && o.Node.Kind == JsonKind.Object && r.Type.Once.All(k => Reads(o.Node[k]).Intersect(Reads(r.Node[k])).Any())))
+            if (r.Type.OnceUnsaid != "") Alike(r, say);
+            else if (r.Type.Once.Length > 0 && r.Node.Kind == JsonKind.Object && Records(r.Type).Any(o => o.File == r.File && !o.Is(r) && o.Node.Kind == JsonKind.Object && r.Type.Once.All(k => Reads(o.Node[k]).Intersect(Reads(r.Node[k])).Any())))
                 say(new[] { r.Type.Once[0] }, r.Type.OnceSays);
             foreach (var x in r.Type.References)
                 foreach (var k in Follow(r.Node, x.At, 0, new string[0]))
@@ -516,6 +517,27 @@ namespace StaticVoid.Authoring
             return all;
         }
         // Of a list, any entry that both have is one too many.
+        // Of a kind the game has something of its own for wherever no record says it: one
+        // that is alike in all that it goes by then. As alikeInAll in project/save.cjs.
+        void Alike(ResourceRecord r, Action<string[], string> say)
+        {
+            var by = r.Type.Fields.First(f => f.Key == r.Type.OnceUnsaid);
+            var it = r.Type.Fields.First(f => f.Key == r.Type.Once[0]);
+            var root = files.First(f => f.Name == r.File).Json.Root;
+            var not = r.Type.OnceAmong.SelectMany(a => a.Value.Skip(root[a.Key] == null || root[a.Key].Kind != JsonKind.Array ? 0 : root[a.Key].Members.Count(m => m.Value.Kind == JsonKind.String && m.Value.Text != ""))).ToList();
+            Func<ResourceRecord, string> said = o => o.Node.Kind == JsonKind.Object && o.Node[it.Key] != null ? it.Options.FirstOrDefault(k => string.Equals(k, o.Node[it.Key].Text, StringComparison.OrdinalIgnoreCase)) : null;
+            var records = Records(r.Type).Where(o => o.File == r.File && said(o) != null).ToList();
+            Func<string, ResourceRecord> of = choice => records.LastOrDefault(o => o.Node[by.Key]?.Text == choice);
+            string mine = r.Node.Kind == JsonKind.Object ? r.Node[by.Key]?.Text : null;
+            if (mine == null || not.Contains(mine) || of(mine)?.Is(r) != true) return;
+            foreach (var choice in by.Options.Where(o => o != mine && !not.Contains(o)))
+            {
+                var other = of(choice);
+                if ((other == null ? it.Starts[choice] : said(other)) != said(r)) continue;
+                say(new[] { it.Key }, other != null ? r.Type.OnceSays : "\"" + by.Say(choice) + "\" has this key already. It is the engine's own for it, as long as it has none here.");
+            }
+        }
+
         static IEnumerable<string> Reads(JsonNode n) => n != null && n.Kind == JsonKind.Array ? n.Members.Select(m => Read(m.Value)) : new[] { Read(n) };
         // As the game reads it: a field that isn't there is nothing, which is 0 or empty.
         static string Read(JsonNode n) => n == null || !n.Holds && (n.Text == "" || n.Text == "false" && n.Kind == JsonKind.Bool || n.Kind == JsonKind.Null) ? ""

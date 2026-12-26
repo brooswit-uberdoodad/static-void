@@ -91,35 +91,40 @@ make its lists and forms from it, so a new kind takes an entry and no code. A fi
 that isn't described is to show by the kind of value it has. A few kinds are to
 have a picture as well (`view`), which will be code in the editor.
 
-A type is a `list` of records, a `map` of them by name, or one `record` with
-the `keys` that are its own. `at` is the path to it, where `*` is every
-entry. `refs` says where in a record there are keys of other records: for
-pickers, for what uses a record, and for references to nothing. Where something
-else may stand there as well, `other` lists it, and `none` is what to call it if
-that is nothing at all. `by` is for a reference that may also be to what a
-record has in one of those fields. `many` is for a list whose
-`key` is only what its records are listed by, so that several may have the
-same: they are told apart by where they stand and can be taken out. `spare` is
-for a kind that the game has something of its own in place of and nothing else
-goes by, so that any of its records can be taken out, the last one too. `once` is
-what no two of them may have the same of (`fields`), and what to say of it
-(`says`). Where such a field is a list, that goes for each entry of it. `min` and `max` are how many there can be in one place. A kind of file may have a
-`format`, the only one that its records can be saved in. It is `whole` if the
-game takes nothing of it for one record that is wrong: then a save checks every
-record in it, also those that nobody changed. Its `note` is what to know of all
-that is in it, on every form.
+A type is a `list` of records, a `map` of them by name, or one `record` with the
+`keys` that are its own. `at` is the path to it, where `*` is every entry.
+`refs` says where in a record there are keys of other records: for pickers, for
+what uses a record, and for references to nothing. Where something else may
+stand there as well, `other` lists it, and `none` is what to call it if that is
+nothing at all. `by` is for a reference that may also be to what a record has in
+one of those fields. `many` is for a list whose `key` is only what its records
+are listed by, so that several may have the same: they are told apart by where
+they stand and can be taken out. `spare` is for a kind that the game has
+something of its own in place of and nothing else goes by, so that any of its
+records can be taken out, the last one too. `once` is what no two of them may
+have the same of (`fields`), and what to say of it (`says`). Where such a field
+is a list, that goes for each entry of it. With `unsaid` the engine has
+something of its own for every choice of that field that no record is for, which
+is what a new one starts with (`start`), and those count too: a game's default
+keys are checked as a new player gets them. Of the choices in `among` only as
+many count as the file has in that list. `min` and `max` are how many there can
+be in one place. A kind of file may have a `format`, the only one that its
+records can be saved in. It is `whole` if the game takes nothing of it for one
+record that is wrong: then a save checks every record in it, also those that
+nobody changed. Its `note` is what to know of all that is in it, on every form.
 
 Of a field, `required` is that it has to be there and `filled` that its text
-can't be empty. `start` is what a
-new record has there at first, by what it has in another field of its own. `when` is for which records it is: there it is needed if it is
-`required`, and anywhere else it may not be. `min`, `max` and `above` are for
-numbers, `over` is another field that a number has to be more than, and `long` is
-for text of a few lines. `said` is what the editor calls an option or a value
-whose own name doesn't say enough. A `colour` is a number, unless it is
-`written` as `text`, such as `#a0c040`. An `asset` is the name of a file of the game's that isn't
-data, as Unity's `Resources.Load` has it. So far that is `sound`, and `openProject`
-lists those there are (`assets`), and those that nothing should name, with why
-(`unusable`): one that can't be played, or a name that several files have. [RESOURCES.md](RESOURCES.md) is where each stands.
+can't be empty. `start` is what a new record has there at first, by what it has
+in another field of its own. `when` is for which records it is: there it is
+needed if it is `required`, and anywhere else it may not be. `min`, `max` and
+`above` are for numbers, `over` is another field that a number has to be more
+than, and `long` is for text of a few lines. `said` is what the editor calls an
+option or a value whose own name doesn't say enough. A `colour` is a number,
+unless it is `written` as `text`, such as `#a0c040`. An `asset` is the name of a
+file of the game's that isn't data, as Unity's `Resources.Load` has it. So far
+that is `sound`, and `openProject` lists those there are (`assets`), and those
+that nothing should name, with why (`unusable`): one that can't be played, or a
+name that several files have. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.

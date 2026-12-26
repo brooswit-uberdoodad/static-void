@@ -52,6 +52,10 @@
         {"equipment-slot": "head", "field": "slot", "value": "ring", "says": "Another equipment slot has this too."},
         {"equipment-slot": "head", "field": "label", "value": 1, "says": "This must be text."},
         {"equipment-slot": "head", "field": "column", "value": -1, "says": "This must be 0 or more."},
+        {"equipment-slot": "head", "field": "column", "value": 5, "says": "This must be 4 or less."},
+        {"equipment-slot": "head", "field": "column", "value": 100000, "says": "This must be 4 or less."},
+        {"equipment-slot": "ring", "field": "row", "value": 5, "says": "This must be 4 or less."},
+        {"equipment-slot": "ring", "field": "row", "value": 100000, "says": "This must be 4 or less."},
         {"equipment-slot": "head", "field": "column", "value": 0.5, "says": "This must be a whole number."},
         {"equipment-slot": "head", "field": "column", "value": 0, "says": "Another equipment slot is in the same place. One is drawn over the other."},
         {"equipment-slot": "ring", "field": "row", "value": -1, "says": "This must be 0 or more."},
@@ -131,7 +135,7 @@
     },
     {
       "kind": "key-binding",
-      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}]},
+      "document": {"items": [{"id": "gold", "name": "Gold"}, {"id": "wood", "name": "Wood"}], "quickSlots": ["quick:0", "quick:1"]},
       "good": {
         "bag": {"action": "inventory", "key": "Tab"},
         "first": {"action": "quick1", "key": "Alpha1"}
@@ -143,7 +147,11 @@
         {"key-binding": "bag", "field": "key", "says": "This is needed."},
         {"key-binding": "bag", "field": "key", "value": "Mouse0", "says": "There is no key called \"Mouse0\"."},
         {"key-binding": "bag", "field": "key", "value": 9, "says": "This must be text."},
-        {"key-binding": "bag", "field": "key", "value": "Alpha1", "says": "Another action has the same key."}
+        {"key-binding": "bag", "field": "key", "value": "Alpha1", "says": "Another action has the same key."},
+        {"key-binding": "bag", "field": "key", "value": "X", "says": "\"Drop\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "first", "field": "key", "value": "E", "says": "\"Pick up\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "bag", "field": "key", "value": "Alpha2", "says": "\"Quick slot 2\" has this key already. It is the engine's own for it, as long as it has none here."},
+        {"key-binding": "first", "field": "action", "value": "grip", "at": "key", "says": "\"Quick slot 1\" has this key already. It is the engine's own for it, as long as it has none here."}
       ]
     },
     {

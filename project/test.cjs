@@ -561,6 +561,58 @@ test('one that was wrong before is only wrong for itself, and two in one place a
   assert.deepEqual(JSON.parse(readDocument(g.p, g.file)).nodes, [b])
 })
 
+test('no two actions of an inventory get one key, whoever gave it to them', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key, more) => ({action, key, ...more})
+  const own = name => `"${name}" has this key already. It is the engine's own for it, as long as it has none here.`, two = type.once.says
+  const four = ['quick:0', 'quick:1', 'quick:2', 'quick:3']
+  // From one list of keys to another, each with as many quick slots as it says.
+  const go = (old, next, slots = four, then = slots) => {
+    const {p, file} = shown(type, {items: [], quickSlots: slots}, old), was = readDocument(p, file), d = JSON.parse(was), before = print(p.root)
+    Object.assign(d, {keys: next, quickSlots: then})
+    const r = saveProject(p, [{file, was, text: JSON.stringify(d, null, 1) + '\n'}], {trust: rulesOf(p).hash})
+    assert.equal(r.ok, print(p.root) !== before)
+    return r.ok ? [] : r.problems.map(x => [x.key, x.path.join('/'), x.text])
+  }
+  // The first one, in a list that was empty.
+  assert.deepEqual(go([], [row('pickUp', 'X')]), [['pickUp', 'key', own('Drop')]])
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'G')]), [])
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'X')]), [['pickUp', 'key', two], ['drop', 'key', two]])
+  assert.deepEqual(go([], [row('pickUp', 'F')]), [])
+  // Two that trade theirs.
+  assert.deepEqual(go([], [row('pickUp', 'X'), row('drop', 'E')]), [])
+  // One that goes leaves the engine's own, which nobody else may have by then.
+  assert.deepEqual(go([row('pickUp', 'X'), row('drop', 'G')], [row('pickUp', 'X')]), [['pickUp', 'key', own('Drop')]])
+  assert.deepEqual(go([row('pickUp', 'X'), row('drop', 'G')], [row('drop', 'G')]), [])
+  // A quick slot counts once the game has it.
+  assert.deepEqual(go([], [row('grip', 'Alpha3')], four.slice(0, 2)), [])
+  assert.deepEqual(go([], [row('grip', 'Alpha3')]), [['grip', 'key', own('Quick slot 3')]])
+  assert.deepEqual(go([row('grip', 'Alpha3')], [row('grip', 'Alpha3')], four.slice(0, 2), four), [['grip', 'key', own('Quick slot 3')]])
+  assert.deepEqual(go([row('grip', 'F'), row('quick3', 'F')], [row('grip', 'F'), row('quick3', 'F')], four.slice(0, 2), four), [['grip', 'key', two], ['quick3', 'key', two]])
+  // What was wrong before is only wrong for itself.
+  const wrong = [row('pickUp', 'X'), row('grip', 'V')]
+  assert.deepEqual(go(wrong, [wrong[0], row('grip', 'B')]), [])
+  assert.deepEqual(go(wrong, [wrong[0], row('grip', 'X')]), [['pickUp', 'key', two], ['grip', 'key', two], ['grip', 'key', own('Drop')]])
+  assert.deepEqual(go(wrong, [row('pickUp', 'Q'), wrong[1]]), [['pickUp', 'key', own('Swap kit')]])
+  assert.deepEqual(go(wrong, [row('pickUp', 'E'), wrong[1]]), [])
+})
+
+test('there are as many places for equipment as its screen has room for', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../Packages/com.brooswit.staticvoid/Runtime/StaticVoidInventory.cs'), 'utf8')
+  const all = what => { const m = what.exec(source); assert(m, what); return m.slice(1).map(Number) }
+  const [cell, gap] = all(/const float Cell = (\d+), Gap = (\d+);/), [wide] = all(/BeginVertical\(GUILayout\.Width\((\d+)\)\);\s*Armour\(\);/)
+  const [high] = all(/var height = Mathf\.Min\((\d+), Screen\.height/), [less] = all(/area\.width - 24, area\.height - (\d+)\)\);/), [name] = all(/s\.row \* \(Cell \+ Gap \+ (\d+)\)/)
+  const {fields} = registry.types.find(t => t.id === 'equipment-slot'), most = key => fields.find(f => f.key === key).max + 1
+  // The backpack is right of it, and a line of text above.
+  assert.equal(most('column'), Math.floor(wide / (cell + gap)))
+  assert.equal(most('row'), Math.floor((high - less - 20) / (cell + gap + name)))
+  // One that is out there already is only wrong for itself.
+  const type = registry.types.find(t => t.id === 'equipment-slot'), far = {slot: 'cape', column: 100000, row: 100000}, head = {slot: 'head', column: 1, row: 0}
+  const {now} = shown(type, {items: []}, [far, head])
+  assert.equal(now([far, {...head, row: 4}]).problem, undefined)
+  const {now: next} = shown(type, {items: []}, [far, head])
+  assert.deepEqual(next([{...far, row: 0}, {...head, row: 100000, column: 100000}]).problems.map(p => [p.key, p.path[0], p.text]), [['cape', 'column'], ['head', 'column'], ['head', 'row']].map(x => [...x, 'This must be 4 or less.']))
+})
+
 test('a list of items can start empty or not at all, and gets there again', () => {
   const file = 'data/items.json', gold = {id: 'gold', name: 'Gold', color: '#e0b23c', length: 0.3, width: 0.2}, by = {file, by: 'tools/items.mjs'}
   // As Prototype Night has it: some of the items by hand and some by a script, all conditions by a script, no keys and nothing about areas.

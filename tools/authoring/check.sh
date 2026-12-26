@@ -31,12 +31,18 @@ $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/data.exe" tools/authoring/ProjectDataCheck.cs $authoring/*.cs & data=$!
 # What that runner says of the same cases as the save and the editor.
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/goals.exe" tools/authoring/{GoalCheck,AppStubs}.cs $authoring/*.cs "$out"/goals/*.cs & goals=$!
+# What the engine makes of a game's default keys, by its own lines.
+mkdir "$out/keys"
+python3 tools/authoring/keys.py project/resource-types.json Packages/com.brooswit.staticvoid/Runtime/StaticVoidInventory.cs > "$out/keys/keys.cs"
+python3 tools/authoring/older.py "$out/keys" Packages/com.brooswit.staticvoid/Runtime/QuickSlots.cs
+$mcs -nologo -langversion:7.2 -warnaserror -out:"$out/keys.exe" tools/authoring/KeysCheck.cs $authoring/*.cs "$out"/keys/*.cs & keys=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/window.exe" tools/authoring/EditorCheck.cs tools/authoring/EditorPage.cs $authoring/*.cs
 wait $data
 wait $goals
 wait $app
 wait $play
 wait $web
+wait $keys
 "$mono" --debug "$out/goals.exe" project/cases/{goal,goal-list}.json
 
 data() {
@@ -44,9 +50,14 @@ data() {
   "$mono" "$out/data.exe" "$1" "$2/game.json" "$2" project/cases/untouched.json project/cases/{tile,goal,goal-list,sounds,items}.json &&
   node tools/authoring/compare.cjs "$1" "$2"
 }
+items() {
+  node -e 'const {openProject} = require("./project/open.cjs"), path = require("path"); for (const g of process.argv.slice(1)) { const p = openProject(g); for (const d of p.documents) if (d.document === "items") console.log(path.join(p.root, d.file)) }' "$@"
+}
 pages=${PAGES:-$out/pages}
 mkdir -p "$pages"
-jobs=() n=0 failed=0
+mapfile -t itemFiles < <(items project/examples/pocket-yard "$@")
+"$mono" --debug "$out/keys.exe" project/resource-types.json "${itemFiles[@]}" > "$out/keys.txt" 2>&1 & keys=$!
+jobs=("$keys keys.txt") n=0 failed=0
 for game in project/examples/pocket-yard "$@"; do
   n=$((n + 1))
   mkdir "$out/$n"

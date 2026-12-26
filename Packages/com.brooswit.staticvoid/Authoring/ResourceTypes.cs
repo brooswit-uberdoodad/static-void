@@ -85,6 +85,11 @@ namespace StaticVoid.Authoring
         /// Of those, which fields no two should have alike, and why not.
         public string[] Once;
         public string OnceSays;
+        /// The field whose every choice the game has something of its own for, where
+        /// no record says it: those count as well, but of OnceAmong's only as many
+        /// as the file has in the list it is for.
+        public string OnceUnsaid;
+        public Dictionary<string, string[]> OnceAmong = new Dictionary<string, string[]>();
         /// Whether whoever saves the game can tell if a change to one is right
         /// (project/validate.cjs). The rest can only be looked at.
         public bool Saves;
@@ -92,11 +97,18 @@ namespace StaticVoid.Authoring
         public FieldType[] Fields;
         public Reference[] References;
 
-        internal static ResourceType Read(JsonNode n) => new ResourceType
+        internal static ResourceType Read(JsonNode n)
+        {
+            var type = Each(n);
+            if (n["once"]?["among"] != null) foreach (var m in n["once"]["among"].Members) type.OnceAmong[m.Key] = FieldType.Texts(m.Value);
+            return type;
+        }
+
+        static ResourceType Each(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
             Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
-            Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"),
+            Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"), OnceUnsaid = n["once"] == null ? "" : FieldType.Text(n["once"], "unsaid"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),
