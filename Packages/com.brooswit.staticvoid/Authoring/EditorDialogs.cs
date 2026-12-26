@@ -111,9 +111,17 @@ namespace StaticVoid.Authoring
         void PickRecord(FormRow row)
         {
             var all = Data.Choices(Record, row.Field, row.To);
+            if (row.Field.What != "")
+            {
+                // By what they have in common, once each.
+                var some = all.GroupBy(r => ProjectData.Calls(row.Field, r)).Where(g => g.Key != "").ToDictionary(g => g.Key, g => g.ToList());
+                PickFrom(row.Label, some.Keys.ToList(), o => o, o => some[o].Count == 1 ? NameOf(some[o][0]) : some[o].Count + " " + Plural(row.To.Label.ToLowerInvariant()), o => null,
+                    text => some.Keys.Where(o => o.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)));
+                return;
+            }
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
                 x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : row.Field.Say((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(r => !row.Field.Here || all.Contains(r))).ToList(),
+                text => row.Others.Where(o => (o == "" ? Empty(row) : row.Field.Say(o)).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(all.Select(r => r.Type).Distinct().SelectMany(t => Found(text, t)).Where(all.Contains)).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r) : (string)x) == row.Value.Text,
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
@@ -126,6 +134,14 @@ namespace StaticVoid.Authoring
             var all = Data.KeysLeft(row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).ToList();
             PickFrom(row.Label, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => false,
                 r => { var path = row.Path.Append(r.Key).ToArray(); if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); });
+        }
+
+        /// What a new record goes by, where its kind goes by others: the tile that a price is for.
+        void PickMade(ResourceType type)
+        {
+            var of = Data.TypeOf(type.KeyTo);
+            var all = Data.Unmade(type);
+            PickFrom(New(type), all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, of).Where(r => all.Any(a => a.Is(r))).ToList(), r => false, r => Make(type, r));
         }
 
         // ---- a colour

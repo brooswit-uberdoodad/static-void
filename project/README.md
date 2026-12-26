@@ -120,7 +120,9 @@ file may have a `format`, the only one that its records can be saved in. It is
 save checks every record in it, also those that nobody changed. Its `note` is
 what to know of all that is in it, on every form. The `name` of a
 `map` is what may stand there for a new record: its `label` and `help`, and
-`filled` or a `pattern` as a field has them.
+`filled` or a `pattern` as a field has them. The records of a map with `keyTo` go
+by the keys of that other kind, as the price of a block does by its tile. A new one
+is for one of those that has none yet, and with `keyHas` only for one with that field.
 
 Of a field, `required` is that it has to be there and `filled` that its text
 can't be empty. `start` is what a new record has there at first, by what it has
@@ -133,12 +135,16 @@ that hasn't. `not` is for other fields that this one can't be there with,
 also when it is `required` without them. `only` is for a yes or no that can
 only be a yes, or not be there. A `ref` holds the key of a record, or with `as`
 what the record has in that field: a structure is a part of another by its
-name. `here` is for one that can only be to a record beside it, as the stairs of
-a tileset are two of its own tiles, `or` has the other kinds that it can be to
+name. Where several records make up one thing by having the same there, as tiles do
+a group, `what` is what to call that, and it is picked by its name, once. `here` is for one that can only be to a record beside it, as the stairs of
+a tileset are two of its own tiles. `in` names the field of the same record that says in which
+one it has to be, as a plan's rooms are its `tileset`'s: only those are offered, and one of another
+tileset is refused. `or` has the other kinds that it can be to
 as well, and `free` is for one that may be any name in a game that has none of
 those at all. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,
-unless it is `written` as `text`, such as `#a0c040`. An `asset` is the name of a
+unless it is `written` as `text`, such as `#a0c040`, and a choice is a text unless it
+is `written` as a `number`: 2 is South in the file, by what is `said` of it. An `asset` is the name of a
 file of the game's that isn't data, as Unity's `Resources.Load` has it. So far
 that is `sound`, and `openProject` lists those there are (`assets`), and those
 that nothing should name, with why (`unusable`): one that can't be played, or a
@@ -146,7 +152,8 @@ name that several files have. `needs` is for other fields that have to be there
 too, and `given` for one (`key`) that the record this one is in has to have, with
 what to say where it doesn't (`says`). `first` is what a new one has at first, also
 of several parts (`{"wood": 1}`),
-`names` what the entries of a list are called where there are always as many, and
+`names` what the entries of a list are called by where they stand, as the floors of
+a building, and
 with `nothing` a `record` may be `null` as well.
 
 Records can be in others, with a `*` in their `at`: a tileset has its tiles. There
@@ -162,7 +169,7 @@ another field there. The `view` `drawing` paints them.
 
 What several kinds have alike is written once, in `parts` at the top of the file:
 a price, somebody's skills, a set of gear, a recipe. A `record` then gives the name of one as
-its `fields`, and a list as its `of`. [RESOURCES.md](RESOURCES.md) is where each stands.
+its `fields` or among them, and a list as its `of`. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.
@@ -171,7 +178,10 @@ of the world pack can't go unseen.
 
 `check.cjs` puts a game's tiles, world and rules through what the world server
 does with them when it starts, with the server's own code. An error it gives is
-the error the server would.
+the error the server would. Two things it looks for that the server says nothing
+of, or only once somebody plays: gear that can't be worn together, and a town's
+building that can't be laid out by its plan or would fall in. It lays each plan out
+as a town would, up to four times, and one that it can't in a minute is too large.
 
 **It runs the game's rules.** They are a program, and it can do anything that
 whoever runs the check can: read and write their files, use the network. It

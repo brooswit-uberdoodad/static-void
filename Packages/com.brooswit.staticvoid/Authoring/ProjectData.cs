@@ -162,8 +162,11 @@ namespace StaticVoid.Authoring
         /// The records of a kind that are in this one.
         public List<ResourceRecord> In(ResourceRecord home, ResourceType type) => Records(type).Where(r => r.Inside && r.File == home.File && r.HomePath.SequenceEqual(home.Path)).ToList();
         static bool Together(ResourceRecord a, ResourceRecord b) => a.File == b.File && a.HomePath.SequenceEqual(b.HomePath);
-        /// Those that a reference in a record can be to. here: only the ones beside it, or in it.
-        public IReadOnlyList<ResourceRecord> For(ResourceRecord r, ResourceType to, bool here) => !here ? Records(to) : Records(to).Where(o => Together(r, o)).ToList();
+        /// Whether a reference in a record can be to another by where that one is: beside it,
+        /// or in the record that another field of its own names, as a plan's rooms are its tileset's.
+        static bool Within(ResourceRecord r, FieldType f, ResourceRecord o) => (!f.Here || Together(r, o)) && (f.In == "" || o.Inside && o.HomePath.Last() == r.Node[f.In]?.Text);
+        /// Whether that other field names no record there is. That is wrong by itself, and says nothing of the rest.
+        bool Nowhere(ResourceRecord r, FieldType f) => f.In != "" && FieldAt(r.Type, new[] { f.In }) is FieldType home && !Records(TypeOf(home.To)).Any(o => o.Key == r.Node[f.In]?.Text);
         /// One more in a record that has a list of others. Gives the new one.
         public ResourceRecord AddIn(ResourceRecord home, string[] list, ResourceType type)
         {
@@ -295,7 +298,7 @@ namespace StaticVoid.Authoring
         {
             list = null;
             // "*" is the place of another record.
-            bool map = type.Shape == "map" && type.Name != null;
+            bool map = type.Shape == "map" && (type.Name != null || type.KeyTo != "");
             if (type.Shape != "list" && !map || type.Fields == null || type.At.Length == 0 || type.At.Contains("*")) return null;
             foreach (var f in files)
             {
@@ -309,7 +312,13 @@ namespace StaticVoid.Authoring
             return null;
         }
         /// Whether there can be a new record of a kind, also where there is none to copy.
-        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null) && type.Fields.All(Has) && WithOthers(type);
+        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.KeyTo == "" || Unmade(type).Count > 0) && (type.Many || type.Key == "" || Unused(type) != null) && type.Fields.All(Has) && WithOthers(type);
+        /// The records that a new one of this kind could go by: those that none does yet.
+        public List<ResourceRecord> Unmade(ResourceType type)
+        {
+            var taken = Taken(type);
+            return TypeOf(type.KeyTo) is ResourceType to ? Records(to).Where(r => r.Key != "" && !taken.Contains(r.Key) && (type.KeyHas == "" || r.Node[type.KeyHas] != null)).ToList() : new List<ResourceRecord>();
+        }
         // What only stands beside others: without those, the engine takes none.
         bool WithOthers(ResourceType type) => type.With == null || !(TypeOf(type.With) is ResourceType other) || Records(other).Count > 0;
         // A field that has to name one of something, of which there is none, couldn't be right.
@@ -318,8 +327,10 @@ namespace StaticVoid.Authoring
         string Unused(ResourceType type) => type.Fields.FirstOrDefault(f => f.Key == type.Key && f.Kind == "choice")?.Options.FirstOrDefault(o => !Taken(type).Contains(o)) ?? (type.Fields.Any(f => f.Key == type.Key && f.Kind == "choice") ? null : "");
         /// A new record with what it needs, at the end of the others. What it is
         /// to be is for whoever made it to say, and its problems say what is left of that.
-        public ResourceRecord New(ResourceType type)
+        /// of: what it goes by, for a kind that goes by other records.
+        public ResourceRecord New(ResourceType type, ResourceRecord of = null)
         {
+            if (type.KeyTo != "" && (of == null || !Unmade(type).Any(r => r.Is(of)))) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " for this.");
             var file = Place(type, out var list);
             string key = file == null || type.Many || type.Key == "" ? "" : Unused(type);
             if (file == null || key == null || !type.Fields.All(Has) || !WithOthers(type)) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
@@ -343,7 +354,7 @@ namespace StaticVoid.Authoring
             string raw = Form.Fresh(this, type.Fields, its);
             if (type.Shape == "map")
             {
-                key = Unlike(called.ToLowerInvariant().Replace(' ', '-'), Taken(type));
+                key = of != null ? of.Key : Unlike(called.ToLowerInvariant().Replace(' ', '-'), Taken(type));
                 var one = new ResourceRecord { Type = type, File = file.Name, Path = type.At.Append(key).ToArray(), Key = key };
                 Do(one, called, list == null ? Begin(file, type, "{" + JsonText.Quote(key) + ": " + raw + "}") : file.Json.Add(list, key, raw), null);
                 return done[done.Count - 1].Record = Again(one);
@@ -394,6 +405,7 @@ namespace StaticVoid.Authoring
         {
             Free(r, null);
             if (r.Type.Shape == "record") throw new InvalidOperationException("There is one of these.");
+            if (r.Type.KeyTo != "") throw new InvalidOperationException("There is one for each.");
             var strange = r.Type.Fields == null ? null : Untouched.First(new FieldType { Kind = "record", Fields = r.Type.Fields }, r.Node);
             if (strange != null) throw new InvalidOperationException("There can't be another like it: nothing can check its " + string.Join(" ", strange) + ".");
             var json = File(r).Json;
@@ -540,10 +552,10 @@ namespace StaticVoid.Authoring
         /// The kinds of record that a reference may be to.
         IEnumerable<ResourceType> Kinds(FieldType f) => f.Or.Prepend(f.To).Select(TypeOf).Where(t => t != null);
         /// The records that a field of this one may say the key of.
-        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(t => For(r, t, f.Here)).ToList();
+        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o)).ToList();
         /// Whether any name will do, as nothing here says which there are.
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
-        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && Unsaid(f) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && (!f.Here || Together(from, r)));
+        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && (Unsaid(f) || Nowhere(from, f)) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && Within(from, f, r));
         /// Whether something can go by this name.
         bool IsKey(FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || keys.Pattern != "" && Fits(key, keys.Pattern) || !Named(keys).Any() || Named(keys).Any(r => r.Key == key));
         IEnumerable<ResourceRecord> Named(FieldType keys) => TypeOf(keys.To) is ResourceType to ? Records(to) : new List<ResourceRecord>();
@@ -566,31 +578,31 @@ namespace StaticVoid.Authoring
             if (r.Key == "") return all;
             foreach (var type in Types)
                 foreach (var o in Records(type))
-                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == (k.by == "" ? r.Key : Said(r, k.by)) && (!k.here || Together(o, r))))) all.Add(o);
+                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == (k.by == "" ? r.Key : Said(r, k.by)) && (k.f == null || Within(o, k.f, r))))) all.Add(o);
             return all;
         }
-        IEnumerable<(string to, string key, string[] path, string by, bool here)> KeysIn(ResourceRecord r)
+        IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(ResourceRecord r)
         {
             foreach (var x in r.Type.References)
-                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path, "", false);
+                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path, "", null);
             if (r.Type.Fields != null)
                 foreach (var k in KeysIn(r.Node, r.Type.Fields, new string[0])) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path, string by, bool here)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
+        static IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
         {
             if (fields == null || node.Kind != JsonKind.Object) yield break;
             foreach (var f in fields)
                 if (node[f.Key] != null)
                     foreach (var k in KeysIn(node[f.Key], f, path.Append(f.Key).ToArray())) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path, string by, bool here)> KeysIn(JsonNode node, FieldType f, string[] path)
+        static IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(JsonNode node, FieldType f, string[] path)
         {
-            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) foreach (string to in f.Or.Prepend(f.To)) yield return (to, node.Text, path, f.As, f.Here); }
+            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) foreach (string to in f.Or.Prepend(f.To)) yield return (to, node.Text, path, f.As, f); }
             else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
             else if ((f.Kind == "list" || f.Kind == "signs") && f.Of != null)
                 foreach (var e in Entries(node))
                 {
-                    if (f.Keys != null) yield return (f.Keys.To, e.step, path.Append(e.step).ToArray(), "", false);
+                    if (f.Keys != null) yield return (f.Keys.To, e.step, path.Append(e.step).ToArray(), "", null);
                     foreach (var k in KeysIn(e.node, f.Of, path.Append(e.step).ToArray())) yield return k;
                 }
         }
@@ -742,7 +754,7 @@ namespace StaticVoid.Authoring
                 }
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
             }
-            else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
+            else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + (f.What != "" ? f.What : string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ')) + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + (f.In == "" ? "" : " in " + r.Node[f.In]?.Text) + ".");
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }
             else if (f.Kind == "list" || f.Kind == "records")
@@ -802,8 +814,8 @@ namespace StaticVoid.Authoring
                     if (f.Step != null && n % f.Step != 0) return "This must be in steps of " + Said(f.Step) + ".";
                     return f.Kind == "int" && f.Max == null && Math.Abs(n) > int.MaxValue ? "This number is too big." : null;
                 case "choice":
-                    if (value.Kind == JsonKind.String && f.Options.Contains(value.Text)) return null;
-                    return f.Options.Length <= AllSaid ? "This must be " + string.Join(", ", f.Options) + "." : value.Kind == JsonKind.String ? "There is no " + f.Label.ToLowerInvariant() + " called \"" + value.Text + "\"." : "This must be text.";
+                    if (value.Kind == (f.AsNumber ? JsonKind.Number : JsonKind.String) && f.Options.Contains(value.Text)) return null;
+                    return f.Options.Length <= AllSaid ? "This must be " + string.Join(", ", f.AsNumber ? f.Options.Select(f.Say) : f.Options) + "." : value.Kind == JsonKind.String ? "There is no " + f.Label.ToLowerInvariant() + " called \"" + value.Text + "\"." : "This must be text.";
                 case "text":
                 case "asset": return value.Kind != JsonKind.String ? "This must be text." : f.Filled && value.Text == "" ? "This can't be empty." : f.Pattern != "" && !Fits(value.Text, f.Pattern) ? f.Says : null;
                 case "bool": return value.Kind != JsonKind.Bool ? "This must be yes or no." : f.Only && value.Text != "true" ? "This is yes, or taken out." : null;

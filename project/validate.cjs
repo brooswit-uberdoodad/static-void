@@ -34,8 +34,8 @@ function wrongIn(f, value) {
       if (f.step !== undefined && value % f.step !== 0) return `This must be in steps of ${f.step}.`
       return f.kind === 'int' && f.max === undefined && Math.abs(value) > 0x7fffffff ? 'This number is too big.' : undefined
     case 'choice':
-      if (f.options.includes(value)) return undefined
-      return f.options.length <= few ? `This must be ${f.options.join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
+      if (f.written === 'number' ? typeof value === 'number' && f.options.includes(String(value)) : f.options.includes(value)) return undefined
+      return f.options.length <= few ? `This must be ${f.options.map(o => f.written === 'number' ? f.said?.[o] ?? o : o).join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
     case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : f.pattern && !new RegExp(f.pattern).test(value) ? f.says : undefined
     case 'bool': return typeof value !== 'boolean' ? 'This must be yes or no.' : f.only && !value ? 'This is yes, or taken out.' : undefined
     case 'list': case 'records': return Array.isArray(value) ? undefined : 'This must be a list.'
@@ -52,7 +52,8 @@ function wrongIn(f, value) {
  * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}.
  * home: the record that this one is in, or itself: what is drawn has the size and
  * the signs that home says (drawn), and some fields are only for some homes
- * (given). place: whose records those in this one or beside it are (here). */
+ * (given). place: whose records those in this one or beside it are (here). A reference with
+ * in is only to what is in the record that this one's field of that name has. */
 function described(type, record, known, home = record, place) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
@@ -84,7 +85,10 @@ function described(type, record, known, home = record, place) {
       }
       if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
     }
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, f.here && place))) say(path, value === '' ? "This can't be empty." : `There is no ${[f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}.`)
+    // Only what is in the record that another field names, if there is one of that name: without it, that field is what is wrong.
+    const whose = f.in && type.fields.find(o => o.key === f.in), within = whose && JSON.stringify([record[f.in]])
+    if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place)))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
@@ -170,6 +174,12 @@ const validators = {
   // go by the structure and all the other buildings, so those are the server's to say.
   'town-building': described,
   deposit: described,
+  // mason.ts checkStructure and towns.ts checkTowns refuse a plan or a price that
+  // makes no sense, and every save asks them. That a plan can be laid out at all, and
+  // stands once it is built, the server finds out only when a town builds it: that is
+  // for the check of the whole game to say (check.cjs).
+  'town-structure': described,
+  'town-block': described,
   // The server refuses tilesets that it can't build with (building.ts
   // checkTileset, wfc.ts, and tower.ts for the towers that structures make of
   // them), and every save asks it. It would take a sign in a drawing that

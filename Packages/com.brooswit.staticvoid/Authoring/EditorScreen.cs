@@ -160,7 +160,7 @@ namespace StaticVoid.Authoring
         /// What to call a record in a list or a button.
         public string NameOf(ResourceRecord r) =>
             r.Title != "" ? r.Name : named.TryGetValue(r.Type.Id + "|" + r.Key, out var n) ? n + " (" + r.Key + ")"
-            : r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key) is FieldType own && own.Said.Count > 0 && r.Key != "" ? own.Say(r.Key) : r.Name;
+            : r.Type.Fields?.FirstOrDefault(f => f.Key == r.Type.Key) is FieldType own && own.Said.Count > 0 && r.Key != "" ? own.Say(r.Key) : OfOther(r) is ResourceRecord other && other.Title != "" ? NameOf(other) : r.Name;
         bool IsChanged(ResourceRecord r) => changed.Contains(Where(r));
         static string Where(ResourceRecord r) => r.File + "|" + r.Type.Id + "|" + string.Join("/", r.Path);
 
@@ -301,7 +301,8 @@ namespace StaticVoid.Authoring
             if (Record != null && Data.Records(t).Count == 0) { visited.Add(Record); Record = null; }
         }
         static string New(ResourceType t) => "New " + t.Label.ToLowerInvariant();
-        void Make(ResourceType t) { C.Leave(); ResourceRecord to = null; if (Try(() => to = Data.New(t))) Go(to); }
+        void Make(ResourceType t) { C.Leave(); if (t.KeyTo != "") PickMade(t); else Make(t, null); }
+        void Make(ResourceType t, ResourceRecord of) { ResourceRecord to = null; if (Try(() => to = Data.New(t, of))) Go(to); }
 
         void Kinds(Box pane)
         {
@@ -358,7 +359,7 @@ namespace StaticVoid.Authoring
                 var row = new Box(rest.X, y + i * high, rest.W - 1, high);
                 if (C.Item("record " + r.File + "/" + string.Join("/", r.Path), row, i == at)) { string was = words; Go(r); words = was; }
                 var inner = row.In(12, 3);
-                if (Swatch(r, out int rgb)) { var sw = inner.Left(16, out inner); inner = new Box(inner.X + 8, inner.Y, inner.W - 8, inner.H); sw = new Box(sw.X, sw.Y + 8, 16, 16); C.S.Fill(sw, rgb); C.Frame(sw, Look.Line); }
+                if (Swatch(OfOther(r) ?? r, out int rgb)) { var sw = inner.Left(16, out inner); inner = new Box(inner.X + 8, inner.Y, inner.W - 8, inner.H); sw = new Box(sw.X, sw.Y + 8, 16, 16); C.S.Fill(sw, rgb); C.Frame(sw, Look.Line); }
                 if (IsChanged(r)) { var dot = inner.Cut(10, out inner); C.S.Fill(new Box(dot.X + 2, dot.Y + dot.H / 2 - 3, 6, 6), Look.Note); }
                 string under = Under(r);
                 if (under == "") C.Line(inner, NameOf(r));
@@ -403,20 +404,18 @@ namespace StaticVoid.Authoring
             float y = C.BeginScroll("side", pane, side) + 12;
             float x = pane.X + 14, w = pane.W - 30;
             y = View(Record.Type.View, Record, new string[0], "", x, y, w);
+            if (OfOther(Record) is ResourceRecord other)
+            {
+                y = View(other.Type.View, other, new string[0], "", x, y, w);
+                y = Link("other", "What it is for", other, x, y, w);
+            }
+            if (Record == null) { C.EndScroll("side", pane, side, y); return; }
             foreach (var f in Record.Type.Fields ?? new FieldType[0])
                 if (Record != null && f.View != "" && Record.Node.Kind == JsonKind.Object && Record.Node[f.Key] != null) y = View(f.View, Record, new[] { f.Key }, f.Label == "" ? Form.Spoken(f.Key) : f.Label, x, y, w);
             if (Record == null) { C.EndScroll("side", pane, side, y); return; }
             if (Data.HomeOf(Record) is ResourceRecord home)
-            {
-                C.Line(new Box(x, y, w, 24), "Part of", Look.Small, Look.Dim, Align.Left, true);
-                var row = new Box(x - 6, y + 26, w + 6, 24);
-                y += 60;
-                if (C.Shows(row))
-                {
-                    if (C.Item("home", row, false)) Go(home);
-                    C.Line(row.In(6, 0), home.Type.Label + ": " + NameOf(home), Look.Text, Look.Accent);
-                }
-            }
+                y = Link("home", "Part of", home, x, y, w);
+            if (usedBy.Count == 0 && Record.Type.KeyTo != "") { C.EndScroll("side", pane, side, y); return; }
             C.Line(new Box(x, y, w, 24), usedBy.Count == 0 ? "Nothing in the data uses it" : "Used by " + usedBy.Count, Look.Small, Look.Dim, Align.Left, true);
             y += 26;
             foreach (var r in usedBy.Take(60).ToList())
@@ -429,6 +428,20 @@ namespace StaticVoid.Authoring
             }
             if (usedBy.Count > 60) { C.Line(new Box(x, y, w, 24), "and " + (usedBy.Count - 60) + " more", Look.Small, Look.Dim); y += 24; }
             C.EndScroll("side", pane, side, y + 12);
+        }
+        /// The record that another goes by the key of, if its kind does.
+        ResourceRecord OfOther(ResourceRecord r) => r.Type.KeyTo == "" ? null : Data.Find(r.Type.KeyTo, r.Key);
+        float Link(string id, string title, ResourceRecord to, float x, float y, float w)
+        {
+            C.Line(new Box(x, y, w, 24), title, Look.Small, Look.Dim, Align.Left, true);
+            var row = new Box(x - 6, y + 26, w + 6, 24);
+            if (C.Shows(row))
+            {
+                string name = NameOf(to);
+                if (C.Item(id, row, false)) Go(to);
+                C.Line(row.In(6, 0), to.Type.Label + ": " + name, Look.Text, Look.Accent);
+            }
+            return y + 60;
         }
         float View(string name, ResourceRecord r, string[] path, string title, float x, float y, float w)
         {
