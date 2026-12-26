@@ -68,7 +68,7 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, nearby, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, terrainPaintOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, leftOfOrder, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallOf, hallWork, isPlot, leftOfOrder, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingHall, seekingLaid, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
@@ -1684,16 +1684,23 @@ export function townsfolk(h: Hooks) {
   function firstDay(t: Turn, town: Town, here: TownHere): boolean {
     const {ctx, roomId, seed} = t, works = worksIn(t, town);
     if (t.opened) return true;
-    const stand = (o: LotRow) => {
-      layDown(ctx, town, hallAt(o.n), o.name, raiseLot(roomId, seed, here, o), true, isPlot(o) ? structureAt(o) : undefined);
+    /** False if there is no way to build on it: it stays as it is, and is no work. */
+    const stand = (o: LotRow): boolean => {
+      const raised = raiseLot(roomId, seed, here, o);
+      if (!raised) return false;
+      layDown(ctx, town, hallAt(o.n), o.name, raised, true, isPlot(o) ? structureAt(o) : undefined);
       t.opened = true;
       frames.delete(town.key);
       t.works.delete(town.key);
+      return true;
     };
     if (!hallOf(here)) {
       rooms.delete(town.key); fulls.delete(town.key); // of a room that was there before
-      const hall = hallFor(roomId, seed, here);
-      if (!hall) return true; // no ground for it anywhere: there will be no such town
+      let look = founding.get(town.key);
+      if (look?.seed !== seed) founding.set(town.key, look = {seed, seeking: seekingHall(roomId, seed, here)});
+      const found = some(look!.seeking, FOUNDING), hall = found?.value;
+      if (found) founding.delete(town.key);
+      if (!hall) return true; // still looking, or there is no place for it anywhere: then there will be no such town
       ctx.db.lot.insert({key: town.key + '/' + hallAt(hall.n), roomId, town: town.key, ...hall});
       stand(hall);
       return true;
@@ -1710,9 +1717,16 @@ export function townsfolk(h: Hooks) {
         return true;
       }
     }
-    for (const o of here.outposts!) if (o.name !== RING && !works.some(w => w.index === hallAt(o.n))) { stand(o as LotRow); if (!isStreet(o.name)) return true; }
+    let empty = 0; // lots nothing can go up on: it has none of what it begins with there
+    for (const o of here.outposts!) if (o.name !== RING && !works.some(w => w.index === hallAt(o.n))) {
+      const can = layable(t, town, here, o as LotRow);
+      if (can === undefined) return true;
+      if (!can || !stand(o as LotRow)) { if (isPlot(o)) empty++; continue; }
+      if (!isStreet(o.name)) return true;
+    }
     if (t.opened) return true;
-    if (planOf(town, here).begun >= towns!.start.built || ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none') return t.opened;
+    const {begun, all} = planOf(town, here), {built} = towns!.start;
+    if (begun >= (empty ? Math.min(all, built + 2 * empty) : built) || ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none') return t.opened;
     grow(t, town, here, works, n => has(works, n), true, () => true);
     return true;
   }
@@ -1874,6 +1888,19 @@ export function townsfolk(h: Hooks) {
   const rooms = new Map<string, {seeking: Seeking<LotRow[][]>, kept?: LotRow[][]}>();
   /** What there was no room left for inside its wall, by town. Only in here too, as what it saves is another long look. */
   const fulls = new Map<string, Set<string>>();
+  /** Of each town on its first day on land left as it is, where its hall goes. */
+  const founding = new Map<string, {seed: number, seeking: Seeking<LotRow | undefined>}>();
+  /** The layouts of lots that were kept before, but aren't known (any more) in here. */
+  const laying = new Map<string, Seeking<boolean>>();
+  /** Whether a lot can be built on, a layout tried a turn. undefined: not known yet. */
+  function layable(t: Turn, town: Town, here: TownHere, o: LotRow): boolean | undefined {
+    const key = [town.key, t.seed, o.n, o.name, o.x, o.z].join(), seeking = laying.get(key) ?? seekingLaid(t.seed, here, o), known = some(seeking, FOUNDING);
+    laying.delete(key);
+    if (known) return known.value;
+    if (laying.size >= 64) laying.delete(laying.keys().next().value!);
+    laying.set(key, seeking);
+    return undefined;
+  }
   /** Of each town on its first day on land left as it is, the line its wall is to have. */
   const lines = new Map<string, {seeking: Seeking<LotRow[]>, done: boolean}>();
   /** What has been begun outside their walls so near a place, by whichever town, and all that the one there has begun. */
@@ -1938,8 +1965,10 @@ export function townsfolk(h: Hooks) {
         const raised = roadOn(roomId, seed, here, o), price = plus({}, towns!.land?.road ?? {}, new Set(raised?.cubes.map(c => c.x + ',' + c.z)).size);
         return pays(price) && clear(raised?.cubes ?? [], true) ? begin(roadAt(o.n), 'road', raised, price) : town;
       }
-      const raised = raiseLot(roomId, seed, here, o as LotRow), piece = pieceOf(o);
-      if (!raised) continue;
+      const can = layable(t, town, here, o as LotRow);
+      if (can === undefined) return town;
+      const raised = can ? raiseLot(roomId, seed, here, o as LotRow) : undefined, piece = pieceOf(o);
+      if (!raised) continue; // kept before anybody asked whether it can go up there
       const road = new Set(piece && rowsOf(piece).flat().map(c => c.x + ',' + c.z)), physical = raised.cubes.filter(c=>!terrainPaintOf(c.id)), on = physical.filter(c => road.has(c.x + ',' + c.z)), off = physical.filter(c => !on.includes(c));
       const price = piece ? plus({}, towns!.land?.road ?? {}, new Set(raised.cubes.map(c => c.x + ',' + c.z)).size) : plot(o.name, structureAt(o));
       return pays(price) && clear(on, true) && clear(off) ? begin(hallAt(o.n), o.name, raised, price, !piece&&o.name!==RING?structureAt(o):undefined) : town;

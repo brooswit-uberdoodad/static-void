@@ -16,12 +16,12 @@ export function some<T>(of: Seeking<T>, much: number): {value: T} | undefined {
   }
   return undefined;
 }
-/** Given up once it has done so much. */
-export function* atMost<T>(of: Seeking<T>, much: number): Seeking<T | undefined> {
-  while (much > 0) {
+/** Given up once it has done so much. paced: what is done in steps that are deliberately paced counts by itself, up to this much; without it, along with the rest. */
+export function* atMost<T>(of: Seeking<T>, much: number, paced?: number): Seeking<T | undefined> {
+  while (much > 0 && (paced === undefined || paced > 0)) {
     const step = of.next();
     if (step.done) return step.value;
-    much -= Math.abs(step.value);
+    if (step.value < 0 && paced !== undefined) paced += step.value; else much -= Math.abs(step.value);
     yield step.value;
   }
   return undefined;

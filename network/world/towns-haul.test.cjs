@@ -204,7 +204,9 @@ const custodians = p => { for (const t of p.towns.towns) { t.units.push({creatur
 // ---- 6. A hall on land left as it is ----
 {
   const wild = homes({gather: true, coast: true, natural: true, outposts: true, grows: true, grades: true, fences: true, storing: true, ruled: metals, change: p => { quiet(p); custodians(p) }})
-  const v = wild.open('alpha'), took = []; assert.ok(v.natural); v.run(1)
+  const v = wild.open('alpha'), took = []; assert.ok(v.natural)
+  // The layout of a hall is tried once a turn, so the second town may begin a little over a second in.
+  v.until('both towns begin', 10, () => v.sites.every(s => v.people(s.name).length))
   for (const {name: m} of v.sites) {
     const [hall] = v.works(m, 'hall'), town = 'alpha/' + m, plan = v.db.townPlan.key.find(hall.key), all = unpackBlocks(plan.blocks), rooms = JSON.parse(plan.spots), door = rooms.find(s => s.name === 'door'), to = rooms.find(s => s.name === 'stores')
     assert.ok(hall.index && hall.finished && !v.db.townWork.key.find(town + '/0'), 'a building with a number of its own'); assert.ok(to && to.y >= 2, 'and its floor up on its footing')

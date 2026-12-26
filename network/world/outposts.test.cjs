@@ -29,8 +29,8 @@ const ground = (shut = () => false, posts = []) => {
   return {open, free: clear, buildable: () => true}
 }
 /** One site, held to everything that must be so of any. */
-function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, room = false, acceptRoom, r = rules, faction = 'ember'} = {}) {
-  const s = nextOutpost(r, seed, faction, posts, wants, land, press,room,acceptRoom)
+function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, room = false, acceptRoom, accepts, r = rules, faction = 'ember'} = {}) {
+  const s = nextOutpost(r, seed, faction, posts, wants, land, press,room,acceptRoom,accepts)
   if (!s) return s
   const half = r.plot / 2, own = posts.filter(p => p.faction === faction && p.stands)
   assert(allowed(r, faction, posts, s))
@@ -85,6 +85,12 @@ assert(witnessed&&witnessed.why==='room'&&probed===2,'reject an unusable candida
 assert.notDeepEqual([witnessed.x,witnessed.z,witnessed.front],[growth.x,growth.z,growth.front]);
 const only=ground(undefined,[ember,tide]);
 only.buildable=(x,z,r,side)=>x===growth.x&&z===growth.z&&side===growth.front;
+// A place it can't stand at is no place, whatever it is for.
+for(const [wants,o] of [[[want('gold',[mine])],{}],[[],{press:[tide]}],[[],{room:true}]]) {
+  const first=pick([ember,tide],wants,o), next=pick([ember,tide],wants,{...o,accepts:function*(site){yield 1;return site.x!==first.x||site.z!==first.z;}});
+  assert.ok(next&&(next.x!==first.x||next.z!==first.z)&&next.why===first.why,'the next best instead');
+}
+assert.equal(pick([ember,tide],[],{room:true,land:only,accepts:function*(){yield 1;return false;}}),undefined,'and none if there is no other');
 const unwitnessed=pick([ember,tide],[],{room:true,land:only,acceptRoom:function*(){yield 1;return false;}});
 assert.equal(unwitnessed,undefined,'never accept room without a witness');
 
