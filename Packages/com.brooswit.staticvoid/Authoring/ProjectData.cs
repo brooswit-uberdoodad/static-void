@@ -97,6 +97,13 @@ namespace StaticVoid.Authoring
                     });
         }
 
+        /// The same game as it was when its files were last saved.
+        ProjectData(ProjectData now)
+        {
+            Name = now.Name; manifest = now.manifest; authored = now.authored; assets = now.assets; unusable = now.unusable; documents = now.documents; generated = now.generated; Types = now.Types;
+            foreach (var f in now.files) files.Add(f.Json.Text == f.Saved ? f : new OpenFile { Name = f.Name, Document = f.Document, Json = new JsonText(f.Saved), Saved = f.Saved });
+        }
+
         public string TextOf(string file) => files.Find(f => f.Name == file)?.Json.Text;
         /// What data says for a file may be in other letters: Unity finds Feet/tap as feet/TAP too.
         public static bool Alike(string one, string other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
@@ -170,10 +177,12 @@ namespace StaticVoid.Authoring
         /// One more in a record that has a list of others. Gives the new one.
         public ResourceRecord AddIn(ResourceRecord home, string[] list, ResourceType type)
         {
+            var none = type.Fields.FirstOrDefault(f => f.Required && f.Fits != "" && f.Here && !Records(TypeOf(f.To)).Any(r => r.HomePath.SequenceEqual(home.Path) && Fits(f, r)));
+            if (none != null) throw new InvalidOperationException(none.Label + ": " + none.Fits + " There is none here yet.");
             var taken = new HashSet<string>(In(home, type).Select(r => r.Key));
             string key = Unlike("new-" + type.Label.ToLowerInvariant().Replace(' ', '-'), taken);
             int at = home.Node.At(list).Members.Count;
-            AddTo(home, list, Form.Fresh(this, type.Fields, new Dictionary<string, string> { [type.Key] = JsonText.Quote(key) }));
+            AddTo(home, list, Form.Fresh(this, type.Fields, new Dictionary<string, string> { [type.Key] = JsonText.Quote(key) }, home));
             return done[done.Count - 1].Record = Records(type).First(r => r.File == home.File && r.Path.SequenceEqual(home.Path.Concat(list).Append(at.ToString(CultureInfo.InvariantCulture))));
         }
         /// How many of the drawings that go by a record's signs have this one in them.
@@ -322,7 +331,7 @@ namespace StaticVoid.Authoring
         // What only stands beside others: without those, the engine takes none.
         bool WithOthers(ResourceType type) => type.With == null || !(TypeOf(type.With) is ResourceType other) || Records(other).Count > 0;
         // A field that has to name one of something, of which there is none, couldn't be right.
-        bool Has(FieldType f) => !f.Required || f.WhenKey != null || f.Kind != "ref" || f.Other.Length > 0 || !(TypeOf(f.To) is ResourceType to) || Records(to).Count > 0;
+        bool Has(FieldType f) => !f.Required || f.WhenKey != null || f.Kind != "ref" || f.Other.Length > 0 || !(TypeOf(f.To) is ResourceType to) || Records(to).Any(r => Fits(f, r));
         /// The choice that no record of a kind has, or null. Of a key that isn't one of a few: "".
         string Unused(ResourceType type) => type.Fields.FirstOrDefault(f => f.Key == type.Key && f.Kind == "choice")?.Options.FirstOrDefault(o => !Taken(type).Contains(o)) ?? (type.Fields.Any(f => f.Key == type.Key && f.Kind == "choice") ? null : "");
         /// A new record with what it needs, at the end of the others. What it is
@@ -552,57 +561,68 @@ namespace StaticVoid.Authoring
         /// The kinds of record that a reference may be to.
         IEnumerable<ResourceType> Kinds(FieldType f) => f.Or.Prepend(f.To).Select(TypeOf).Where(t => t != null);
         /// The records that a field of this one may say the key of.
-        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o)).ToList();
+        public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o) && Fits(f, o)).ToList();
+        internal static bool Fits(FieldType f, ResourceRecord to) => f.Where.All(w => w.Value.Contains(Said(to, w.Key) ?? ""));
         /// Whether any name will do, as nothing here says which there are.
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
-        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && (Unsaid(f) || Nowhere(from, f)) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && Within(from, f, r));
+        bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && (Unsaid(f) || Nowhere(from, f)) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r).Contains(key) || f.By.Any(by => Said(r, by) == key)) && Within(from, f, r));
         /// Whether something can go by this name.
-        bool IsKey(FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || keys.Pattern != "" && Fits(key, keys.Pattern) || !Named(keys).Any() || Named(keys).Any(r => r.Key == key));
+        bool IsKey(ResourceRecord from, FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || keys.Pattern != "" && Fits(key, keys.Pattern) || !Named(keys).Any() || Names(from, keys).Contains(key));
         IEnumerable<ResourceRecord> Named(FieldType keys) => TypeOf(keys.To) is ResourceType to ? Records(to) : new List<ResourceRecord>();
+        IEnumerable<string> Names(ResourceRecord from, FieldType keys) => Named(keys).Where(r => from == null || Within(from, keys, r)).SelectMany(r => Calls(keys, r));
         /// What something could go by that isn't there yet, and what to call it.
-        internal IEnumerable<string> KeysLeft(FieldType keys, JsonNode value) => keys.Options.Concat(Named(keys).Select(r => r.Key)).Distinct().Where(k => k != "" && value?[k] == null);
+        internal IEnumerable<string> KeysLeft(ResourceRecord from, FieldType keys, JsonNode value) => keys.Options.Concat(Names(from, keys)).Distinct().Where(k => k != "" && value?[k] == null);
         /// Two places may well say the same, two rings for one: then each goes by its key too.
         internal string Called(FieldType keys, string key)
         {
             if (keys.Said.ContainsKey(key)) return keys.Say(key);
+            if (keys.As != "") return key;
             var one = Named(keys).FirstOrDefault(r => r.Key == key);
             if (one == null || one.Title == "") return key;
             return Named(keys).Any(r => r != one && r.Title == one.Title) ? one.Title + " (" + key + ")" : one.Title;
         }
-        /// What a field says for a record that it refers to.
-        internal static string Calls(FieldType f, ResourceRecord r) => f.As == "" ? r.Key : Said(r, f.As) ?? "";
-        /// Records that hold this one's key where a key of its kind belongs.
+        /// What a field may say for a record that it refers to: its key, or what the
+        /// record has in some field, which may be a list, or several words in one.
+        internal static List<string> Calls(FieldType f, ResourceRecord r)
+        {
+            if (f.As == "") return new List<string> { r.Key };
+            var has = r.Node.Kind == JsonKind.Object ? r.Node[f.As] : null;
+            var all = has == null ? new List<string>() : has.Kind == JsonKind.Array ? has.Members.Where(m => !m.Value.Holds).Select(m => m.Value.Text).ToList() : has.Holds ? new List<string>() : new List<string> { has.Text };
+            return f.Split == "" ? all : all.SelectMany(s => s.Split(new[] { f.Split }, StringSplitOptions.None)).Distinct().ToList();
+        }
+        /// Records that hold this one's key where a key of its kind belongs, or
+        /// a word that no other than this one has.
         public List<ResourceRecord> UsedBy(ResourceRecord r)
         {
             var all = new List<ResourceRecord>();
             if (r.Key == "") return all;
             foreach (var type in Types)
                 foreach (var o in Records(type))
-                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && k.key == (k.by == "" ? r.Key : Said(r, k.by)) && (k.f == null || Within(o, k.f, r))))) all.Add(o);
+                    if (!o.Is(r) && (type.KeyTo == r.Type.Id && o.Key == r.Key || KeysIn(o).Any(k => k.to == r.Type.Id && (k.f == null ? k.key == r.Key : Calls(k.f, r).Contains(k.key) && Within(o, k.f, r) && (k.f.What == "" || !Choices(o, k.f, r.Type).Any(x => !x.Is(r) && Calls(k.f, x).Contains(k.key))))))) all.Add(o);
             return all;
         }
-        IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(ResourceRecord r)
+        IEnumerable<(string to, string key, string[] path, FieldType f)> KeysIn(ResourceRecord r)
         {
             foreach (var x in r.Type.References)
-                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path, "", null);
+                foreach (var k in Follow(r.Node, x.At, 0, new string[0])) if (!x.Other.Contains(k.key)) yield return (x.To, k.key, k.path, null);
             if (r.Type.Fields != null)
                 foreach (var k in KeysIn(r.Node, r.Type.Fields, new string[0])) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
+        static IEnumerable<(string to, string key, string[] path, FieldType f)> KeysIn(JsonNode node, FieldType[] fields, string[] path)
         {
             if (fields == null || node.Kind != JsonKind.Object) yield break;
             foreach (var f in fields)
                 if (node[f.Key] != null)
                     foreach (var k in KeysIn(node[f.Key], f, path.Append(f.Key).ToArray())) yield return k;
         }
-        static IEnumerable<(string to, string key, string[] path, string by, FieldType f)> KeysIn(JsonNode node, FieldType f, string[] path)
+        static IEnumerable<(string to, string key, string[] path, FieldType f)> KeysIn(JsonNode node, FieldType f, string[] path)
         {
-            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) foreach (string to in f.Or.Prepend(f.To)) yield return (to, node.Text, path, f.As, f); }
+            if (f.Kind == "ref") { if (!node.Holds && !f.Other.Contains(node.Text)) foreach (string to in f.Or.Prepend(f.To)) yield return (to, node.Text, path, f); }
             else if (f.Kind == "record") { foreach (var k in KeysIn(node, f.Fields, path)) yield return k; }
             else if ((f.Kind == "list" || f.Kind == "signs") && f.Of != null)
                 foreach (var e in Entries(node))
                 {
-                    if (f.Keys != null) yield return (f.Keys.To, e.step, path.Append(e.step).ToArray(), "", null);
+                    if (f.Keys != null) yield return (f.Keys.To, e.step, path.Append(e.step).ToArray(), f.Keys.As == "" ? null : f.Keys);
                     foreach (var k in KeysIn(e.node, f.Of, path.Append(e.step).ToArray())) yield return k;
                 }
         }
@@ -748,13 +768,14 @@ namespace StaticVoid.Authoring
                 foreach (var e in Entries(value))
                 {
                     var one = at.Append(e.step).ToArray();
-                    if (f.Keys != null) { if (!IsKey(f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + f.Keys.To.Replace('-', ' ') + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
+                    if (f.Keys != null) { if (!IsKey(r, f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + (f.Keys.What != "" ? f.Keys.What : f.Keys.To.Replace('-', ' ')) + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
                     else if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
                 }
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
             }
             else if (f.Kind == "ref" && !There(r, f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + (f.What != "" ? f.What : string.Join(" or ", f.Or.Prepend(f.To)).Replace('-', ' ')) + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + (f.In == "" ? "" : " in " + r.Node[f.In]?.Text) + ".");
+            else if (f.Where.Count > 0 && TypeOf(f.To) is ResourceType to && !Records(to).Any(o => o.Key == value.Text && Within(r, f, o) && Fits(f, o))) say(at, f.Fits);
             else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.DrawnSize != "") { if (WrongDrawn(r, f, value) is string bad) say(at, bad); }
             else if (f.Kind == "list" || f.Kind == "records")
@@ -774,7 +795,7 @@ namespace StaticVoid.Authoring
         /// What stands for nothing in a drawing without anybody saying so.
         public static readonly string[] Blank = { ".", " " };
         /// How many cells a drawing has each way, or 0 where nothing says that.
-        public static int DrawnSize(ResourceRecord r, FieldType f) => r.Home?[f.DrawnSize] != null && r.Home[f.DrawnSize].TryNumber(out double n) && n == Math.Floor(n) && n > 0 && n <= 64 ? (int)n : 0;
+        public static int DrawnSize(JsonNode home, FieldType f) => home?[f.DrawnSize] != null && home[f.DrawnSize].TryNumber(out double n) && n == Math.Floor(n) && n > 0 && n <= 64 ? (int)n : 0;
         // Rows of signs, each a cell: as many as its home says, and no sign it has nothing for.
         static string WrongDrawn(ResourceRecord r, FieldType f, JsonNode rows)
         {
@@ -839,7 +860,8 @@ namespace StaticVoid.Authoring
         /// its file is saved: the game would take nothing of it otherwise.
         public bool Counts(ResourceRecord r) { var f = File(r); return f.Document.Whole && f.Json.Text != f.Saved; }
         /// What a change to one record did wrong to another that is in it, or that
-        /// it is in: neither was changed itself. As project/save.cjs has it.
+        /// it is in, or that refers to what is gone now: none of those was changed
+        /// itself. As project/save.cjs has it.
         public List<Problem> Beside()
         {
             var all = new List<Problem>();
@@ -863,8 +885,40 @@ namespace StaticVoid.Authoring
                         all.AddRange(Problems(r).Where(p => !had.Contains(string.Join("/", p.Path) + ": " + p.Text)));
                     }
                 }
+            var found = new HashSet<string>(all.Select(Whole));
+            all.AddRange(Adrift().Where(p => found.Add(Whole(p))));
             return all;
         }
+        static string Whole(Problem p) => p.Record.File + "\n" + string.Join("/", p.Record.Path) + "\n" + string.Join("/", p.Path) + "\n" + p.Text;
+        /// What refers to something that isn't there any more, as a plan to a group
+        /// of tiles when the last of them got another. What led nowhere before is left.
+        IEnumerable<Problem> Adrift()
+        {
+            var kinds = new HashSet<string>(Types.Where(t => files.Any(f => f.Document.Id == t.Document && f.Json.Text != f.Saved)).Select(t => t.Id));
+            if (kinds.Count == 0) yield break;
+            var before = new ProjectData(this);
+            foreach (var type in Types.Where(t => t.Saves && t.Fields != null && Referred(t.Fields).Any(kinds.Contains)))
+            {
+                var left = new Dictionary<string, ResourceRecord>();
+                foreach (var o in before.Records(type)) left[before.Text(o)] = o;
+                foreach (var r in Records(type).Where(r => left.ContainsKey(Text(r))))
+                {
+                    var now = Seen(r);
+                    if (now.Count == 0) continue;
+                    var had = new HashSet<string>(before.Seen(left[Text(r)]).Select(p => string.Join("/", p.Path) + ": " + p.Text));
+                    foreach (var p in now) if (!had.Contains(string.Join("/", p.Path) + ": " + p.Text)) yield return p;
+                }
+            }
+        }
+        string Text(ResourceRecord r) => r.File + "\n" + (r.Inside ? string.Join("/", r.HomePath) : r.Key) + "\n" + File(r).Json.Raw(r.Node);
+        List<Problem> Seen(ResourceRecord r)
+        {
+            var all = new List<Problem>();
+            Look(r, r.Node, r.Type.Fields, new string[0], (path, text) => all.Add(new Problem { Record = r, Path = path, Text = text }));
+            return all;
+        }
+        // The kinds of record that fields refer to.
+        static IEnumerable<string> Referred(IEnumerable<FieldType> fields) => (fields ?? new FieldType[0]).Where(f => f != null).SelectMany(f => Referred(f.Fields).Concat(Referred(new[] { f.Of, f.Keys })).Concat(f.Or).Append(f.To)).Where(k => k != "");
         public void MarkSaved() { foreach (var f in files) f.Saved = f.Json.Text; Settle(); }
 
         /// What has been changed, record by record, for people to look over.

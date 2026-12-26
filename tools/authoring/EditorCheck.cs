@@ -112,6 +112,7 @@ static class EditorCheck
             Units(link, game);
             Folk(link, game);
             Plans(link, game);
+            TownTiles(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -883,7 +884,11 @@ static class EditorCheck
         File.WriteAllText(link.Root + "/" + file, was);
 
         // A door that nothing fits is found by laying the plan out, before anything is saved.
-        e.Data.Set(e.Record, new[] { "openings", "0", "socket" }, "\"moat\""); Wait(p);
+        var ground = plan.Node["levels"].Members[0].Value["groups"].Members.Select(m => m.Value.Text).ToList();
+        Func<ResourceRecord, IEnumerable<string>> words = r => r.Node["sockets"].Members.SelectMany(m => m.Value.Text.Split('|'));
+        var tiles = e.Data.Records(e.Data.TypeOf("town-tile")).Where(r => r.HomePath.Last() == its).ToList();
+        string never = tiles.SelectMany(words).First(w => !tiles.Any(r => ground.Contains(r.Node["group"].Text) && words(r).Contains(w)));
+        e.Data.Set(e.Record, new[] { "openings", "0", "socket" }, "\"" + never + "\""); Wait(p);
         That(e.Data.Problems(e.Record).Count == 0, "which only the rules can tell");
         save();
         That(p.Sees("*Town structure " + plan.Key + "*can't be laid out*") && changed() == 0, "so nothing is saved: " + p.All());
@@ -909,6 +914,59 @@ static class EditorCheck
         p.Hit(EditorKey.Enter); Wait(p);
         That(e.Record.Type.Id == "town-block" && e.Data.Records(e.Data.TypeOf("town-block")).Count == had + 1 && p.Sees("What it is for"), "one more, for a tile that had none: " + p.All());
         Picture(p, game, "16-made-block");
+    }
+    /// The pieces of towns: what a tileset says of them, one of them drawn, and a way up.
+    static void TownTiles(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        Func<string, IReadOnlyList<ResourceRecord>> all = kind => e.Data.Records(e.Data.TypeOf(kind));
+        var set = all("town-tileset").FirstOrDefault(r => e.Data.Locked(r) == null);
+        if (set == null) return;
+        string file = set.File, was = Now(link, file);
+        e.Go(set); Wait(p);
+        That(p.Sees("Ways through*") && p.Sees("Height of a storey") && p.Sees("Floor"), "a town tileset: " + p.All());
+        Picture(p, game, "17-town-tileset");
+        p.Press(set.Node["passable"].Members[0].Value.Text + "  *"); Wait(p);
+        Picture(p, game, "17-ways-through");
+        p.Hit(EditorKey.Escape); Wait(p);
+
+        // One with somebody's place in it: drawn with it, and with all that its sides may meet.
+        var tile = all("town-tile").Where(r => r.Node["rows"] != null).OrderByDescending(r => r.Node["sockets"].Members.Max(m => m.Value.Text.Length)).FirstOrDefault(r => r.Node["stations"] != null);
+        if (tile != null)
+        {
+            e.Go(tile); Wait(p);
+            string place = tile.Node["stations"].Members[0].Value["kind"].Text, side = tile.Node["sockets"].Members.Select(m => m.Value.Text).OrderByDescending(t => t.Length).First();
+            That(p.Sees("From above, north is up") && p.Sees(place) && p.Sees(side.Split('|').Last()), "a town tile: " + p.All());
+            Picture(p, game, "17-town-tile");
+            e.Data.Set(e.Record, new[] { "weight" }, "3"); Wait(p);
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+            string[] had = was.Split('\n'), now = Now(link, file).Split('\n');
+            That(p.Sees("Saved *") && now.Except(had).Single().Trim() == "\"weight\": 3," && now.Length == had.Length + 1, "one more line in the file: " + p.All());
+            File.WriteAllText(link.Root + "/" + file, was);
+            e = new EditorScreen(link);
+            p = Window(e, link);
+        }
+
+        // Up from what can be turned only.
+        e.Go(all("town-link").First()); Wait(p);
+        That(p.Sees("Lower end") && p.Sees("Upper end"), "a way up: " + p.All());
+        Picture(p, game, "17-town-link");
+        p.Press("Town tile " + Of(e, "foot") + "*"); Wait(p);
+        var not = all("town-tile").First(r => r.Node["rotate"] == null || r.Node["rotate"].Text != "true");
+        var from = p.Find("Search *");
+        That(!p.Every(not.Key).Any(b => b.X >= from.X), "without " + not.Key + ": " + p.All());
+        Picture(p, game, "17-lower-end");
+        p.Hit(EditorKey.Escape); Wait(p);
+        string flat = not.HomePath.SequenceEqual(e.Record.HomePath) ? not.Key : null;
+        if (flat != null)
+        {
+            e.Data.Set(e.Record, new[] { "foot" }, "\"" + flat + "\""); Wait(p);
+            That(p.Sees("*This must be a tile that can be turned.*"), "or it is said: " + p.All());
+            Picture(p, game, "17-not-turned");
+            e.Data.Undo(); Wait(p);
+        }
     }
     static void Units(Link link, string game)
     {

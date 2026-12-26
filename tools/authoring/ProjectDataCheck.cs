@@ -34,6 +34,7 @@ static class ProjectDataCheck
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
             if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); Plans(File.ReadAllText(args[1])); }
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-structure") Scopes(File.ReadAllText(args[1]), all);
+            if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-tileset") TownTiles(File.ReadAllText(args[1]), all);
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -244,7 +245,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-structure", "town-block", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -319,7 +320,7 @@ static class ProjectDataCheck
         Func<string, string, string, string> offers = (plan, field, to) =>
         {
             var f = ProjectData.FieldAt(p.TypeOf("town-structure"), field.Split('/'));
-            return string.Join(" ", p.Choices(p.Find("town-structure", plan), f, p.TypeOf(to)).Select(r => ProjectData.Calls(f, r)).Where(x => x != "").Distinct());
+            return string.Join(" ", p.Choices(p.Find("town-structure", plan), f, p.TypeOf(to)).SelectMany(r => ProjectData.Calls(f, r)).Distinct());
         };
         Func<string, string> both = field => string.Join(", ", new[] { "hut", "keep" }.Select(plan => offers(plan, field, field.EndsWith("frame") ? "town-wall-pattern" : field.Contains("links") ? "town-link" : "town-tile")));
         foreach (string at in new[] { "levels/0/", "basement/" })
@@ -339,6 +340,69 @@ static class ProjectDataCheck
         p = game();
         var made = p.New(p.TypeOf("town-structure"));
         That(!p.Problems().Any(x => x.Record.Is(made) && x.Text.Contains(" in ")), "a new one: " + made.Node["tileset"].Text + ", " + string.Join("; ", p.Problems().Select(x => x.Text)));
+    }
+    // What the plans of a town are made of: tiles go next to each other by the words on their sides.
+    static void TownTiles(string description, JsonText all)
+    {
+        var sets = all.Root["kinds"].Members[0].Value["good"];
+        Func<ProjectData> game = () => Holding(description, "town-tileset", all, all.Root["document"], sets.Members.Select(m => m.Value), null, sets.Members.Select(m => m.Key).ToArray(), null);
+        var p = game();
+        string was = p.TextOf("t");
+        Func<string, ResourceRecord> set = key => p.Find("town-tileset", key);
+        Func<string, ResourceRecord> of = name => p.In(set("stone"), p.TypeOf("town-tile")).Single(r => r.Key == name);
+        Func<IEnumerable<Problem>, string> told = found => string.Join("; ", found.Select(x => x.Record.Type.Id + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
+        Func<string> wrong = () => told(p.Problems().Where(x => x.Record.File == "t"));
+        Func<string, string, string> words = (key, field) => { var f = ProjectData.FieldAt(p.TypeOf("town-tileset"), field.Split('/')); return string.Join(" ", p.Choices(set(key), f, p.TypeOf("town-tile")).SelectMany(r => ProjectData.Calls(f, r)).Distinct().OrderBy(x => x, StringComparer.Ordinal)); };
+
+        // The words are those of its own tiles, each by itself.
+        Same(words("hut", "passable/0") + ", " + words("stone", "wide/0"), "door open solid, arch door open solid", "words on the sides");
+        var weights = Form.Of(p, set("stone")).Single(r => r.Path.Last() == "weights");
+        Same(string.Join(" ", p.KeysLeft(set("stone"), weights.Field.Keys, weights.Value).Distinct().OrderBy(x => x, StringComparer.Ordinal)), "door open solid", "those with no weight yet");
+        Same(string.Join(" ", p.KeysLeft(set("hut"), weights.Field.Keys, null).Distinct().OrderBy(x => x, StringComparer.Ordinal)), "door open solid", "and in another");
+
+        // Who needs a tile: what goes by a word that only it has, and by its name, group or room.
+        Func<string, string> users = name => string.Join(", ", p.UsedBy(of(name)).Select(r => r.Type.Id + " " + r.Key));
+        Same(users("nook"), "town-tileset stone", "the only one with that side");
+        Same(users("store"), "", "one like others");
+        Same(users("vault"), "town-structure keep", "the only one of its room");
+        Same(users("foot"), "town-link hoist, town-link hoist", "one that stairs stand on");
+        foreach (string name in new[] { "nook", "vault", "foot" }) That(Refused(() => p.Delete(of(name))).Contains("used by"), "a tile that is used: " + name);
+
+        // What needs one is named when that goes, though nobody touched it, and not when another tile has it too.
+        p.Set(of("vault"), P("group"), "\"room\"");
+        Same(told(p.Beside()), "town-structure keep levels/0/groups/1: There is no group of town tiles vaults in stone.", "the last of a group");
+        p.Set(of("floor"), P("group"), "\"vaults\"");
+        Same(told(p.Beside()), "", "until another is in it");
+        while (p.CanUndo != null) p.Undo();
+        p.Set(of("nook"), P("sockets", "3"), "\"solid\"");
+        Same(told(p.Beside()), "town-tileset stone weights/arch: There is no side of a town tile arch.", "the last of a side");
+        p.Undo();
+        p.Set(of("foot"), P("name"), "\"step\"");
+        Same(told(p.Beside()), "town-link hoist foot: There is no town tile foot.; town-link hoist foot: There is no town tile foot.", "what both stairs stand on");
+        p.Undo();
+        // What led nowhere before isn't of this change.
+        p.Set(p.Find("town-structure", "keep"), P("border"), "\"hedge\"");
+        p.MarkSaved();
+        p.Set(of("store"), P("weight"), "7");
+        Same(wrong() + ", " + told(p.Beside()), "town-structure keep border: There is no side of a town tile hedge in stone., ", "wrong already");
+        p = game();
+
+        // New ones are right as they are.
+        var tile = p.AddIn(set("stone"), P("tiles"), p.TypeOf("town-tile"));
+        Same(wrong() + tile.Node["rows"].Members.Count, "4", "one more tile");
+        var link = p.AddIn(set("stone"), P("links"), p.TypeOf("town-link"));
+        Same(wrong() + link.Key, "new-stairs-and-ladders", "and one more way up");
+        Same(string.Join(" ", p.Choices(link, p.TypeOf("town-link").Fields.Single(f => f.Key == "foot"), p.TypeOf("town-tile")).Select(r => r.Key)), "foot head nook", "from and to what can be turned");
+        That(Refused(() => p.AddIn(set("hut"), P("links"), p.TypeOf("town-link"))) == "Lower end: This must be a tile that can be turned. There is none here yet.", "and none where nothing can");
+        Same(string.Join(" ", p.Choices(set("hut"), p.TypeOf("town-tileset").Fields.Single(f => f.Key == "floor"), p.TypeOf("tile")).Select(r => r.Key)), "6", "a floor is one by its shape");
+        That(p.CanMake(p.TypeOf("town-tileset")), "and a whole tileset");
+        var made = p.New(p.TypeOf("town-tileset"));
+        Same(wrong() + p.In(made, p.TypeOf("town-tile")).Count, "town-tileset new-town-tileset passable: There must be at least 1.1", "with a tile, and it says what is left to choose");
+        made = p.Rename(made, "barn");
+        Same(p.In(made, p.TypeOf("town-tile")).Single().HomePath.Last(), "barn", "that goes along");
+        p.Delete(made);
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("t"), was, "all taken back");
     }
     // A list that says of what format it is, that has an end, and of which a game has a few.
     static void Lists(string description)
@@ -552,7 +616,7 @@ static class ProjectDataCheck
         Same(told("hall") + told("yard"), "", "two buildings");
         Same(string.Join(", ", jobs().Rows.Select(r => r.Label + " " + r.Value.Text)), "ember-guard 1", "one job, and none for those who have none");
         That(jobs().CanAdd && jobs().Field.Picks, "one more is picked");
-        Same(string.Join(" ", p.KeysLeft(jobs().Field.Keys, jobs().Value)), "ember-hand tide-guard", "from those who have none");
+        Same(string.Join(" ", p.KeysLeft(of("yard"), jobs().Field.Keys, jobs().Value)), "ember-hand tide-guard", "from those who have none");
         p.Set(of("yard"), P("jobs", "tide-guard"), Form.Fresh(p, jobs().Field.Of, null, of("yard")));
         That(told("yard") == "" && jobs().Rows.Count == 2, "somebody of another town");
         Same(string.Join(" ", p.UsedBy(p.Records(p.TypeOf("town-unit")).Single(r => r.Key == "tide-guard")).Select(r => r.Key)), "yard", "who works there");
@@ -587,7 +651,7 @@ static class ProjectDataCheck
     // What buildings are built from: plans by floors, and what each block costs.
     static void Plans(string description)
     {
-        const string was = "{\n  \"format\": 1,\n  \"towns\": {\"tilesets\": {\"brick\": {\"frames\": {\"wall\": {\"solid\": [[1]]}}, \"tiles\": [\n    {\"name\": \"a\", \"group\": \"rooms\", \"room\": \"study\"}, {\"name\": \"b\", \"group\": \"rooms\"}, {\"name\": \"c\", \"group\": \"yard\"}],\n    \"links\": [{\"kind\": \"stair\"}, {\"kind\": \"stair\"}, {\"kind\": \"ladder\"}]}}, \"structures\": {\"hut\": {\"tileset\": \"brick\", \"width\": 1, \"depth\": 1, \"levels\": [{\"groups\": [\"rooms\"], \"frame\": \"wall\"}],\n    \"openings\": [{\"level\": 0, \"side\": 2, \"socket\": \"in\", \"name\": \"door\"}], \"border\": \"out\"}}, \"blocks\": {\"1\": {\"wood\": 1}}}\n}\n";
+        const string was = "{\n  \"format\": 1,\n  \"towns\": {\"tilesets\": {\"brick\": {\"frames\": {\"wall\": {\"solid\": [[1]]}}, \"tiles\": [\n    {\"name\": \"a\", \"group\": \"rooms\", \"room\": \"study\", \"sockets\": [\"in|out\", \"out\", \"in\", \"out\"]}, {\"name\": \"b\", \"group\": \"rooms\"}, {\"name\": \"c\", \"group\": \"yard\"}],\n    \"links\": [{\"kind\": \"stair\"}, {\"kind\": \"stair\"}, {\"kind\": \"ladder\"}]}}, \"structures\": {\"hut\": {\"tileset\": \"brick\", \"width\": 1, \"depth\": 1, \"levels\": [{\"groups\": [\"rooms\"], \"frame\": \"wall\"}],\n    \"openings\": [{\"level\": 0, \"side\": 2, \"socket\": \"in\", \"name\": \"door\"}], \"border\": \"out\"}}, \"blocks\": {\"1\": {\"wood\": 1}}}\n}\n";
         var p = new ProjectData("{\"name\":\"Plans\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"t\"],\"generated\":[],\"types\":" + Types(description) + "}",
             f => f == "w" ? was : "{\"format\":2,\"definitions\":[{\"id\":1,\"shape\":\"block\"},{\"id\":2,\"shape\":\"block\"},{\"id\":3,\"shape\":\"floor\"},{\"id\":4}]}");
         Func<ResourceRecord> hut = () => p.Find("town-structure", "hut");

@@ -62,7 +62,7 @@ namespace StaticVoid.Authoring
             if (value == null) return row;
             if (f.Kind == "signs" && value.Kind == JsonKind.Object)
             {
-                row.CanAdd = row.Locked == null && (f.Keys == null ? FreeSign(project, record, f, value) != null : f.Picks && project.KeysLeft(f.Keys, value).Any());
+                row.CanAdd = row.Locked == null && (f.Keys == null ? FreeSign(project, record, f, value) != null : f.Picks && project.KeysLeft(record, f.Keys, value).Any());
                 foreach (var m in value.Members)
                 {
                     var one = Row(project, record, f.Of, f.Keys != null ? project.Called(f.Keys, m.Key) : m.Key == " " ? "space" : m.Key, m.Value, path.Append(m.Key).ToArray(), problems, true);
@@ -73,7 +73,7 @@ namespace StaticVoid.Authoring
                 }
                 // One for each place that has nothing yet, as for a field that isn't there.
                 if (f.Keys != null && !f.Picks)
-                    foreach (string key in project.KeysLeft(f.Keys, value)) row.Rows.Add(Row(project, record, f.Of, project.Called(f.Keys, key), null, path.Append(key).ToArray(), problems, true));
+                    foreach (string key in project.KeysLeft(record, f.Keys, value)) row.Rows.Add(Row(project, record, f.Of, project.Called(f.Keys, key), null, path.Append(key).ToArray(), problems, true));
             }
             // They have forms of their own.
             else if (f.Kind == "records" && value.Kind == JsonKind.Array) row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max);
@@ -124,7 +124,7 @@ namespace StaticVoid.Authoring
         /// stands there now, which may write as text what its own file has as a number.
         public static string KeyOf(ResourceRecord r, JsonNode was, FieldType f = null)
         {
-            if (f != null && f.As != "") return JsonText.Quote(ProjectData.Calls(f, r));
+            if (f != null && f.As != "") return JsonText.Quote(ProjectData.Calls(f, r).FirstOrDefault() ?? "");
             var own = r.Type.Shape == "list" && r.Node.Kind == JsonKind.Object ? r.Node[r.Type.Key] : null;
             bool number = was != null && !was.Holds && was.Text != "" ? was.Kind == JsonKind.Number : own != null && own.Kind == JsonKind.Number;
             return number ? r.Key : JsonText.Quote(r.Key);
@@ -165,7 +165,7 @@ namespace StaticVoid.Authoring
         /// A first value for a field that a record hasn't got, or for one more
         /// entry of a list. Null when nothing says what it would look like, or
         /// when it would be like the last one there.
-        public static string Fresh(ProjectData project, FieldType f, JsonNode list = null, ResourceRecord of = null)
+        public static string Fresh(ProjectData project, FieldType f, JsonNode list = null, ResourceRecord of = null, JsonNode home = null)
         {
             if (list != null)
             {
@@ -174,6 +174,9 @@ namespace StaticVoid.Authoring
                     // The first choice that isn't there yet.
                     if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(f.Of.Written).FirstOrDefault();
                     if (f.Of.Kind == "asset" && project.Assets(f.Of.Asset) is IReadOnlyList<string> some) return some.Where(o => list.Members.All(m => !ProjectData.Alike(m.Value.Text, o))).Select(JsonText.Quote).FirstOrDefault();
+                    // The first of the words that others have, too.
+                    if (f.Of.Kind == "ref" && f.Of.What != "" && of != null && project.TypeOf(f.Of.To) is ResourceType kind)
+                        return project.Choices(of, f.Of, kind).SelectMany(r => ProjectData.Calls(f.Of, r)).Where(w => w != "" && list.Members.All(m => m.Value.Text != w)).Select(JsonText.Quote).FirstOrDefault();
                     return Fresh(project, f.Of, null, of);
                 }
                 return null;
@@ -182,7 +185,7 @@ namespace StaticVoid.Authoring
             if (f.DrawnSize != "")
             {
                 // As large as it has to be, with nothing in it.
-                int size = of == null ? 0 : ProjectData.DrawnSize(of, f);
+                int size = home != null ? ProjectData.DrawnSize(home, f) : of == null ? 0 : ProjectData.DrawnSize(of.Home, f);
                 return size == 0 ? null : "[" + string.Join(", ", Enumerable.Repeat(JsonText.Quote(new string('.', size)), size)) + "]";
             }
             switch (f.Kind)
@@ -198,26 +201,27 @@ namespace StaticVoid.Authoring
                 case "bool": return "true";
                 // Which other record it would be is for whoever makes it to say.
                 case "list": return f.Min >= 1 && f.Of != null && f.Of.Kind != "ref" && Fresh(project, f.Of, null, of) is string one ? "[" + string.Join(", ", Enumerable.Repeat(one, (int)f.Min)) + "]" : "[]";
-                case "signs": return f.Keys != null && f.Min >= 1 && Fresh(project, f.Of, null, of) is string it ? "{" + string.Join(", ", project.KeysLeft(f.Keys, null).Take(1).Select(k => JsonText.Quote(k) + ": " + it)) + "}" : "{}";
-                case "records": return f.Min >= 1 && project.TypeOf(f.To) is ResourceType its ? "[" + Fresh(project, its.Fields, new Dictionary<string, string> { [its.Key] = JsonText.Quote("new-" + its.Label.ToLowerInvariant().Replace(' ', '-')) }) + "]" : "[]";
-                case "record": return Fresh(project, f.Fields, new Dictionary<string, string>(), of);
+                case "signs": return f.Keys != null && f.Min >= 1 && Fresh(project, f.Of, null, of) is string it ? "{" + string.Join(", ", project.KeysLeft(of, f.Keys, null).Take(1).Select(k => JsonText.Quote(k) + ": " + it)) + "}" : "{}";
+                case "records": return f.Min >= 1 && project.TypeOf(f.To) is ResourceType its ? "[" + Fresh(project, its.Fields, new Dictionary<string, string> { [its.Key] = JsonText.Quote("new-" + its.Label.ToLowerInvariant().Replace(' ', '-')) }, null, home) + "]" : "[]";
+                case "record": return Fresh(project, f.Fields, new Dictionary<string, string>(), of, home);
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
                     // For one that is only being made, out of the first of those that it is to be in, as that is the one it gets.
                     var first = to == null || of == null && f.Here ? null : of != null ? project.Choices(of, f, to).FirstOrDefault()
-                        : project.Records(to).FirstOrDefault(r => f.In == "" || project.HomeOf(r) is ResourceRecord home && project.Records(home.Type)[0].Is(home));
+                        : project.Records(to).FirstOrDefault(r => ProjectData.Fits(f, r) && (f.In == "" || project.HomeOf(r) is ResourceRecord holder && project.Records(holder.Type)[0].Is(holder)));
                     return first == null ? null : KeyOf(first, null, f);
                 default: return null;
             }
         }
         /// A record with the fields that it needs. its: what is known of them already, as JSON.
-        internal static string Fresh(ProjectData project, FieldType[] fields, Dictionary<string, string> its, ResourceRecord of = null)
+        internal static string Fresh(ProjectData project, FieldType[] fields, Dictionary<string, string> its, ResourceRecord of = null, JsonNode home = null)
         {
+            Func<string> all = () => "{" + string.Join(", ", fields.Where(f => its.ContainsKey(f.Key)).Select(f => JsonText.Quote(f.Key) + ": " + its[f.Key])) + "}";
             foreach (var f in fields)
                 if (f.Required && f.WhenKey == null && !its.ContainsKey(f.Key))
-                    its[f.Key] = f.StartBy != null && its.TryGetValue(f.StartBy, out var by) && f.Starts.TryGetValue(new JsonText(by).Root.Text, out var start) ? JsonText.Quote(start) : Fresh(project, f, null, of) ?? "null";
-            return "{" + string.Join(", ", fields.Where(f => its.ContainsKey(f.Key)).Select(f => JsonText.Quote(f.Key) + ": " + its[f.Key])) + "}";
+                    its[f.Key] = f.StartBy != null && its.TryGetValue(f.StartBy, out var by) && f.Starts.TryGetValue(new JsonText(by).Root.Text, out var start) ? JsonText.Quote(start) : Fresh(project, f, null, of, f.Kind == "records" ? new JsonText(all()).Root : home) ?? "null";
+            return all();
         }
     }
 }
