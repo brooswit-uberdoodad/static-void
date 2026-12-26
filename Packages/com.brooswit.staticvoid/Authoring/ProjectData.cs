@@ -55,6 +55,33 @@ namespace StaticVoid.Authoring
             JsonText was;
             /// As it was when it was last saved.
             public JsonText Was => was != null && was.Text == Saved ? was : was = new JsonText(Saved);
+            /// What led from how it was saved to how it is, in that order.
+            readonly List<TextChange> since = new List<TextChange>();
+            /// again: taken back or done again. What that undoes didn't happen, so a record that comes back is the one it was.
+            public void Apply(TextChange change, bool again = false)
+            {
+                Json.Apply(change);
+                int last = since.Count - 1;
+                if (again && last >= 0 && since[last].Back.Equals(change)) since.RemoveAt(last);
+                else since.Add(change);
+            }
+            public void MarkSaved() { Saved = Json.Text; since.Clear(); }
+            /// What something in it was when it was last saved, whatever has become of what is in it, or null for what was
+            /// put there since. It is told by where it stood: the changes since say where to.
+            public JsonNode Origin(JsonNode node)
+            {
+                int at = node.Start;
+                for (int i = since.Count - 1; i >= 0; i--)
+                {
+                    var c = since[i];
+                    if (at < c.At) continue;
+                    if (at < c.At + c.Added.Length) return null;
+                    at += c.Removed.Length - c.Added.Length;
+                }
+                var here = Was.Root;
+                while (here != null && here.Start != at) here = here.Members.Select(m => m.Value).FirstOrDefault(o => o.Start <= at && at < o.End);
+                return here;
+            }
         }
         sealed class Step { public string Label, Merge; public readonly List<(OpenFile file, TextChange change)> Changes = new List<(OpenFile, TextChange)>(); /* Was: before it had another name. */ public ResourceRecord Record, Was; }
 
@@ -248,7 +275,7 @@ namespace StaticVoid.Authoring
         /// path: why the record can't be taken away or another made of it.
         /// By what the game says of its data, as project/ownership.cjs has it:
         /// what it says nothing of can only be looked at.
-        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path) ?? Kept(r, path, false);
+        public string Locked(ResourceRecord r, string[] path = null) => Locked(File(r), r.Type, r.Key, path) ?? Kept(r, path, false) ?? (path != null && Known(r, path) ? "This stays: nothing here can tell what goes by it." : null);
         /// Why a value in a list whose entries go by their places can't be changed,
         /// or (whole) why what is there can't be taken out, or null: only what
         /// the game had when it was last saved.
@@ -267,7 +294,7 @@ namespace StaticVoid.Authoring
         public string Lasts(ResourceRecord r, string[] path) => Kept(r, path, true);
         /// What a record had somewhere when it was last saved. Only one that goes
         /// by its key is looked for: another is itself wherever it is.
-        JsonNode Stood(ResourceRecord r, string[] path) => r.Type.Shape == "list" ? null : File(r).Was.Root.At(r.Path)?.At(path);
+        JsonNode Stood(ResourceRecord r, string[] path) => r.Type.Shape == "list" ? null : Former(r)?.At(path);
         /// Where something that was changed still has to go as it was, or null:
         /// the list, and what to put there.
         public (string[] path, string raw)? Owes(ResourceRecord r, string[] path)
@@ -285,6 +312,10 @@ namespace StaticVoid.Authoring
             if (r.Node.At(owed.Value.path) == null) Set(r, owed.Value.path, "[" + owed.Value.raw + "]");
             else AddTo(r, owed.Value.path, owed.Value.raw);
         }
+        /// Whether a field is what the game knows a record by. Such a record can't get another one, as a save has it
+        /// (project/save.cjs), unless it had none, or shared it with another in the same list and so wasn't known by it.
+        bool Known(ResourceRecord r, string[] path) => path.Length == 1 && r.Type.Shape == "list" && r.Type.Key != "" && path[0] == r.Type.Key && !r.Type.Many && !r.Type.Spare && r.Key != ""
+            && ByName(r) && Former(File(r), ListOf(r)).Members.Count(m => KeyIn(r.Type, m.Value) == r.Key) == 1;
         /// Without a key: why there can't be another record of the kind.
         string Locked(OpenFile file, ResourceType type, string key, string[] path)
         {
@@ -444,7 +475,7 @@ namespace StaticVoid.Authoring
 
         /// Whether a record can have another name before it in its file.
         /// Only a new one can: what goes by those that the game has, nothing here can tell.
-        public bool CanRename(ResourceRecord r) => r.Type.Shape == "map" && r.Type.Name != null && Locked(r) == null && !WasThere(r);
+        public bool CanRename(ResourceRecord r) => r.Type.Shape == "map" && r.Type.Name != null && Locked(r) == null && !ByName(r);
         /// Gives a new record another name. Gives the record as it is then.
         public ResourceRecord Rename(ResourceRecord r, string name)
         {
@@ -510,23 +541,50 @@ namespace StaticVoid.Authoring
             if (HomeOf(r) is ResourceRecord home && FieldAt(home.Type, r.Path.Skip(r.HomePath.Length).Take(1).ToArray())?.Min is double least && holder.Members.Count <= least) throw new InvalidOperationException("There must be at least " + Said(least) + " of these.");
             // One that nothing goes by is only needed for what it is.
             if ((r.Type.Many || r.Type.Spare) && Untouched.Within(r.Type.Body, r.Node) is string stays) throw new InvalidOperationException(stays);
-            if (!r.Type.Many && !r.Type.Spare && WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
+            if (!r.Type.Many && !r.Type.Spare && Former(r) != null) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
             var used = UsedBy(r);
             if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             // With the first of a kind goes what was made for it to be in.
             int up = r.Path.Length - 1;
-            var saved = new JsonText(File(r).Saved).Root;
-            while (up > (r.Inside ? r.HomePath.Length : 0) && json.Root.At(r.Path.Take(up)).Members.Count == 1 && saved.At(r.Path.Take(up)) == null) up--;
+            while (up > (r.Inside ? r.HomePath.Length : 0) && json.Root.At(r.Path.Take(up)).Members.Count == 1 && Former(File(r), r.Path.Take(up).ToArray()) == null) up--;
             holder = json.Root.At(r.Path.Take(up));
             Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[up])), null);
         }
-        /// Whether the file had it when it was last saved. What only the game's
-        /// code or a saved world goes by can't be seen from here.
-        bool WasThere(ResourceRecord r)
+        /// What a record was when its file was last saved, or null for one that was made since. What only the game's
+        /// code or a saved world goes by can't be seen from here. It is that one whatever was done to it since, and
+        /// however like it another is.
+        JsonNode Former(ResourceRecord r)
         {
-            var was = new JsonText(File(r).Saved).Root.At(r.Path.Take(r.Path.Length - 1));
-            return was != null && was.Members.Any(m => (r.Type.Shape == "map" ? m.Key : r.Type.Key == "" ? null : m.Value[r.Type.Key]?.Text) == r.Key);
+            var file = File(r);
+            if (r.Type.Shape != "list") return Former(file, r.Path);
+            if (r.Type.Key == "") return null;
+            var was = file.Origin(r.Node);
+            if (was != null) return was;
+            // Where its list was written anew as a whole, one that has the key of one that was there counts as that one,
+            // unless another here is that one.
+            var had = Former(file, ListOf(r))?.Members.Select(m => m.Value).Where(o => KeyIn(r.Type, o) == r.Key).ToList();
+            if (had == null || had.Count == 0) return null;
+            var here = file.Json.Root.At(ListOf(r)).Members.Select(m => file.Origin(m.Value)).ToList();
+            return had.FirstOrDefault(o => !here.Contains(o));
         }
+        /// The same for whatever is somewhere in a file. What is in an object is told by its name as well.
+        static JsonNode Former(OpenFile file, string[] path)
+        {
+            var node = file.Json.Root.At(path);
+            var was = node == null ? null : file.Origin(node);
+            if (was != null || node == null) return was;
+            if (path.Length == 0) return file.Was.Root;
+            var holder = Former(file, path.Take(path.Length - 1).ToArray());
+            return holder != null && holder.Kind == JsonKind.Object ? holder[path[path.Length - 1]] : null;
+        }
+        /// Whether it was there by the name that it has.
+        bool ByName(ResourceRecord r)
+        {
+            var was = Former(r);
+            return was != null && (r.Type.Shape != "map" ? KeyIn(r.Type, was) == r.Key : Former(File(r), ListOf(r))?[r.Key] == was);
+        }
+        static string[] ListOf(ResourceRecord r) => r.Path.Take(r.Path.Length - 1).ToArray();
+        static string KeyIn(ResourceType type, JsonNode node) => node.Kind == JsonKind.Object ? node[type.Key]?.Text ?? "" : "";
         string FreeKey(ResourceRecord r)
         {
             var taken = Taken(r.Type, r);
@@ -560,7 +618,7 @@ namespace StaticVoid.Authoring
         void Do(ResourceRecord r, string label, TextChange change, string merge)
         {
             var file = File(r);
-            file.Json.Apply(change);
+            file.Apply(change);
             undone.Clear();
             var last = done.Count > 0 ? done[done.Count - 1] : null;
             if (merge == null || last == null || last.Merge != merge) done.Add(last = new Step { Label = label, Merge = merge, Record = r });
@@ -579,7 +637,7 @@ namespace StaticVoid.Authoring
             if (done.Count == 0) return null;
             var s = done[done.Count - 1];
             done.RemoveAt(done.Count - 1);
-            for (int i = s.Changes.Count - 1; i >= 0; i--) s.Changes[i].file.Json.Apply(s.Changes[i].change.Back);
+            for (int i = s.Changes.Count - 1; i >= 0; i--) s.Changes[i].file.Apply(s.Changes[i].change.Back, true);
             s.Merge = null;
             undone.Add(s);
             Version++;
@@ -590,7 +648,7 @@ namespace StaticVoid.Authoring
             if (undone.Count == 0) return null;
             var s = undone[undone.Count - 1];
             undone.RemoveAt(undone.Count - 1);
-            foreach (var c in s.Changes) c.file.Json.Apply(c.change);
+            foreach (var c in s.Changes) c.file.Apply(c.change, true);
             done.Add(s);
             Version++;
             return Again(s.Record);
@@ -742,7 +800,7 @@ namespace StaticVoid.Authoring
             Action<string[], string> say = (path, text) => all.Add(new Problem { Record = r, Path = path, Text = text });
             if (r.Type.Body != null) Look(r, r.Node, r.Type.Body, new string[0], say);
             // Those that the game has already are right as they are.
-            if (r.Type.Shape == "map" && r.Type.Name != null && !WasThere(r) && WrongIn(r.Type.Name, new JsonText(JsonText.Quote(r.Key)).Root) is string wrong) say(new string[0], r.Type.Name.Label + ": " + wrong);
+            if (r.Type.Shape == "map" && r.Type.Name != null && !ByName(r) && WrongIn(r.Type.Name, new JsonText(JsonText.Quote(r.Key)).Root) is string wrong) say(new string[0], r.Type.Name.Label + ": " + wrong);
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
             if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
@@ -1009,7 +1067,7 @@ namespace StaticVoid.Authoring
         }
         // The kinds of record that fields refer to.
         static IEnumerable<string> Referred(IEnumerable<FieldType> fields) => (fields ?? new FieldType[0]).Where(f => f != null).SelectMany(f => Referred(f.Fields).Concat(Referred(new[] { f.Of, f.Keys })).Concat(f.Or).Append(f.To)).Where(k => k != "");
-        public void MarkSaved() { foreach (var f in files) f.Saved = f.Json.Text; Settle(); }
+        public void MarkSaved() { foreach (var f in files) f.MarkSaved(); Settle(); }
 
         /// What has been changed, record by record, for people to look over.
         public List<RecordChange> Changes()

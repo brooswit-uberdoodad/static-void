@@ -265,9 +265,15 @@ see sounds, characters or what players see of items at all, and says nothing of 
 The save holds to this by itself. A changed file must be the same as it was in
 everything but its records of these kinds, or nothing is saved (`no-validator`).
 Such a record can be added, but not taken out or get another number or name, as
-saved worlds and a game's code may go by it. A new one can until it is saved: a
+saved worlds and a game's code may go by it. Its form shows it, says so and has
+nothing to type it in. A new one can until it is saved: a
 mount or a spawn list has its name at the top of its form for as long, if
-nothing goes by it yet. Sounds have neither, and nothing
+nothing goes by it yet. So can one of several that shared a number when
+they were saved, or one without, so that this can be put right. What is in one
+other record goes by its name there only, as each town has its own studies, and
+a new one that is given the name of one that was there doesn't free that one:
+the editor follows each record from the last save through every change, undo and redo, and never
+goes by what it looks like. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
 kind. A building's tiles are told apart in their own tileset only: two may each
 have a wall. One can be taken out unless the stairs go by it or it is the last,

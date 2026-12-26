@@ -106,6 +106,7 @@ static class EditorCheck
             Look(e, Window(e, link), game);
             string another = Wrong(e, Window(e, link), link, game, tile);
             Again(link, game, tile, another);
+            Names(link, game);
             Goals(link, game);
             Sounds(link, game);
             Items(link, game);
@@ -431,6 +432,52 @@ static class EditorCheck
     /** Picks a kind of data, wherever in their list it is. */
     static void Kind(Page p, string name) { p.Press(p.Reach(name, new Box(100, 500, 1, 1))); }
 
+    // What the game has a record by is shown and stays. That of a new one is typed, until it is saved.
+    static void Names(Link link, string game)
+    {
+        const string stays = "This stays: nothing here can tell what goes by it.";
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var kind = e.Data.TypeOf("tile");
+        var r = e.Data.Records(kind).First(x => e.Data.Locked(x) == null);
+        string label = kind.Fields.First(f => f.Key == kind.Key).Label, was = Now(link, r.File);
+        Find(e, p, r);
+        That(p.Sees(stays) && p.Sees(r.Key), "the number of a tile that the game has: " + p.All());
+        var at = p.Find(label);
+        p.Press(at.X + 200, at.Y + at.H / 2);
+        p.Type("4321"); p.Hit(EditorKey.Enter);
+        That(!e.Data.Changed && e.Data.Find("tile", r.Key, r.File) != null, "typing there changes nothing");
+        Picture(p, game, "19-name-kept");
+        Find(e, p, r);
+        p.Press("Duplicate"); Wait(p);
+        That(!p.Sees(stays), "the number of a new tile can be another: " + p.All());
+        p.Press(p.Beside(label)[0]);
+        p.Type("4321"); p.Hit(EditorKey.Enter); Wait(p);
+        That(e.Record.Key == "4321", "and is: " + e.Record.Key);
+        Picture(p, game, "19-name-new");
+        // The one that the game has is changed, and the new one gets its number: the first is still the one that stays.
+        Func<string, ResourceRecord[]> those = key => e.Data.Records(kind).Where(x => x.File == r.File && x.Key == key).ToArray();
+        Action<string> type = key => { p.Press(p.Beside(label)[0]); p.Type(key); p.Hit(EditorKey.Enter); Wait(p); };
+        e.Data.Set(those(r.Key)[0], new[] { "rgb" }, "1193046");
+        type(r.Key);
+        That(those(r.Key).Length == 2 && !p.Sees(stays), "a new tile with the number of one that the game has: " + p.All());
+        e.Go(those(r.Key)[0]); Wait(p);
+        That(p.Sees(stays) && e.Record.Node["rgb"].Text == "1193046", "which was changed, and stays: " + p.All());
+        e.Go(those(r.Key)[1]); Wait(p);
+        That(!p.Sees(stays), "so the new one is put right: " + p.All());
+        type("4321");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *") && Now(link, r.File) != was, "a new tile is saved: " + p.All());
+        That(p.Sees(stays), "and from then on it stays: " + p.All());
+        // Opened again, both are there, each by its own number.
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        kind = e.Data.TypeOf("tile");
+        That(those(r.Key).Length == 1 && those(r.Key)[0].Node["rgb"].Text == "1193046" && those("4321").Length == 1 && those("4321")[0].Node["rgb"]?.Text != "1193046", "saved as they were meant");
+        foreach (string key in new[] { r.Key, "4321" }) { e.Go(those(key)[0]); Wait(p); That(p.Sees(stays), "and " + key + " stays: " + p.All()); }
+        File.WriteAllText(Path.Combine(link.Root, r.File), was);
+    }
     static void Goals(Link link, string game)
     {
         var e = new EditorScreen(link);
@@ -1293,7 +1340,7 @@ static class EditorCheck
 
         // A set of gear goes by the places it is in, and what is free is there to add.
         p.Press("#1"); Wait(p);
-        p.Reach("+ Off hand", p.Find("#1"));
+        p.Reach("+ Ring (*Right)", p.Find("#1"));
         Picture(p, game, "14-gear");
         string slot = e.Data.Records(e.Data.TypeOf("equipment-slot")).First(s => unit.Node["gear"].Members[0].Value[s.Key] != null && s.Key == "head").Title;
         That(p.Sees("Main hand") && p.Sees(slot) && p.Sees("+ Ring (*Left)") && p.Sees("+ Ring (*Right)"), "the places: " + p.All());
@@ -1351,6 +1398,21 @@ static class EditorCheck
         e.Go(study); Wait(p);
         That(p.Sees("Studied at") && p.Sees("For whom (*") && p.Sees("Cost") && p.Sees(file + ", in " + town.Name), "a study of a town: " + p.All());
         Picture(p, game, "13-study");
+        // Its name stays, also where another town has a study of that name, and one that is made since doesn't free it.
+        const string stays = "This stays: nothing here can tell what goes by it.";
+        var shared = all.FirstOrDefault(r => all.Count(o => o.Key == r.Key) > 1) ?? study;
+        e.Go(shared); Wait(p);
+        That(p.Sees(stays), "the name of a study that the game has: " + p.All());
+        Picture(p, game, "13-study-name");
+        p.Press("Duplicate"); Wait(p);
+        That(!p.Sees(stays), "that of a new one can be another: " + p.All());
+        p.Press(p.Beside("Name")[0]);
+        p.Type(shared.Key); p.Hit(EditorKey.Enter); Wait(p);
+        That(e.Record.Key == shared.Key && !p.Sees(stays), "also once it is that of one that was there: " + p.All());
+        e.Go(e.Data.Records(shared.Type).First(r => r.Is(shared))); Wait(p);
+        That(p.Sees(stays), "which stays: " + p.All());
+        while (e.Data.Changed) e.Data.Undo();
+        e.Go(study); Wait(p);
         // Those of its own town: that it trains, and that they call.
         var called = e.Data.In(town, e.Data.TypeOf("called-unit"));
         var other = e.Data.Records(e.Data.TypeOf("called-unit")).First(r => !called.Any(c => c.Is(r)));
