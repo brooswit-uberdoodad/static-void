@@ -36,6 +36,7 @@ namespace StaticVoid.Authoring
         public static List<FormRow> Of(ProjectData project, ResourceRecord record)
         {
             var problems = project.Problems(record);
+            if (record.Type.Body != null && record.Type.Body.Kind != "record") return new List<FormRow> { Row(project, record, record.Type.Body, record.Type.Body.Label, record.Node, new string[0], problems, false) };
             return Fields(project, record, record.Node, record.Type.Fields, new string[0], problems, record.Type.Shape == "record" ? record.Type.Keys : null);
         }
 
@@ -76,7 +77,7 @@ namespace StaticVoid.Authoring
                     foreach (string key in project.KeysLeft(record, f.Keys, value)) row.Rows.Add(Row(project, record, f.Of, project.Called(f.Keys, key), null, path.Append(key).ToArray(), problems, true));
             }
             // They have forms of their own.
-            else if (f.Kind == "records" && value.Kind == JsonKind.Array) row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max);
+            else if (f.Kind == "records" && value.Kind == (f.Named ? JsonKind.Object : JsonKind.Array)) row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max);
             else if (value.Kind == JsonKind.Object) row.Rows = Fields(project, record, value, f.Kind == "record" ? f.Fields : null, path, problems, null);
             else if (value.Kind == JsonKind.Array)
             {
@@ -126,7 +127,8 @@ namespace StaticVoid.Authoring
         {
             if (f != null && f.As != "") return JsonText.Quote(ProjectData.Calls(f, r).FirstOrDefault() ?? "");
             var own = r.Type.Shape == "list" && r.Node.Kind == JsonKind.Object ? r.Node[r.Type.Key] : null;
-            bool number = was != null && !was.Holds && was.Text != "" ? was.Kind == JsonKind.Number : own != null && own.Kind == JsonKind.Number;
+            // As it stood where nobody has described it, as it may be meant so there.
+            bool number = was != null && !was.Holds && was.Text != "" && (f == null || own == null) ? was.Kind == JsonKind.Number : own != null && own.Kind == JsonKind.Number;
             return number ? r.Key : JsonText.Quote(r.Key);
         }
 
@@ -188,6 +190,9 @@ namespace StaticVoid.Authoring
                 int size = home != null ? ProjectData.DrawnSize(home, f) : of == null ? 0 : ProjectData.DrawnSize(of.Home, f);
                 return size == 0 ? null : "[" + string.Join(", ", Enumerable.Repeat(JsonText.Quote(new string('.', size)), size)) + "]";
             }
+            // As many as it has to have, each with nothing in it.
+            if (f.AsMany != "") return of != null && f.Of != null && ProjectData.Many(of, f) is int many && Fresh(project, f.Of, null, of) is string each ? "[" + string.Join(", ", Enumerable.Repeat(each, many)) + "]" : null;
+            if (f.Named) return "{}";
             switch (f.Kind)
             {
                 case "int":

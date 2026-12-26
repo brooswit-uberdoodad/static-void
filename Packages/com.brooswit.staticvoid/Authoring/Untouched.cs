@@ -13,6 +13,7 @@ namespace StaticVoid.Authoring
     {
         const string Stays = "Nothing can check this field, so it has to stay as it was.";
         static bool Record(FieldType f, JsonNode v) => (f?.Kind == "record" || f?.Kind == "signs") && v?.Kind == JsonKind.Object;
+        static bool Records(FieldType f, JsonNode v) => f?.Kind == "records" && v?.Kind == (f.Named ? JsonKind.Object : JsonKind.Array);
         static bool List(FieldType f, JsonNode v) => f?.Kind == "list" && v?.Kind == JsonKind.Array;
         // A field that is described and still not to be changed is as one that isn't.
         // Where each name in it stands for the same kind of thing, all that are there are known.
@@ -43,7 +44,7 @@ namespace StaticVoid.Authoring
         {
             List<string> all;
             // Those are records of their own, and looked at as such.
-            if (f?.Kind == "records" && v?.Kind == JsonKind.Array) return null;
+            if (Records(f, v)) return null;
             if (Record(f, v))
             {
                 all = Known(f, v).Select(x => (x.Key, Hidden(x.Of, v[x.Key]))).Where(x => x.Item2 != null).Select(x => JsonText.Quote(x.Item1) + ":" + x.Item2).ToList();
@@ -83,12 +84,12 @@ namespace StaticVoid.Authoring
         public static List<(string[] path, string text)> Look(ResourceType type, JsonNode before, JsonNode after)
         {
             var all = new List<(string[], string)>();
-            if (type.Fields != null) Look(new FieldType { Kind = "record", Fields = type.Fields }, before, after, new string[0], all);
+            if (type.Body != null) Look(type.Body, before, after, new string[0], all);
             return all;
         }
         static void Look(FieldType f, JsonNode a, JsonNode b, string[] path, List<(string[], string)> all)
         {
-            if (Same(a, b) || f.Kind == "records" && a?.Kind == JsonKind.Array && b?.Kind == JsonKind.Array) return;
+            if (Same(a, b) || Records(f, a) && Records(f, b)) return;
             if (Record(f, a) && Record(f, b))
             {
                 foreach (var x in Known(f, a, b)) Look(x.Of, a[x.Key], b[x.Key], path.Append(x.Key).ToArray(), all);

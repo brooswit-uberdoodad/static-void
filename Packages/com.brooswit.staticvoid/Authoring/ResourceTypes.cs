@@ -56,6 +56,8 @@ namespace StaticVoid.Authoring
         public string Written(string option) => AsNumber ? option : JsonText.Quote(option);
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
+        /// Whether those are written as numbers.
+        public bool OtherNumber;
         /// Other kinds of record, beside To, that a reference may be to.
         public string[] Or = { };
         /// A reference that may be any name where the game has no such records at all.
@@ -66,6 +68,10 @@ namespace StaticVoid.Authoring
         public string[] By = { };
         /// What an entry of a list is.
         public FieldType Of;
+        /// Of a list: the field of the record that this one is in which says how many entries it has.
+        public string AsMany = "";
+        /// Of records in this one: each goes by a name before it, and not by its place in a list.
+        public bool Named;
         /// What something goes by here instead of a sign: one of the Options, a
         /// name as Pattern has it, or a record of the kind To, if there are any.
         public FieldType Keys;
@@ -92,7 +98,7 @@ namespace StaticVoid.Authoring
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
-            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
+            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]); f.AsMany = Text(n, "asMany"); f.Named = Yes(n, "named"); f.OtherNumber = n["other"] != null && n["other"].Members.Exists(m => m.Value.Kind == JsonKind.Number);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
             if (n["first"] != null) f.First = Plain(n["first"]);
@@ -161,6 +167,9 @@ namespace StaticVoid.Authoring
         public bool Saves;
         /// Null where nobody has described them: the form goes by what is there.
         public FieldType[] Fields;
+        /// All of it as one field: a record with those fields, or, where it has none that
+        /// everyone knows, what goes by the names in it. Null where nobody described it.
+        public FieldType Body;
         public Reference[] References;
         /// Of those that go by a name before them in the file: what such a name has
         /// to be, as a field. Null where nobody described that.
@@ -169,6 +178,8 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n)
         {
             var type = Each(n);
+            if (n["body"] != null) { type.Body = FieldType.Read(n["body"]); type.Fields = new FieldType[0]; }
+            else if (type.Fields != null) type.Body = new FieldType { Kind = "record", Fields = type.Fields };
             if (n["once"]?["among"] != null) foreach (var m in n["once"]["among"].Members) type.OnceAmong[m.Key] = FieldType.Texts(m.Value);
             if (n["once"]?["held"] != null)
                 type.OnceHeld = n["once"]["held"].Members.ConvertAll(m => new Held

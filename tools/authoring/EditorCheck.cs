@@ -113,6 +113,7 @@ static class EditorCheck
             Folk(link, game);
             Plans(link, game);
             TownTiles(link, game);
+            Walls(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -967,6 +968,93 @@ static class EditorCheck
             Picture(p, game, "17-not-turned");
             e.Data.Undo(); Wait(p);
         }
+    }
+    /// What stands along the sides of those: painted a side at a time, over what is there, above it and where nothing was.
+    static void Walls(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        Func<ResourceRecord> pattern = () => e.Data.Records(e.Data.TypeOf("town-wall-pattern")).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node.Members.Count > 1);
+        var wall = pattern();
+        if (wall == null) return;
+        string file = wall.File, was = Now(link, file), side = wall.Node.Members[0].Key;
+        int size = int.Parse(wall.Home["tileSize"].Text), storey = int.Parse(wall.Home["storeyHeight"].Text);
+        Func<int, int, string> at = (i, j) => { var column = e.Record.Node[side].Members[i].Value; return j < column.Members.Count ? column.Members[j].Value.Text : ""; };
+        e.Go(wall); Wait(p);
+        That(p.Sees("One side of a tile from outside*") && p.Sees(side) && p.Sees("*Pick a block*next storey begins.") && p.Every(size + " columns, painted in the picture").Count > 0, "a wall: " + p.All());
+        Picture(p, game, "18-wall");
+
+        // What there is to paint with is in one line, just above the button for another.
+        string low = at(0, 0), other = wall.Node.Members.SelectMany(m => m.Value.Members).SelectMany(c => c.Value.Members).Select(v => v.Value.Text).First(t => t != low && t != "0");
+        Func<string, List<Box>> pots = key => p.Every(key).Where(b => Math.Abs(p.Find("Another block…").Y - b.Y - 32) < 12 && b.X >= p.Find("One side of a tile*").X).ToList();
+        Func<Box> corner = () => p.Every(at(0, 0)).Except(pots(at(0, 0))).Where(b => b.X > p.Find("One side of a tile*").X).OrderBy(b => b.X).ThenByDescending(b => b.Y).First();
+        Box first = corner();
+        p.Press(pots(other).Last()); Wait(p);
+        p.Press(first); Wait(p);
+        Same(at(0, 0), other, "one block of it");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        string[] had = was.Split('\n'), now = Now(link, file).Split('\n');
+        That(p.Sees("Saved *") && now.Length == had.Length && now.Where((l, i) => l != had[i]).Count() == 1, "one line of the file: " + p.All());
+        File.WriteAllText(link.Root + "/" + file, was);
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        e.Go(pattern()); Wait(p);
+        first = corner();
+
+        // Along the top of it in one go, which one undo takes back.
+        string whole = e.Data.TextOf(file);
+        float cell = first.Y - p.Every(at(0, 1)).Except(pots(at(0, 1))).Where(b => Math.Abs(b.X + b.W / 2 - first.X - first.W / 2) < 9 && b.Y < first.Y).Max(b => b.Y), x = first.X + first.W / 2, y = first.Y + first.H / 2;
+        p.Press(pots(other).Last()); Wait(p);
+        p.Drag(x, y - storey * cell, (size - 1) * cell, 0); Wait(p);
+        Same(string.Join(" ", Enumerable.Range(0, size).Select(i => at(i, storey))), string.Join(" ", Enumerable.Repeat(other, size)), "one row more, above the next storey's floor");
+        That(e.Data.Problems(e.Record).Count == 0, "which is right");
+        Picture(p, game, "18-higher");
+        p.Press(pots("×").Last()); Wait(p);
+        p.Press(x, y - storey * cell); Wait(p);
+        Same(e.Record.Node[side].Members[0].Value.Members.Count.ToString(), storey.ToString(), "nothing on top is no part of it");
+        p.Press(x, y - cell); Wait(p);
+        Same(at(0, 1) + " of " + e.Record.Node[side].Members[0].Value.Members.Count, "0 of " + storey, "a hole in it is");
+        Picture(p, game, "18-hole");
+        // Up to the top of the drawing: it is higher from then on, and not while it is painted.
+        p.Press(pots(other).Last()); Wait(p);
+        p.Drag(x, y - (storey + 1) * cell, 2 * cell, 0); Wait(p);
+        Same(string.Join(" ", Enumerable.Range(0, 3).Select(i => e.Record.Node[side].Members[i].Value.Members.Count)), string.Join(" ", Enumerable.Repeat(storey + 2, 3)), "as high as the drawing was");
+        Picture(p, game, "18-highest");
+        for (int i = 0; i < 4; i++) e.Data.Undo();
+        Wait(p);
+        Same(e.Data.TextOf(file), whole, "four times back");
+
+        // Along a side that has nothing yet.
+        string free = p.All().Split(new[] { " | " }, StringSplitOptions.None).FirstOrDefault(t => t.StartsWith("+ ") && e.Data.KeysLeft(e.Record, e.Record.Type.Body.Keys, e.Record.Node).Contains(t.Substring(2)));
+        if (free != null)
+        {
+            p.Press(free); Wait(p);
+            That(p.Sees("Nothing stands there yet.*"), "nothing there: " + p.All());
+            p.Press(pots(other).Last()); Wait(p);
+            p.Press(x, y - cell); Wait(p);
+            var made = e.Record.Node[free.Substring(2)];
+            That(made != null && made.Members.Count == size && e.Data.Problems(e.Record).Count == 0, "a new side: " + p.All());
+            Picture(p, game, "18-new-side");
+            e.Data.Undo(); Wait(p);
+            p.Press(side); Wait(p);
+        }
+
+        // With any block there is, and with none that isn't one.
+        p.Press("Another block…"); Wait(p);
+        var blocks = e.Data.Choices(e.Record, e.Record.Type.Body.Of.Of.Of, e.Data.TypeOf("tile"));
+        Picture(p, game, "18-another");
+        var one = blocks.First(b => b.Key != low && b.Key != other);
+        p.Type(one.Key); p.Hit(EditorKey.Enter); Wait(p);
+        p.Press(x, y); Wait(p);
+        That(blocks.Any(b => b.Key == at(0, 0)) && at(0, 0) != low, "another block: " + at(0, 0));
+        e.Data.Undo(); Wait(p);
+        // What is wrong in it is said beside its name, with where.
+        e.Data.Set(e.Record, new[] { side, "1", "0" }, "987654"); Wait(p);
+        That(p.Sees("Column 2: There is no tile 987654."), "a block that isn't there: " + p.All());
+        Picture(p, game, "18-no-such-block");
+        e.Data.Undo(); Wait(p);
+        Same(Now(link, file), was, "and nothing is saved by looking");
     }
     static void Units(Link link, string game)
     {

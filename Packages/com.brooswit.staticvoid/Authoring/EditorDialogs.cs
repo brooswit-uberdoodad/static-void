@@ -126,6 +126,14 @@ namespace StaticVoid.Authoring
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
 
+        /// One of what a field of the record that is open could name, for a picture to paint with.
+        internal void PickOne(FieldType f, string title, string now, Action<string> pick)
+        {
+            var type = Data.TypeOf(f.To);
+            var all = Data.Choices(Record, f, type);
+            PickFrom(title, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => r.Key == now, r => pick(r.Key));
+        }
+
         /// A record to go by, for one more of what goes by those: a job for a unit, some of an item.
         void PickKey(FormRow row)
         {

@@ -175,19 +175,20 @@ namespace StaticVoid.Authoring
         {
             var f = row.Field;
             string id = Id(row.Path);
-            if (id == picked) at = y;
+            bool here = id == picked || picked != null && IsDrawn(row) && picked.StartsWith(id + "/", StringComparison.Ordinal);
+            if (here) at = y;
             bool nested = row.Value.Holds && !Chips(row) && !IsDrawn(row);
             if (nested) return Group(row, id, x, y, w, above);
             float start = y;
             float label = Math.Min(LabelWide, w * .36f);
             float tall = C.S.Tall(row.Label, Look.Text, label - 10), high = Math.Max(Look.Row, tall + 10);
             var line = new Box(x, y, w, high);
-            if (id == picked && C.Shows(line)) C.S.Fill(new Box(x - 10, y, 3, high - 4), Look.Accent);
+            if (here && C.Shows(line)) C.S.Fill(new Box(x - 10, y, 3, high - 4), Look.Accent);
             C.Words(x, y + (Look.Row - C.S.Tall("x", Look.Text, 1000)) / 2, label - 10, row.Label, Look.Text, row.Locked == null ? Look.Ink : Look.Dim);
             var control = new Box(x + label, y + 1, w - label - RemoveWide, Look.Row - 2);
             y += Math.Max(Look.Row, Control(row, id, control));
             if (row.CanRemove && Cross("remove " + id, new Box(x + w - RemoveWide + 4, start + 1, RemoveWide - 4, Look.Row - 2))) { C.Drop(); Try(() => Data.Remove(Record, row.Path)); }
-            string problem = wrongAt == id ? wrong : row.Problem;
+            string problem = wrongAt == id ? wrong : IsDrawn(row) ? Inside(row) : row.Problem;
             float under = x + label, wide = w - label - RemoveWide;
             if (problem != null) y += C.Words(under, y, wide, problem, Look.Small, Look.Bad) + 3;
             string why = row.Locked != null && row.Locked != above ? row.Locked : null;
@@ -206,7 +207,9 @@ namespace StaticVoid.Authoring
         }
 
         // Rows of signs are for the picture beside the form.
-        static bool IsDrawn(FormRow row) => row.Field.DrawnSize != "" && row.Value.Kind == JsonKind.Array;
+        static bool IsDrawn(FormRow row) => (row.Field.DrawnSize != "" || row.Field.AsMany != "") && row.Value.Kind == JsonKind.Array;
+        // What is wrong in one is said here, as what is in it has no rows of its own.
+        static string Inside(FormRow row, string at = "") => row.Problem != null ? at + row.Problem : row.Rows.Select((r, i) => Inside(r, at == "" && row.Field.AsMany != "" ? "Column " + (i + 1) + ": " : at)).FirstOrDefault(p => p != null);
         // Few values out of a few: all of them, to press.
         static bool Chips(FormRow row) => row.Value.Kind == JsonKind.Array && row.Field.Of?.Kind == "choice" && row.Value.Members.All(m => m.Value.Kind == (row.Field.Of.AsNumber ? JsonKind.Number : JsonKind.String) && row.Field.Of.Options.Contains(m.Value.Text));
 
@@ -316,6 +319,11 @@ namespace StaticVoid.Authoring
             var v = row.Value;
             bool free = row.Locked == null;
             if (Chips(row)) return ChipRow(row, id, box);
+            if (row.Field.AsMany != "" && IsDrawn(row))
+            {
+                C.Line(box, row.Value.Members.Count + (row.Value.Members.Count == 1 ? " column" : " columns") + ", painted in the picture", Look.Text, Look.Dim);
+                return 0;
+            }
             if (IsDrawn(row))
             {
                 int size = ProjectData.DrawnSize(Record.Home, row.Field);

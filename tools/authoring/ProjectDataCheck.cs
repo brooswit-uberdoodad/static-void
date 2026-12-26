@@ -35,6 +35,7 @@ static class ProjectDataCheck
             if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); Plans(File.ReadAllText(args[1])); }
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-structure") Scopes(File.ReadAllText(args[1]), all);
             if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-tileset") TownTiles(File.ReadAllText(args[1]), all);
+            if (all.Root["kinds"]?.Members[0].Value["kind"].Text == "town-wall-pattern") WallPatterns(File.ReadAllText(args[1]), all);
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -245,7 +246,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -309,6 +310,13 @@ static class ProjectDataCheck
             var says = wrong(p).Where(x => c["kindOf"] == null || x.Record.Type.Id == c["kindOf"].Text).Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
             string what = c[kind].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
+        }
+        foreach (var c in cases["fine"]?.Members.Select(m => m.Value).ToList() ?? new List<JsonNode>())
+        {
+            var p = game();
+            var record = those(p)[good.IndexOf(c[kind].Text)];
+            if (c["value"] == null) p.Remove(record, P(c["field"].Text)); else p.Set(record, P(c["field"].Text), all.Raw(c["value"]));
+            That(!wrong(p).Any(), all.Raw(c) + " gives " + string.Join("; ", wrong(p).Select(x => string.Join("/", x.Path) + ": " + x.Text)));
         }
     }
     // Two tilesets with some of the same names: a plan is offered, and is a user of, what is in its own.
@@ -403,6 +411,56 @@ static class ProjectDataCheck
         p.Delete(made);
         while (p.CanUndo != null) p.Undo();
         Same(p.TextOf("t"), was, "all taken back");
+    }
+    // What stands along the sides of a tileset's tiles: each by its name in it, and all of it is one map by the words on those sides.
+    static void WallPatterns(string description, JsonText all)
+    {
+        var walls = all.Root["kinds"].Members[0].Value["good"];
+        Func<ProjectData> game = () => Holding(description, "town-wall-pattern", all, all.Root["document"], walls.Members.Select(m => m.Value), null, walls.Members.Select(m => m.Key).ToArray(), "stone");
+        var p = game();
+        string was = p.TextOf("t");
+        var type = p.TypeOf("town-wall-pattern");
+        Func<string, string, ResourceRecord> of = (home, name) => p.In(p.Find("town-tileset", home), type).Single(r => r.Key == name);
+        Func<string> wrong = () => string.Join("; ", p.Problems().Where(x => x.Record.File == "t").Select(x => x.Record.Type.Id + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
+        Func<string, string, string> left = (home, name) => { var r = of(home, name); return string.Join(" ", p.KeysLeft(r, type.Body.Keys, r.Node).Distinct().OrderBy(x => x, StringComparer.Ordinal)); };
+        Same(left("hut", "wall") + ", " + left("stone", "wall") + ", " + left("stone", "tower"), "open, arch open, open", "the sides with nothing yet, by the tiles of each");
+        Same(string.Join(" ", p.Choices(of("stone", "wall"), type.Body.Of.Of.Of, p.TypeOf("tile")).Select(r => r.Key)), "4", "made of what is a block");
+
+        // Its form is that map, with one row for each side, also those with nothing.
+        var form = Form.Of(p, of("stone", "wall")).Single();
+        Same(form.Label + " " + string.Join(" ", form.Rows.Where(r => r.Value != null).Select(r => r.Label)), "Sides solid door", "the sides that are there");
+        // A new side is as many columns with nothing in them as the tileset's tiles are wide.
+        string fresh = Form.Fresh(p, type.Body.Of, null, of("stone", "wall"));
+        Same(fresh, "[[], [], [], []]", "a new side");
+        p.Set(of("stone", "wall"), P("arch"), fresh);
+        Same(wrong() + string.Join(" ", of("stone", "wall").Node.Members.Select(m => m.Key)), "solid door arch", "one more side");
+        p.Set(of("stone", "wall"), P("arch", "1"), "[0, 4]");
+        Same(wrong() + p.TextOf("t").Contains("\"arch\": [[], [0, 4], [], []]"), "True", "and one column of it");
+        // It goes with the only tile that has that side.
+        That(p.UsedBy(p.In(p.Find("town-tileset", "stone"), p.TypeOf("town-tile")).Single(t => t.Key == "nook")).Any(r => r.Is(of("stone", "wall"))), "which tile that needs");
+        p.Remove(of("stone", "wall"), P("arch"));
+
+        // By name in their own tileset only: another may have the same.
+        That(Refused(() => p.Delete(of("stone", "tower"))).Contains("used by"), "a plan stands in it");
+        var more = p.Duplicate(of("stone", "wall"));
+        Same(wrong() + more.Key + " " + more.HomePath.Last(), "wall-copy stone", "one more like it, beside it");
+        more = p.Rename(more, "fence");
+        Same(wrong() + more.Key, "fence", "by another name");
+        That(Refused(() => p.Rename(more, "tower")) != "", "not by one that is there");
+        var plan = p.Find("town-structure", "keep");
+        p.Set(plan, P("levels", "0", "frame"), "\"fence\"");
+        Same(wrong(), "", "a plan has it");
+        That(Refused(() => p.Delete(more)).Contains("used by"), "and needs it then");
+        That(Refused(() => p.Rename(more, "hedge")) == "It is used as fence by town structure keep.", "under that name");
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("t"), was, "all taken back");
+        // One in a tileset of the same name's twin can go, and be made from nothing.
+        p.Delete(of("stone", "wall"));
+        Same(wrong() + string.Join(" ", p.In(p.Find("town-tileset", "stone"), type).Select(r => r.Key)), "tower", "one that nothing needs");
+        var made = p.AddIn(p.Find("town-tileset", "stone"), P("frames"), type);
+        Same(wrong() + made.Key + " " + made.Node.Members.Count, "new-town-wall-pattern 0", "a new one, with nothing along any side");
+        while (p.CanUndo != null) p.Undo();
+        Same(p.TextOf("t"), was, "and that as well");
     }
     // A list that says of what format it is, that has an end, and of which a game has a few.
     static void Lists(string description)
