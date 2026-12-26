@@ -7,8 +7,8 @@ the engine's own rules decide what is valid. It knows no game.
 **Now there is** a start screen that asks which game to open, and for that game
 its data, saving, the whole window with its lists, forms and pickers, a picture
 to drag boxes in, and beside it the tile as the engine draws it. What it saved
-can be played, by a command of its own (below). What is missing is a button in
-the window for playing.
+can be played, by a command of its own (below). What is missing is
+what **Load** in the start screen needs to play a game there.
 
 ## Starting it
 
@@ -32,13 +32,19 @@ Unity starts, put an `EditorApp` on an empty object in an empty scene, and play.
 
 ## Which game
 
-The start screen has the games that were opened lately, and folders to go
-through, or a path to type, for any other. For the game that is picked it offers
+Static Void starts by asking for a game's folder, and whether to load that game
+or to edit it. The path can be typed or pasted, and **Choose a folder…** opens
+the computer's own window for that, where whoever started the host has one
+(`pick` of `host.cjs`). Elsewhere **Look for a folder…** goes through the folders
+in the start screen itself. Below are the games that were loaded or edited
+lately: a click puts the folder of one in place.
 
-- **Work on a copy**: makes one and opens that. The game is only read.
-- **Open the game itself**: what is saved goes into the game's own files, and
-  the ones that change are kept as they were before.
-- **Go on with this copy**, where it is a copy that was made here.
+- **Load** plays the game, where whoever started the host can (`load` of
+  `host.cjs`). Started as above it only edits, and says so.
+- **Edit** opens it in the editor. Unless **Change the game itself** is picked
+  that is a copy, made then, and the game is only read. Otherwise what is saved
+  goes into the game's own files, and the ones that change are kept as they were
+  before. A copy that was made here is gone on with as it is.
 
 A folder that isn't there, isn't a game or has something missing is said in
 words, with what is missing. **Games** in the window goes back to the start

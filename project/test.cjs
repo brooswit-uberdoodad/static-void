@@ -11,7 +11,7 @@ const {createHash} = require('node:crypto')
 const http = require('node:http')
 const {spawn, spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
-const {openProject, kindOf} = require('./open.cjs')
+const {openProject, kindOf, ProjectError} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
 const {inventory, valuesAt} = require('./inventory.cjs')
 const {check, rulesOf} = require('./check.cjs')
@@ -555,7 +555,7 @@ test('the host: games, to who has the key', async () => {
     assert.deepEqual((await ask(h, 'POST', '/game', {root: dir})).body, taken.body)
     assert.equal(game.body.copy, false)
     const lately = [{path: dir, name: 'Pocket Yard', copy: false, days: 0}]
-    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: lately})
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: lately, picks: false, loads: false})
     assert.deepEqual((await ask(h, 'POST', '/folder', {path: dir})).body.game, {name: 'Pocket Yard', copy: false})
     const nowhere = await ask(h, 'POST', '/open', {path: path.join(dir, 'gone'), copy: true})
     assert.deepEqual([nowhere.status, Object.keys(nowhere.body)], [409, ['problem']])
@@ -565,7 +565,7 @@ test('the host: games, to who has the key', async () => {
 
     // Neither without the key, nor by another name that leads here, as a page's own can be made to.
     for (const headers of [{[KEY]: ''}, {[KEY]: h.key.slice(1)}, {[KEY]: h.key.slice(1) + (h.key[0] === '0' ? '1' : '0')}, {host: 'game.example:' + new URL(h.address).port}, {host: 'localhost:' + new URL(h.address).port}])
-      for (const [method, url] of [['GET', '/game'], ['GET', '/recents'], ['POST', '/save'], ['POST', '/open'], ['POST', '/folder'], ['POST', '/forget'], ['POST', '/game']]) {
+      for (const [method, url] of [['GET', '/game'], ['GET', '/recents'], ['POST', '/save'], ['POST', '/open'], ['POST', '/folder'], ['POST', '/forget'], ['POST', '/pick'], ['POST', '/load'], ['POST', '/game']]) {
         const no = await ask(h, method, url, method === 'POST' ? {} : undefined, headers)
         assert.equal(no.status, 403)
         assert.deepEqual(Object.keys(no.body), ['problem'])
@@ -592,9 +592,50 @@ test('the host: games, to who has the key', async () => {
     fs.writeFileSync(path.join(dir, 'data/world.json'), Buffer.concat([fs.readFileSync(path.join(dir, 'data/world.json')), Buffer.from([0xff])]))
     const some = await ask(h, 'GET', '/game')
     assert.deepEqual([some.status, Object.keys(some.body.files), some.body.project.problems.map(x => x.file)], [200, ['data/tiles.json'], ['data/world.json']])
-    assert.deepEqual((await ask(h, 'POST', '/forget', {path: dir})).body, {recents: []})
+    assert.deepEqual((await ask(h, 'POST', '/forget', {path: dir})).body, {recents: [], picks: false, loads: false})
+    const unasked = await ask(h, 'POST', '/pick', {})
+    assert.equal(unasked.status, 409)
+    assert.match(unasked.body.problem, /no window/)
+    const unplayed = await ask(h, 'POST', '/load', {path: dir})
+    assert.deepEqual([unplayed.status, unplayed.body.problem], [409, "Games can't be loaded from here."])
+    assert.deepEqual(all.recents(), [], 'and it isn\'t listed as opened')
   } finally { await h.close() }
   await assert.rejects(ask(h, 'GET', '/game'))
+})
+
+test('the host in a desktop app: a window to pick a folder in, and why what it was started with isn\'t open', async () => {
+  const dir = copy(), {all} = mine(), answers = [undefined, dir], h = await host(all, {pick: async () => answers.shift(), started: 'There is no folder at C:/gone.'})
+  try {
+    assert.deepEqual((await ask(h, 'GET', '/recents')).body, {recents: [], picks: true, loads: false, started: 'There is no folder at C:/gone.'})
+    assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: ''})
+    assert.deepEqual((await ask(h, 'POST', '/pick', {})).body, {path: dir})
+    assert.equal((await ask(h, 'POST', '/open', {path: dir + ' other'})).status, 409)
+    assert('started' in (await ask(h, 'GET', '/recents')).body)
+    assert.equal((await ask(h, 'POST', '/open', {path: dir})).status, 200)
+    assert(!('started' in (await ask(h, 'GET', '/recents')).body), 'it is over once a game is open')
+  } finally { await h.close() }
+})
+
+test('the host where games can be played: loads what is a game, and lists it', async () => {
+  const dir = copy(), {all} = mine(), played = [], h = await host(all, {started: 'There is no folder at C:/gone.', load: async at => { if (played.push(at) === 1) throw new ProjectError('no', 'Not today.') }})
+  try {
+    assert.equal((await ask(h, 'GET', '/recents')).body.loads, true)
+    const before = print(dir)
+    for (const wrong of [path.join(dir, 'gone'), path.dirname(dir), 'games/mine', undefined]) {
+      const no = await ask(h, 'POST', '/load', {path: wrong})
+      assert.deepEqual([no.status, Object.keys(no.body)], [409, ['problem']], String(wrong))
+    }
+    assert.deepEqual(played, [])
+    const no = await ask(h, 'POST', '/load', {path: dir})
+    assert.deepEqual([no.status, no.body.problem], [409, 'Not today.'])
+    assert('started' in (await ask(h, 'GET', '/recents')).body)
+    assert.deepEqual((await ask(h, 'POST', '/load', {path: `"${dir}"`})).body, {})
+    assert.deepEqual(played, [dir, dir])
+    const now = (await ask(h, 'GET', '/recents')).body
+    assert.deepEqual([now.recents.map(g => [g.path, g.copy]), 'started' in now], [[[dir, false]], false])
+    assert.deepEqual(print(dir), before, 'its folder is as it was')
+    assert.deepEqual((await ask(h, 'GET', '/game')).body, {none: true}, 'and it isn\'t open to edit')
+  } finally { await h.close() }
 })
 
 /** A folder with the names that a build of the editor has. */

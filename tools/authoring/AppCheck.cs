@@ -247,9 +247,9 @@ static class AppCheck
         var p = new AppPage(app, ugly, 1.5f);
         Wait(p);
         var e = app.Screen;
-        That(e.Data == null && p.Sees("Open a game"), "it asks which game to open: " + p.All());
+        That(e.Data == null && p.Sees("Load") && p.Sees("Edit"), "it asks which game to open: " + p.All());
         Keep(p, game, "4-start");
-        p.Press("Go on with this copy");
+        p.Press("Edit");
         Wait(p);
         That(e.Data != null && !e.Data.Changed && e.Data.Problems().Count == 0, "it opens again, and nothing is wrong with it: " + string.Join("; ", e.Data?.Problems().Select(o => o.Text)));
         e.Go(e.Data.Find("tile", key));

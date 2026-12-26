@@ -18,19 +18,38 @@ const {games} = require('./games.cjs')
 
 const KEY = 'x-static-void-key', most = 256 << 20
 
+/** What the start screen begins with. started: why the game that this was started with isn't open. */
+const known = (games, body, {pick, load, started}) => ({recents: games.recents(), picks: Boolean(pick), loads: Boolean(load), ...started && {started}})
+
 /** What the editor asks, by address: with GET, or with POST and a JSON object. */
 const asks = {
   GET: {
     // Where a window begins: with the game opened last, or by asking which.
     '/game': games => games.again() ?? {none: true},
-    '/recents': games => ({recents: games.recents()}),
+    '/recents': known,
   },
   POST: {
     '/game': (games, {root}) => games.again(String(root)),
-    '/open': (games, {path, copy}) => games.open(path, {copy: copy === true}),
+    '/open': (games, {path, copy}, about) => {
+      const game = games.open(path, {copy: copy === true})
+      delete about.started
+      return game
+    },
     '/save': (games, {root, ...body}) => games.save(root, body),
     '/folder': (games, {path}) => games.folder(path),
-    '/forget': (games, {path}) => { games.forget(path); return {recents: games.recents()} },
+    '/forget': (games, {path}, about) => { games.forget(path); return known(games, null, about) },
+    // Whoever started this can have the computer's own window for picking a folder. "": none was picked.
+    '/pick': async (games, body, {pick}) => {
+      if (!pick) throw new ProjectError('no-window', 'There is no window to pick a folder in here. Go through the folders instead.')
+      return {path: await pick() || ''}
+    },
+    // And can play a game, in the editor's place.
+    '/load': async (games, {path}, about) => {
+      if (!about.load) throw new ProjectError('no-player', "Games can't be loaded from here.")
+      await about.load(games.look(path))
+      delete about.started
+      return {}
+    },
   },
 }
 
@@ -54,9 +73,11 @@ const PAGE = {
 }
 
 /** Starts for what games.cjs has. app: the folder of the editor's build, to give
- * a browser as well. {address, key, link (with app), close}. */
-function host(games, {app, port = 0, key = randomBytes(32).toString('hex')} = {}) {
-  const wanted = Buffer.from(key), pages = app === undefined ? {} : appFiles(app)
+ * a browser as well. pick: asks the user for a folder, and gives its path or
+ * nothing. load: plays the game in a directory. started: why the game that it was
+ * started with isn't open. {address, key, link (with app), close}. */
+function host(games, {app, pick, load, started, port = 0, key = randomBytes(32).toString('hex')} = {}) {
+  const about = {pick, load, started}, wanted = Buffer.from(key), pages = app === undefined ? {} : appFiles(app)
   const server = http.createServer(async (request, response) => {
     const answer = (status, body) => { response.writeHead(status, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'}); response.end(JSON.stringify(body)) }
     try {
@@ -70,14 +91,14 @@ function host(games, {app, port = 0, key = randomBytes(32).toString('hex')} = {}
       // A page elsewhere can give its own name this address, but not this name.
       if (!here || has.length !== wanted.length || !timingSafeEqual(has, wanted)) return answer(403, {problem: 'This is for the editor that was started with it.'})
       const ask = Object.hasOwn(asks, request.method) && Object.hasOwn(asks[request.method], request.url) && asks[request.method][request.url]
-      if (ask && request.method === 'GET') return answer(200, ask(games))
+      if (ask && request.method === 'GET') return answer(200, ask(games, null, about))
       if (ask) {
         const parts = []
         let size = 0
         for await (const part of request) { if ((size += part.length) > most) return answer(413, {problem: 'That is too much to save at once.'}); parts.push(part) }
         let body
         try { body = JSON.parse(Buffer.concat(parts).toString('utf8')) } catch { body = null }
-        return answer(200, ask(games, body ?? {}))
+        return answer(200, await ask(games, body ?? {}, about))
       }
       answer(404, {problem: 'There is nothing here.'})
     } catch (error) {

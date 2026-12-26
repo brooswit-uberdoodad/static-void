@@ -29,9 +29,11 @@ namespace StaticVoid.EditorApp
             Get("/game", root == null ? null : HostMessages.At(root), HostMessages.Opened, "The game's data can't be read: ", opened, failed);
         public void Take(string path, bool copy, Action<OpenedGame> opened, Action<string> failed) =>
             Get("/open", HostMessages.Taking(path, copy), HostMessages.Opened, "The game's data can't be read: ", opened, failed);
-        public void Recents(Action<List<RecentGame>> answer, Action<string> failed) => Get("/recents", null, HostMessages.Recents, "", answer, failed);
-        public void Forget(string path, Action<List<RecentGame>> answer, Action<string> failed) => Get("/forget", HostMessages.Path(path), HostMessages.Recents, "", answer, failed);
+        public void Recents(Action<KnownGames> answer, Action<string> failed) => Get("/recents", null, HostMessages.Recents, "", answer, failed);
+        public void Forget(string path, Action<KnownGames> answer, Action<string> failed) => Get("/forget", HostMessages.Path(path), HostMessages.Recents, "", answer, failed);
         public void Folder(string path, Action<GameFolder> answer, Action<string> failed) => Get("/folder", HostMessages.Path(path), HostMessages.Folder, "", answer, failed);
+        public void Pick(Action<string> answer, Action<string> failed) => Get("/pick", "{}", HostMessages.Picked, "", answer, failed);
+        public void Load(string path, Action done, Action<string> failed) => Get("/load", HostMessages.Path(path), text => true, "", ok => done(), failed);
 
         void Get<T>(string path, string body, Func<string, T> read, string unread, Action<T> answer, Action<string> failed)
         {

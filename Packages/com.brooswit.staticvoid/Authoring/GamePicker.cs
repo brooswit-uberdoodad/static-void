@@ -3,18 +3,19 @@ using System.Collections.Generic;
 
 namespace StaticVoid.Authoring
 {
-    /// Asks which game to open: one that was opened lately, or any folder that
-    /// has one, found by its path or by going through folders. Drawn in place
-    /// of the editor's window while nobody has picked one.
+    /// Where Static Void begins: a game's folder, and whether to load it or to
+    /// edit it. The folder is typed or pasted, picked in the computer's own
+    /// window for that, or one that was opened lately. Drawn in place of the
+    /// editor's window while nobody has picked one.
     public sealed class GamePicker
     {
+        /// What is in the folder that the field names, once that is known.
         sealed class Choice
         {
-            public string Path, Name, Problem = "";
-            public bool Copy, Recent;
-            /// Whether the host still has to say what it is.
-            public bool Asked;
+            public string Path, Name;
+            public bool Copy;
         }
+        enum Way { None, Load, Edit }
 
         readonly IHost host;
         readonly Controls C;
@@ -23,13 +24,21 @@ namespace StaticVoid.Authoring
         readonly Action back;
 
         List<RecentGame> recents;
-        GameFolder folder;
+        bool picks, loads;
+        string path = "";
         Choice chosen;
-        string recentsProblem = "", folderProblem = "", problem = "", busy;
-        /// What stands in the field and wasn't gone to yet, or null.
-        string typed;
-        // Answers to what was asked before the latest of its kind are dropped.
-        int asked, picked;
+        /// Looking: the host still has to say what is there.
+        bool looking;
+        /// What was pressed before that was known.
+        Way next;
+        /// To edit the game itself, and not a copy.
+        bool itself;
+        string problem = "", started = "", recentsProblem = "", busy;
+        // Answers to what was asked before the latest are dropped.
+        int asked;
+        // Its own way through the folders, where the computer's window isn't to be had.
+        bool browsing;
+        GameFolder folder;
         readonly Scroll lately = new Scroll(), folders = new Scroll();
 
         /// backTo: the game that is open meanwhile, or null.
@@ -40,59 +49,80 @@ namespace StaticVoid.Authoring
             this.backTo = backTo;
             this.opened = opened;
             this.back = back;
-            host.Recents(Listed, p => recentsProblem = p);
-            GoTo("");
+            host.Recents(k => { Listed(k); if (recents.Count > 0 && path == "") Choose(recents[0]); else if (recents.Count == 0 && !picks) Browse(); }, p => recentsProblem = p);
         }
 
-        void Listed(List<RecentGame> all)
+        void Listed(KnownGames all)
         {
-            recents = all;
-            if (chosen == null && all.Count > 0) Choose(all[0]);
+            recents = all.Recent;
+            picks = all.Picks;
+            loads = all.Loads;
+            started = all.Problem;
+        }
+        void Fresh(string at)
+        {
+            asked++;
+            path = at;
+            chosen = null;
+            looking = itself = false;
+            next = Way.None;
+            problem = "";
         }
         void Choose(RecentGame g)
         {
-            picked++;
-            problem = "";
-            chosen = new Choice { Path = g.Path, Name = g.Name, Copy = g.Copy, Recent = true };
+            Fresh(g.Path);
+            chosen = new Choice { Path = g.Path, Name = g.Name, Copy = g.Copy };
         }
-        void Choose(string path, string name)
+        /// Asks what is in a folder. "": where to begin looking.
+        /// stay: what is in it isn't shown in the list of folders.
+        void See(string at, bool stay = false)
         {
-            int nth = ++picked;
-            problem = "";
-            chosen = new Choice { Path = path, Name = name, Asked = true };
-            host.Folder(path, f => { if (nth == picked) Choose(f); }, p => { if (nth == picked) { chosen.Asked = false; chosen.Problem = p; } });
-        }
-        void Choose(GameFolder f)
-        {
-            picked++;
-            problem = "";
-            chosen = f.Game == null ? null : new Choice { Path = f.Path, Name = f.Game, Problem = f.Problem, Copy = f.Copy };
-        }
-        void GoTo(string path)
-        {
-            int nth = ++asked;
-            host.Folder(path, f =>
+            Fresh(at);
+            looking = true;
+            int nth = asked;
+            host.Folder(at, f =>
             {
                 if (nth != asked) return;
-                folder = f;
-                folderProblem = "";
-                typed = null;
-                folders.At = 0;
-                if (f.Game != null) Choose(f);
-            }, p => { if (nth == asked) folderProblem = p; });
+                looking = false;
+                if (!stay) { folder = f; folders.At = 0; }
+                // The field keeps nothing that nobody asked for.
+                if (at != "") path = f.Path;
+                problem = f.Problem;
+                if (f.Game != null && f.Problem == "") chosen = new Choice { Path = f.Path, Name = f.Game, Copy = f.Copy };
+                var way = next;
+                next = Way.None;
+                if (way == Way.None) return;
+                if (chosen != null) Go(way); else if (problem == "") problem = "There is no game in this folder.";
+            }, p => { if (nth == asked) { looking = false; next = Way.None; problem = p; } });
         }
+        /// The user is done typing.
+        void Typed(string text) { if (text.Trim() == "") Fresh(""); else if (chosen == null || chosen.Path != text) See(text); }
+        void Pick()
+        {
+            busy = "Pick a folder in the window that opened.";
+            host.Pick(at => { busy = null; if (at != "") See(at); }, p => { busy = null; problem = p; });
+        }
+        void Browse() { browsing = true; if (folder == null) See(path); }
         void Forget()
         {
-            string path = chosen.Path;
-            chosen = null;
-            host.Forget(path, Listed, p => recentsProblem = p);
+            string at = chosen.Path;
+            Fresh("");
+            host.Forget(at, Listed, p => recentsProblem = p);
         }
-        void Open(bool copy)
+        void Go(Way way)
         {
-            if (busy != null || chosen == null || chosen.Asked || chosen.Problem != "") return;
+            if (busy != null || problem != "") return;
+            if (chosen == null) { next = way; if (!looking) See(path); return; }
+            Action<string> failed = p => { busy = null; problem = p; };
+            if (way == Way.Load)
+            {
+                busy = "Loading…";
+                host.Load(chosen.Path, () => busy = null, failed);
+                return;
+            }
+            bool copy = !chosen.Copy && !itself;
             busy = copy ? "Making a copy…" : "Opening…";
-            problem = "";
-            host.Take(chosen.Path, copy, game => { busy = null; opened(game); }, p => { busy = null; problem = p; });
+            host.Take(chosen.Path, copy, game => { busy = null; opened(game); }, failed);
         }
 
         // ---- one pass
@@ -101,23 +131,35 @@ namespace StaticVoid.Authoring
         {
             C.Live = busy == null;
             if (C.Live) Keys(key);
-            float w = Math.Min(1040, window.W - 48);
-            var all = new Box((window.W - w) / 2, 24, w, window.H - 48);
-            var head = all.Top(52, out all);
-            if (backTo != null)
+            float w = Math.Min(880, window.W - 48);
+            var all = new Box((window.W - w) / 2, 32, w, window.H - 56);
+
+            var title = all.Top(32, out all);
+            if (backTo != null && C.Button("picker back", ref title, "Back to " + C.Fit(backTo, Look.Text, 240), true)) { C.Leave(); C.Live = true; back(); return; }
+            C.Line(title, "Static Void", 24, Look.Ink, Align.Left, true);
+            // The one that it was started with, and couldn't open.
+            if (started != "") all.Top(C.Words(all.X, all.Y + 6, w, started, Look.Text, Look.Bad) + 6, out all);
+
+            C.Line(all.Top(30, out all), "Game folder", Look.Small, Look.Dim);
+            var bar = all.Top(36, out all);
+            string look = picks ? "Choose a folder…" : browsing ? "Close the folders" : "Look for a folder…";
+            if (C.Button("pick", bar.Cut(C.S.Wide(look, Look.Text) + 28, out bar), look))
             {
-                var buttons = new Box(head.X, head.Y, head.W, 32);
-                if (C.Button("picker back", ref buttons, "Back to " + C.Fit(backTo, Look.Text, 240), true)) { C.Leave(); C.Live = true; back(); return; }
-                head = new Box(head.X, head.Y, buttons.W, head.H);
+                C.Leave();
+                if (picks) Pick(); else if (browsing) browsing = false; else Browse();
             }
-            C.Line(head.Top(28, out var low), "Open a game", Look.Title, Look.Ink, Align.Left, true);
-            C.Line(low.Top(18, out _), "A game is a folder. Static Void opens the one that you pick.", Look.Small, Look.Dim);
-            var foot = new Box(all.X, all.Bottom - 132, all.W, 132);
-            var middle = new Box(all.X, all.Y + 8, all.W, all.H - 132 - 24);
-            Recents(middle.Left(middle.W * .42f - 10, out middle));
-            middle.Left(20, out middle);
-            Folders(middle);
-            Chosen(foot);
+            bar.Cut(8, out bar);
+            // The end of a path says more than its start, and all of it is there to be typed in.
+            string shown = C.Editing("path") ? path : C.End("", path, Look.Text, bar.W - 16);
+            if (C.Down("path", bar) && !C.Editing("path")) C.Open("path", path, Typed);
+            if (C.Field("path", bar, shown, out var text, "Paste or type where the game is", problem != "", Typed)) Fresh(text);
+
+            Said(all.Top(44, out all));
+            var ways = all.Top(148, out all);
+            Load(ways.Left(ways.W / 2 - 6, out ways));
+            Edit(ways.Cut(ways.W - 12, out _));
+            all.Top(20, out all);
+            if (browsing) Folders(all); else Recents(all);
             C.Live = true;
         }
 
@@ -125,31 +167,71 @@ namespace StaticVoid.Authoring
         {
             switch (key)
             {
-                case EditorKey.Escape: if (C.Types) { typed = null; C.Drop(); } else if (backTo != null) back(); break;
-                case EditorKey.Enter: if (C.Editing("path")) { C.Leave(); GoTo(typed ?? folder?.Path ?? ""); } else Open(chosen != null && !chosen.Copy); break;
-                case EditorKey.Find: C.Open("path", typed ?? folder?.Path ?? ""); break;
+                case EditorKey.Escape: if (C.Types) C.Leave(); else if (backTo != null) back(); break;
+                case EditorKey.Enter: C.Leave(); break;
+                case EditorKey.Find: C.Open("path", path, Typed); break;
                 case EditorKey.Up: Step(-1); break;
                 case EditorKey.Down: Step(1); break;
             }
         }
         void Step(int by)
         {
-            if (C.Types || recents == null || recents.Count == 0) return;
-            int at = chosen == null ? -1 : recents.FindIndex(g => g.Path == chosen.Path);
+            if (C.Types || browsing || recents == null || recents.Count == 0) return;
+            int at = recents.FindIndex(g => g.Path == path);
             at = at < 0 ? 0 : Math.Max(0, Math.Min(recents.Count - 1, at + by));
             Choose(recents[at]);
             Controls.Show(lately, at * Tall, at * Tall + Tall, lately.Room);
         }
 
+        /// What is there, or why it can't be opened.
+        void Said(Box pane)
+        {
+            string words = busy ?? (problem != "" ? problem : looking && path != "" ? "Looking…" : "");
+            if (words != "") { C.Words(pane.X, pane.Y + 8, pane.W, words, Look.Text, busy != null ? Look.Good : problem != "" ? Look.Bad : Look.Dim); return; }
+            var line = new Box(pane.X, pane.Y + 6, pane.W, 24);
+            if (chosen == null) { C.Line(line, path == "" ? "Any folder that has a game." : folder != null && folder.Path == path ? "There is no game in this folder." : "", Look.Text, Look.Dim); return; }
+            var name = line.Left(Math.Min(line.W - 200, C.S.Wide(chosen.Name, 16, true) + 12), out line);
+            C.Line(name, chosen.Name, 16, Look.Ink, Align.Left, true);
+            if (chosen.Copy) C.Line(line, "A copy that was made to work on", Look.Small, Look.Dim);
+        }
+
+        bool Can => busy == null && problem == "" && path.Trim() != "" && (chosen != null || looking || folder?.Path != path);
+        void Load(Box pane)
+        {
+            Back(pane);
+            pane = pane.In(14);
+            if (C.Button("load", pane.Top(44, out pane), "Load", loads && Can, true)) { C.Leave(); Go(Way.Load); }
+            C.Words(pane.X, pane.Y + 10, pane.W, loads ? "Plays the game. Nothing in its folder changes." : "Games can't be loaded from here.", Look.Small, Look.Dim);
+        }
+        void Edit(Box pane)
+        {
+            Back(pane);
+            pane = pane.In(14);
+            if (C.Button("edit", pane.Top(44, out pane), "Edit", Can, true)) { C.Leave(); Go(Way.Edit); }
+            pane.Top(8, out pane);
+            if (chosen != null && chosen.Copy) { C.Words(pane.X, pane.Y + 2, pane.W, "Goes on with this copy. The game that it was made from stays as it is.", Look.Small, Look.Dim); return; }
+            var how = pane.Top(26, out pane);
+            if (C.Button("a copy", how.Left(how.W / 2 - 3, out how), "Work on a copy", Can, false, !itself)) itself = false;
+            how.Left(6, out how);
+            if (C.Button("itself", how, "Change the game itself", Can, false, itself)) itself = true;
+            C.Words(pane.X, pane.Y + 8, pane.W, itself ? "Saves go to the game's own files. What they were before is kept." : "The copy gets a folder of its own, and the game stays as it is.", Look.Small, itself ? Look.Note : Look.Dim);
+        }
+
         const float Tall = 48;
         void Recents(Box pane)
         {
-            C.Line(pane.Top(24, out pane), "Opened lately", Look.Text, Look.Ink, Align.Left, true);
+            var title = pane.Top(30, out pane);
+            if (chosen != null && recents != null && recents.Exists(g => g.Path == chosen.Path))
+            {
+                var side = new Box(title.X, title.Y - 2, title.W, 26);
+                if (C.Button("forget", ref side, "Take off the list", true)) { C.Leave(); Forget(); }
+            }
+            C.Line(title.Top(24, out _), "Opened lately", Look.Text, Look.Ink, Align.Left, true);
             Back(pane);
             pane = pane.In(1);
             if (recents == null || recents.Count == 0 || recentsProblem != "")
             {
-                C.Words(pane.X + 12, pane.Y + 12, pane.W - 24, recentsProblem != "" ? recentsProblem : recents == null ? "Looking…" : "Nothing yet. Games that you open are listed here.", Look.Text, recentsProblem != "" ? Look.Bad : Look.Dim);
+                C.Words(pane.X + 12, pane.Y + 12, pane.W - 24, recentsProblem != "" ? recentsProblem : recents == null ? "Looking…" : "Nothing yet. Games that you load or edit are listed here.", Look.Text, recentsProblem != "" ? Look.Bad : Look.Dim);
                 return;
             }
             float y = C.BeginScroll("lately", pane, lately);
@@ -158,7 +240,7 @@ namespace StaticVoid.Authoring
                 var row = new Box(pane.X, y, pane.W, Tall);
                 y += Tall;
                 if (!C.Shows(row)) continue;
-                if (C.Item("recent " + g.Path, row, chosen != null && chosen.Path == g.Path)) { C.Leave(); Choose(g); }
+                if (C.Item("recent " + g.Path, row, path == g.Path)) { C.Drop(); Choose(g); }
                 var inner = row.In(12, 5).Top(20, out var low);
                 string when = g.Days == 0 ? "today" : g.Days == 1 ? "yesterday" : g.Days + " days ago";
                 C.Line(inner.Cut(C.S.Wide(when, Look.Small) + 8, out inner), when, Look.Small, Look.Dim, Align.Right);
@@ -171,25 +253,15 @@ namespace StaticVoid.Authoring
 
         void Folders(Box pane)
         {
-            C.Line(pane.Top(24, out pane), "Browse", Look.Text, Look.Ink, Align.Left, true);
-            var bar = pane.Top(32, out pane);
-            pane = new Box(pane.X, pane.Y + 8, pane.W, pane.H - 8);
-            if (C.Button("folder up", bar.Left(48, out bar), "Up", folder?.Up != null)) { C.Leave(); GoTo(folder.Up); }
-            bar.Left(6, out bar);
-            bool go = C.Button("folder go", bar.Cut(48, out bar), "Go");
-            bar.Cut(6, out bar);
-            // The end of a path says more than its start, and all of it is there to be typed in.
-            string here = typed ?? folder?.Path ?? "", shown = C.Editing("path") ? here : C.End("", here, Look.Text, bar.W - 16);
-            if (C.Down("path", bar) && !C.Editing("path")) C.Open("path", here);
-            if (C.Field("path", bar, shown, out var text, "The folder's path", folderProblem != "")) typed = text;
-            if (go) { C.Leave(); GoTo(typed ?? folder?.Path ?? ""); }
-
+            var title = pane.Top(30, out pane);
+            var side = new Box(title.X, title.Y - 2, title.W, 26);
+            if (C.Button("folder up", ref side, "Up", true, folder?.Up != null)) { C.Drop(); See(folder.Up); }
+            C.Line(title.Top(24, out _).Left(title.W - 60, out _), "Folders", Look.Text, Look.Ink, Align.Left, true);
             Back(pane);
             pane = pane.In(1);
-            if (folderProblem != "") { float h = C.Words(pane.X + 12, pane.Y + 10, pane.W - 24, folderProblem, Look.Text, Look.Bad) + 20; pane = new Box(pane.X, pane.Y + h, pane.W, pane.H - h); }
             if (folder == null || folder.Folders.Count == 0)
             {
-                C.Words(pane.X + 12, pane.Y + 10, pane.W - 24, folderProblem != "" ? "" : folder != null ? "There are no folders in this one." : "Looking…", Look.Text, Look.Dim);
+                C.Words(pane.X + 12, pane.Y + 10, pane.W - 24, folder != null ? "There are no folders in this one." : looking ? "Looking…" : "", Look.Text, Look.Dim);
                 return;
             }
             const float line = 28;
@@ -198,7 +270,7 @@ namespace StaticVoid.Authoring
             {
                 var f = folder.Folders[i];
                 var row = new Box(pane.X, y + i * line, pane.W, line);
-                if (C.Item("folder " + f.path, row, f.game && chosen != null && chosen.Path == f.path)) { C.Leave(); if (f.game) Choose(f.path, f.name); else GoTo(f.path); }
+                if (C.Item("folder " + f.path, row, path == f.path)) { C.Drop(); See(f.path, f.game); }
                 var inner = row.In(12, 0);
                 // A game is picked; anything else is gone into.
                 var right = inner.Cut(60, out inner);
@@ -214,38 +286,6 @@ namespace StaticVoid.Authoring
             }
             C.EndScroll("folders", pane, folders, y);
         }
-
-        /// What was picked, and what can be done with it.
-        void Chosen(Box pane)
-        {
-            Back(pane);
-            pane = pane.In(16, 12);
-            if (chosen == null) { C.Line(pane.Top(24, out _), "Pick a game above, or go to the folder that it is in.", Look.Text, Look.Dim); return; }
-            var top = pane.Top(24, out var rest);
-            if (chosen.Recent)
-            {
-                var side = new Box(top.X, top.Y, top.W, 28);
-                if (C.Button("forget", ref side, "Take off the list", true)) { Forget(); return; }
-                top = new Box(top.X, top.Y, side.W, top.H);
-            }
-            C.Line(top, chosen.Name, 16, Look.Ink, Align.Left, true);
-            var where = rest.Top(20, out rest);
-            C.Line(where, C.End(chosen.Copy ? "Copy in " : "", chosen.Path, Look.Small, where.W), Look.Small, Look.Dim);
-            var buttons = new Box(rest.X, pane.Bottom - 32, rest.W, 32);
-            string wrong = problem != "" ? problem : chosen.Problem;
-            bool can = !chosen.Asked && chosen.Problem == "" && busy == null;
-            if (chosen.Copy) { if (C.Button("open", ref buttons, "Go on with this copy", false, can, true)) Open(false); }
-            else
-            {
-                if (C.Button("open a copy", ref buttons, "Work on a copy", false, can, true)) Open(true);
-                if (C.Button("open it", ref buttons, "Open the game itself", false, can)) Open(false);
-            }
-            buttons.Left(8, out buttons);
-            if (wrong != "") { C.Words(buttons.X, buttons.Bottom - 32 - Math.Max(0, C.S.Tall(wrong, Look.Small, buttons.W) - 32), buttons.W, wrong, Look.Small, Look.Bad); return; }
-            C.Words(buttons.X, buttons.Y + 1, buttons.W, busy ?? (chosen.Asked ? "Looking…" : chosen.Copy ? "The game that it was made from stays as it is." :
-                "A copy goes in a folder of its own, and the game stays as it is. Saving to the game itself keeps what the files were before."), Look.Small, busy != null ? Look.Good : Look.Dim);
-        }
-
         void Back(Box pane)
         {
             C.S.Fill(pane, Look.Panel);

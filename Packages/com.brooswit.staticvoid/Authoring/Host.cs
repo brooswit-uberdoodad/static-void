@@ -36,6 +36,19 @@ namespace StaticVoid.Authoring
         public int Days;
     }
 
+    /// What there is to begin picking a game from.
+    public sealed class KnownGames
+    {
+        /// Newest first.
+        public List<RecentGame> Recent = new List<RecentGame>();
+        /// Whether the host can ask for a folder with the computer's own window for that (IHost.Pick).
+        public bool Picks;
+        /// Whether it can load a game, to be played (IHost.Load).
+        public bool Loads;
+        /// Why the game that this was started with isn't open, or "".
+        public string Problem = "";
+    }
+
     /// A folder on the way to a game, and what is in it.
     public sealed class GameFolder
     {
@@ -60,12 +73,16 @@ namespace StaticVoid.Authoring
         /// trust: the hash of the rules that the user said may run, or null.
         void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer);
 
-        void Recents(Action<List<RecentGame>> answer, Action<string> failed);
+        void Recents(Action<KnownGames> answer, Action<string> failed);
         /// Takes one off that list, and nothing else.
-        void Forget(string path, Action<List<RecentGame>> answer, Action<string> failed);
+        void Forget(string path, Action<KnownGames> answer, Action<string> failed);
         /// path "": where to begin looking.
         void Folder(string path, Action<GameFolder> answer, Action<string> failed);
-        /// Opens another game: the one there, or a new copy of it.
+        /// Has the user pick a folder in the computer's own window for that, where KnownGames.Picks. "": none after all.
+        void Pick(Action<string> answer, Action<string> failed);
+        /// Starts the game there, in place of the editor, where KnownGames.Loads.
+        void Load(string path, Action done, Action<string> failed);
+        /// Opens another game to edit: the one there, or a new copy of it.
         void Take(string path, bool copy, Action<OpenedGame> opened, Action<string> failed);
     }
 
@@ -87,10 +104,19 @@ namespace StaticVoid.Authoring
         public static string At(string root) => "{\"root\":" + JsonText.Quote(root) + "}";
         public static string Path(string path) => "{\"path\":" + JsonText.Quote(path) + "}";
         public static string Taking(string path, bool copy) => "{\"path\":" + JsonText.Quote(path) + ",\"copy\":" + (copy ? "true" : "false") + "}";
-        public static List<RecentGame> Recents(string json) => new JsonText(json).Root["recents"].Members.Select(m => new RecentGame
+        public static KnownGames Recents(string json)
         {
-            Path = FieldType.Text(m.Value, "path"), Name = FieldType.Text(m.Value, "name"), Copy = FieldType.Yes(m.Value, "copy"), Days = Number(m.Value["days"]),
-        }).ToList();
+            var d = new JsonText(json).Root;
+            return new KnownGames
+            {
+                Picks = FieldType.Yes(d, "picks"), Loads = FieldType.Yes(d, "loads"), Problem = FieldType.Text(d, "started"),
+                Recent = d["recents"].Members.Select(m => new RecentGame
+                {
+                    Path = FieldType.Text(m.Value, "path"), Name = FieldType.Text(m.Value, "name"), Copy = FieldType.Yes(m.Value, "copy"), Days = Number(m.Value["days"]),
+                }).ToList(),
+            };
+        }
+        public static string Picked(string json) => FieldType.Text(new JsonText(json).Root, "path");
         public static GameFolder Folder(string json)
         {
             var d = new JsonText(json).Root;

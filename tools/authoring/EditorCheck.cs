@@ -23,10 +23,10 @@ sealed class Link : IHost, IDisposable
     /// What it was started with, or "".
     public readonly string Root;
     public int Saves;
-    /// home: where it keeps what it remembers. what: the game, and what to do with it.
+    /// home: where it keeps what it remembers. what: the game, and what to do with it, for project/host.cjs or the script that it begins with.
     public Link(string home, params string[] what)
     {
-        var start = new ProcessStartInfo("node", "project/host.cjs " + string.Join(" ", what.Select(w => "\"" + w + "\""))) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
+        var start = new ProcessStartInfo("node", (what.Length > 0 && what[0].EndsWith(".cjs") ? "" : "project/host.cjs ") + string.Join(" ", what.Select(w => "\"" + w + "\""))) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
         start.EnvironmentVariables["STATIC_VOID_HOME"] = home;
         host = Process.Start(start);
         string line = host.StandardOutput.ReadLine();
@@ -57,9 +57,11 @@ sealed class Link : IHost, IDisposable
     }
     public void Open(string root, Action<OpenedGame> opened, Action<string> failed) => Get("/game", root == null ? null : HostMessages.At(root), HostMessages.Opened, opened, failed);
     public void Take(string path, bool copy, Action<OpenedGame> opened, Action<string> failed) => Get("/open", HostMessages.Taking(path, copy), HostMessages.Opened, opened, failed);
-    public void Recents(Action<List<RecentGame>> answer, Action<string> failed) => Get("/recents", null, HostMessages.Recents, answer, failed);
-    public void Forget(string path, Action<List<RecentGame>> answer, Action<string> failed) => Get("/forget", HostMessages.Path(path), HostMessages.Recents, answer, failed);
+    public void Recents(Action<KnownGames> answer, Action<string> failed) => Get("/recents", null, HostMessages.Recents, answer, failed);
+    public void Forget(string path, Action<KnownGames> answer, Action<string> failed) => Get("/forget", HostMessages.Path(path), HostMessages.Recents, answer, failed);
     public void Folder(string path, Action<GameFolder> answer, Action<string> failed) => Get("/folder", HostMessages.Path(path), HostMessages.Folder, answer, failed);
+    public void Pick(Action<string> answer, Action<string> failed) => Get("/pick", "{}", HostMessages.Picked, answer, failed);
+    public void Load(string path, Action done, Action<string> failed) => Get("/load", HostMessages.Path(path), text => true, ok => done(), failed);
     public void Save(string root, IList<(string file, string was, string text)> changes, string trust, Action<SaveAnswer> answer)
     {
         Saves++;
@@ -104,6 +106,7 @@ static class EditorCheck
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
+        using (var link = new Link(home, "tools/authoring/picks.cjs", root)) Picking(link, game, root);
         That(ugly.Count == 0, "how it looks:\n" + string.Join("\n", ugly));
         var now = Files(root);
         That(original.Count == now.Count && original.All(f => now[f.Key] == f.Value), "the game itself was changed");
@@ -403,36 +406,51 @@ static class EditorCheck
         var e = new EditorScreen(link);
         var p = Window(e, link);
         Wait(p); Wait(p);
-        That(e.Data == null && p.Sees("Open a game") && !p.Sees("Back to *"), "it asks which game to open: " + p.All());
-        That(p.Sees("today") && p.Sees("Go on with this copy") && p.Sees("Browse"), "the copy that was open last is there, and picked: " + p.All());
+        That(e.Data == null && p.Sees("Static Void") && p.Sees("Load") && p.Sees("Edit") && !p.Sees("Back to *"), "it asks for a game, and what to do with it: " + p.All());
+        That(p.Sees("today") && p.Sees("A copy that was made to work on") && p.Sees("Goes on with this copy.*"), "the copy that was open last is there, and picked: " + p.All());
+        That(p.Sees("Games can't be loaded from here."), "started for a browser, it only edits");
+        p.Press("Load");
+        That(!p.Sees("Loading…"), "and doesn't try to: " + p.All());
         Picture(p, game, "a-start");
         // Where the games are can be said by hand. What isn't there is said too.
         Action<string> go = path => { p.Hit(EditorKey.Find); p.Type(path); p.Hit(EditorKey.Enter); Wait(p); Wait(p); };
         foreach (var wrong in new[] {
             (path: root + "/nowhere", says: "There is no folder at *"), ("games/mine", "Give the whole path of the folder, such as *"),
-            (root + "/" + Directory.GetFiles(root, "*.json", SearchOption.AllDirectories)[0].Substring(root.Length + 1), "* is a file. *") })
+            (root + "/" + Directory.GetFiles(root, "*.json", SearchOption.AllDirectories)[0].Substring(root.Length + 1), "* is a file. *"),
+            (Path.GetDirectoryName(root), "There is no game in this folder.") })
         {
             go(wrong.path);
             That(p.Sees(wrong.says), wrong.path + ": " + p.All());
+            p.Press("Edit"); Wait(p);
+            That(e.Data == null && p.Sees(wrong.says), wrong.path + " isn't opened: " + p.All());
         }
         go(root + "/nowhere");
         Picture(p, game, "a-missing");
-        // By going up and down again.
+        // By going through the folders, where the computer has no window for that.
         string above = Path.GetDirectoryName(root);
         go(above);
         That(!p.Sees("There is no folder at *"), "a right path after a wrong one: " + p.All());
+        p.Press("Look for a folder…");
+        That(p.Sees("Folders") && !p.Sees("Opened lately"), "the folders there: " + p.All());
         p.Press("Up"); Wait(p);
-        for (int i = 0; i < 40 && !p.Sees(Path.GetFileName(above)); i++) p.Roll(p.Width * .7f, 400, 90);
+        for (int i = 0; i < 40 && !p.Sees(Path.GetFileName(above)); i++) p.Roll(p.Width * .5f, 500, 90);
         p.Press(Path.GetFileName(above)); Wait(p);
-        var list = p.Find("Browse");
-        p.Press(p.Reach(game, new Box(list.X + 200, 400, 1, 1))); Wait(p);
+        var list = p.Find("Folders");
+        p.Press(p.Reach(game, new Box(list.X + 200, 500, 1, 1))); Wait(p);
         string name = File.Exists(root + "/static-void.json") && new JsonText(File.ReadAllText(root + "/static-void.json")).Root["name"] is JsonNode n ? n.Text : null;
-        That((name == null || p.Sees(name)) && p.Sees("Work on a copy") && p.Sees("Open the game itself"), "it is a game, and picked: " + p.All());
+        That((name == null || p.Sees(name)) && p.Sees("Work on a copy") && p.Sees("Change the game itself"), "it is a game, and picked: " + p.All());
+        That(p.Sees("The copy gets a folder of its own, and the game stays as it is."), "a copy, unless said otherwise");
+        p.Press("Change the game itself");
+        That(p.Sees("Saves go to the game's own files. What they were before is kept."), "it says what that means: " + p.All());
         Picture(p, game, "a-found");
+        p.Press("Close the folders");
+        That(p.Sees("Opened lately"), "the list again");
+        // Pasted, and pressed at once: it is looked at first, and then a copy, as nothing else was said of this one.
+        p.Hit(EditorKey.Find); p.Type("\"" + root + "\"");
         That(e.Data == null && link.Ask("/game", null).Contains("none"), "nothing is open until it is said how");
-        p.Press("Work on a copy");
-        That(p.Sees("Making a copy…"), "it says what it does");
-        Wait(p);
+        p.Press("Edit");
+        That(p.Sees("Looking…"), "it says what it does: " + p.All());
+        Wait(p); Wait(p);
         That(e.Data != null && p.Sees("You're working on a copy.*") && p.Sees("Copy in *"), "a copy of it is open: " + p.All());
         string made = Directory.GetDirectories(Path.Combine(home, "copies")).Single();
         That(File.Exists(Path.Combine(made, e.Data.Records(e.Data.TypeOf("tile"))[0].File)), "in a folder of its own");
@@ -452,9 +470,9 @@ static class EditorCheck
         That(e.Data == data && data.Changed && p.Sees("1 change"), "and back to what was being done");
         p.Press("Games"); p.Press("Choose another"); Wait(p); Wait(p);
         p.Hit(EditorKey.Down); p.Hit(EditorKey.Down); Wait(p);
-        That(p.Sees("Go on with this copy"), "the older copy, by the keys: " + p.All());
+        That(p.Sees("Goes on with this copy.*"), "the older copy, by the keys: " + p.All());
         Picture(p, game, "a-again");
-        p.Hit(EditorKey.Enter);
+        p.Press("Edit");
         Wait(p); Wait(p);
         That(e.Data != data && !e.Data.Changed && p.Sees("No changes"), "the other game is open: " + p.All());
         // What is saved goes to the game that is shown, though another window has another one open.
@@ -476,9 +494,40 @@ static class EditorCheck
         {
             p.Width = size.w; p.Height = size.h;
             Wait(p); p.Hit(EditorKey.None);
-            That(p.Sees("Browse") && p.Sees("Opened lately"), "at " + size.w);
+            That(p.Sees("Load") && p.Sees("Edit") && p.Sees("Opened lately"), "at " + size.w);
             Picture(p, game, "a-" + size.w);
         }
     }
-    static int Recent(Link link) => HostMessages.Recents(link.Ask("/recents", null)).Count;
+    /// As in a desktop app: with the computer's own window to pick a folder in, and started with a game that isn't there.
+    static void Picking(Link link, string game, string root)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        Wait(p); Wait(p);
+        That(p.Sees("There is no folder at *that was moved.") && p.Sees("Opened lately"), "it says what it couldn't open, and asks: " + p.All());
+        Picture(p, game, "a-moved");
+        string all = p.All();
+        p.Press("Choose a folder…");
+        That(p.Sees("Pick a folder in the window that opened."), "while the other window is open: " + p.All());
+        Wait(p);
+        That(p.All() == all, "none was picked: " + p.All());
+        p.Press("Choose a folder…"); Wait(p); Wait(p);
+        That(p.Sees("Work on a copy") && p.Sees("Change the game itself"), "the game there is picked: " + p.All());
+        That(e.Data == null && link.Ask("/game", null).Contains("none"), "and not open yet");
+        Picture(p, game, "a-picked");
+        // Whoever started this can play games too: this one can't the first time.
+        p.Press("Load");
+        That(p.Sees("Loading…"), "it says what it does: " + p.All());
+        Wait(p);
+        That(p.Sees("It can't be played today."), "why not: " + p.All());
+        p.Press("Choose a folder…"); Wait(p); Wait(p);
+        That(!p.Sees("It can't be played today."), "to be tried again: " + p.All());
+        p.Press("Load"); Wait(p);
+        That(e.Data == null && !p.Sees("*can't be played*") && link.Ask("/recents", null).Contains(JsonText.Quote(root)), "loaded, and listed: " + p.All());
+        p.Press("Edit"); Wait(p);
+        That(e.Data != null && p.Sees("You're working on a copy.*"), "a copy of it is open: " + p.All());
+        p.Press("Games"); Wait(p); Wait(p);
+        That(p.Sees("Back to *") && !p.Sees("There is no folder at *"), "what is over isn't said again: " + p.All());
+    }
+    static int Recent(Link link) => HostMessages.Recents(link.Ask("/recents", null)).Recent.Count;
 }

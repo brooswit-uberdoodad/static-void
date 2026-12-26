@@ -85,6 +85,12 @@ function games({home = ownFolder(), now = () => new Date()} = {}) {
       last = project.root
       return given(project, isCopy)
     },
+    /** Where a game is that is to be played, which only counts as opened lately. */
+    look(asked) {
+      const project = openProject(whole(asked))
+      remember(project, madeHere(project.root) || lately.isCopy(project.root))
+      return project.root
+    },
     /** One that is open, as it is now. Without a name the one opened last, or null. */
     again(root = last) {
       if (root === undefined) return null
