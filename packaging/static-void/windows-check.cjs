@@ -34,7 +34,8 @@ const print = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
 function clean() {
   const {SystemRoot, SystemDrive, ComSpec, ProgramFiles, ProgramData, PATHEXT, NUMBER_OF_PROCESSORS, PROCESSOR_ARCHITECTURE} = process.env
   const local = path.join(profile, 'AppData', 'Local'), temp = path.join(local, 'Temp')
-  for (const d of [temp, path.join(profile, 'AppData', 'Roaming')]) fs.mkdirSync(d, {recursive: true})
+  // Windows' folder window complains when a user has no desktop.
+  for (const d of [temp, path.join(profile, 'AppData', 'Roaming'), ...['Desktop', 'Documents', 'Downloads'].map(f => path.join(profile, f))]) fs.mkdirSync(d, {recursive: true})
   return {SystemRoot, windir: SystemRoot, SystemDrive, ComSpec, ProgramFiles, ProgramData, PATHEXT, NUMBER_OF_PROCESSORS, PROCESSOR_ARCHITECTURE,
     PATH: [path.join(SystemRoot, 'System32'), SystemRoot].join(';'), USERPROFILE: profile, HOMEDRIVE: profile.slice(0, 2), HOMEPATH: profile.slice(2),
     APPDATA: path.join(profile, 'AppData', 'Roaming'), LOCALAPPDATA: local, TEMP: temp, TMP: temp}
