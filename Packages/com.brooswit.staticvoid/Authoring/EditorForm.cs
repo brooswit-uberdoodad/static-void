@@ -40,6 +40,16 @@ namespace StaticVoid.Authoring
         /// typing in one field, are taken back as one.
         public bool Change(string[] path, string raw, string merge = null) => Try(() => Data.Set(Record, path, raw, merge));
         public void Settle() => Data.Settle();
+        /// Another entry at the end of a list, which is then the one that is marked.
+        public bool Add(string[] list, string raw)
+        {
+            int n = Record.Node.At(list).Members.Count;
+            if (!Try(() => Data.AddTo(Record, list, raw))) return false;
+            Pick(list.Append(n.ToString(CultureInfo.InvariantCulture)).ToArray());
+            return true;
+        }
+        /// Takes an entry out of its list.
+        public void TakeOut(string[] entry) { if (Try(() => Data.Remove(Record, entry))) Gone(entry); }
         bool Try(Action act)
         {
             try { act(); }
@@ -230,7 +240,7 @@ namespace StaticVoid.Authoring
                 if (folds) { if (C.Over(head)) C.S.Fill(head, Look.Raised); C.Line(new Box(x + 4, y, 14, 28), shut ? "►" : "▼", 9, Look.Dim); }
             }
             float right = 0;
-            if (row.CanRemove) { right = RemoveWide; if (Cross("remove " + id, new Box(head.Right - RemoveWide + 4, y + 1, RemoveWide - 4, 26))) { C.Drop(); if (Try(() => Data.Remove(Record, row.Path))) Gone(row.Path); return y + 32; } }
+            if (row.CanRemove) { right = RemoveWide; if (Cross("remove " + id, new Box(head.Right - RemoveWide + 4, y + 1, RemoveWide - 4, 26))) { C.Drop(); TakeOut(row.Path); return y + 32; } }
             if (folds && C.Press("fold " + id, new Box(x, y, w - right, 28))) { if (!shut && id == picked) open.Remove(id); else Pick(row.Path); bring = false; picked = id; }
             var words = new Box(x + (folds ? 22 : 0), y, w - right - (folds ? 22 : 0), 28);
             if (!entry) C.Line(words, row.Label + (list ? " (" + n + ")" : ""), Look.Text, Look.Ink, Align.Left, true);

@@ -46,6 +46,7 @@ namespace StaticVoid.Authoring
             Views["boxes"] = new BoxesView();
             Views["drawing"] = new DrawingView();
             Views["wall"] = new WallView();
+            Views["cells"] = new CellsView();
             Open();
         }
 

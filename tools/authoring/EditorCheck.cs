@@ -822,6 +822,29 @@ static class EditorCheck
         e.Go(whole); Wait(p);
         That(p.Sees("Parts (*") && p.Sees("Cells it takes, from its middle"), "a structure: " + p.All());
         Picture(p, game, "11-structure");
+        // Its parts are in the picture as large as they are, and stay within it.
+        var first = whole.Node["children"].Members[0].Value;
+        int px = int.Parse(first["x"].Text), pz = int.Parse(first["z"].Text), wide = int.Parse(whole.Node["radius"].Text);
+        Func<string> stands = () => Spots(e.Record.Node["children"]);
+        string stood = stands();
+        That(p.Sees("Drag a part to where it should stand.*"), "its parts: " + p.All());
+        var spot = Spot(p, wide.ToString(), px, pz);
+        p.Press(spot.X, spot.Y); Wait(p);
+        That(p.Sees("#1: *") && stands() == stood, "one is marked: " + p.All());
+        // One cell that way where there is room for it, and as it is where there is none.
+        int part0 = int.Parse(all("structure").First(r => r.Title == first["structure"].Text).Node["radius"].Text), to = pz > 0 ? 1 : -1;
+        p.Drag(spot.X, spot.Y, 0, -to * spot.W); Wait(p);
+        Same(stands(), px + "," + (Math.Abs(pz) + 1 + part0 > wide ? pz : pz + to) + stood.Substring((px + "," + pz).Length), "one cell further out, or none");
+        spot = Spot(p, wide.ToString(), int.Parse(e.Record.Node.At(new[] { "children", "0", "x" }).Text), int.Parse(e.Record.Node.At(new[] { "children", "0", "z" }).Text));
+        p.Drag(spot.X, spot.Y, 0, 2 * to * spot.W); Wait(p);
+        That(stands() != stood && p.Sees("#1: *"), "and two back in: " + stands());
+        Picture(p, game, "11-structure-moved");
+        while (stands() != stood) { p.Press("Undo"); Wait(p); }
+        That(!e.Data.Changed, "and back");
+        // A press beside one makes none.
+        for (int x = -wide; x <= wide; x++) { spot = Spot(p, wide.ToString(), x, wide); p.Press(spot.X, spot.Y); }
+        Wait(p);
+        That(!e.Data.Changed, "no part comes of a press");
         string part = whole.Node.At(new[] { "children", "0", "structure" }).Text;
         That(e.Data.UsedBy(all("structure").First(r => r.Node["name"].Text == part)).Any(r => r.Is(whole)), "what it is a part of");
         if (!p.Sees("Which")) p.Press("#1");
@@ -1103,6 +1126,56 @@ static class EditorCheck
     }
 
     /// A first camp, in a game that has none, and a first creature that an item can call.
+    static string Spots(JsonNode list) => string.Join(" ", list.Members.Select(m => m.Value["x"].Text + "," + m.Value["z"].Text));
+    /// The middle of a cell in the picture of a structure, by its cells from its middle, and how large one is.
+    static Box Spot(Page p, string radius, int x, int z)
+    {
+        var land = p.Fills(StaticVoid.Authoring.Look.Raised, "From above, north is up*", p.Sees("Used by *") ? "Used by *" : "Nothing in the data uses it").Where(b => Math.Abs(b.W - b.H) < 1 && b.W > 60).OrderBy(b => b.Y).First();
+        float k = land.W / (2 * int.Parse(radius) + 1);
+        return new Box(land.X + land.W / 2 + x * k, land.Y + land.H / 2 - z * k, k, k);
+    }
+    // Where a camp's creatures come, picked on a picture of what it stands on.
+    static void Mustered(Page p, EditorScreen e, string game)
+    {
+        string radius = e.Data.Records(e.Data.TypeOf("structure")).First(s => s.Title == Of(e, "structure")).Node["radius"].Text;
+        int most = int.Parse(radius);
+        That(most >= 1, "there is room for more than one");
+        Func<string> spots = () => Spots(e.Record.Node["muster"]);
+        Func<int, int, Box> at = (x, z) => Spot(p, radius, x, z);
+        Action<int, int> press = (x, z) => { p.Press(at(x, z).X, at(x, z).Y); Wait(p); };
+        Action<int, int, float, float> drag = (x, z, dx, dz) => { var c = at(x, z); p.Drag(c.X, c.Y, dx * c.W, -dz * c.W); Wait(p); };
+        Same(spots(), "0,0", "one to begin with");
+        That(p.Sees("Press a cell for one more, or drag one to another.*"), "how: " + p.All());
+        press(most, 1);
+        Same(spots(), "0,0 " + most + ",1", "one more, where it was pressed");
+        That(p.Sees("#2: " + most + " east, 1 north"), "and marked: " + p.All());
+        press(0, 0);
+        That(spots() == "0,0 " + most + ",1" && p.Sees("#1: 0 east, 0 north"), "one that is there is marked: " + p.All());
+        drag(most, 1, -most - 1, -2);
+        Same(spots(), "0,0 -1,-1", "dragged to another cell");
+        That(p.Sees("#2: 1 west, 1 south"), "where that is: " + p.All());
+        p.Press("Undo"); Wait(p);
+        Same(spots(), "0,0 " + most + ",1", "which is one change");
+        p.Press("Redo"); Wait(p);
+        drag(-1, -1, 1, 1);
+        That(spots() != "0,0 0,0", "none on another: " + spots());
+        while (spots() != "0,0 -1,-1") { p.Press("Undo"); Wait(p); }
+        drag(-1, -1, 40, -40);
+        Same(spots(), "0,0 " + most + ",-" + most, "as far as it goes, and no further");
+        p.Press("Undo"); Wait(p);
+        press(-1, 1);
+        Same(spots(), "0,0 -1,-1 -1,1", "a third");
+        Picture(p, game, "21-muster");
+        p.Press("Take out"); Wait(p);
+        Same(spots(), "0,0 -1,-1", "and out again");
+        // The last one stays, as one is needed.
+        e.TakeOut(new[] { "muster", "1" }); Wait(p);
+        press(0, 0);
+        p.Press("Take out"); Wait(p);
+        Same(spots(), "0,0", "one is needed");
+        p.Press("Undo"); Wait(p);
+        Same(spots(), "0,0 -1,-1", "both again");
+    }
     static void Camps(Link link, string game)
     {
         var e = new EditorScreen(link);
@@ -1120,6 +1193,7 @@ static class EditorCheck
         Same(string.Join(" ", e.Data.Problems().Select(x => string.Join("/", x.Path))), "wave/0/creature" + (unarmed ? " wave/0/equipment" : ""), "what a new camp has yet to be told");
         That(Of(e, "every") == "60" && Of(e, "cap") == "4", "how often and how many, to begin with");
         Picture(p, game, "21-new-camp");
+        Mustered(p, e, game);
         p.Reach("Who comes (1)", form); p.Press("#1", 1); Wait(p);
         Picture(p, game, "21-wave");
         Action<string> creature = name => { var at = p.Reach("Creature", form); p.Press(at.X + 200, at.Y + at.H / 2); p.Type(name); Wait(p); };
@@ -1138,6 +1212,7 @@ static class EditorCheck
             return;
         }
         var root = new JsonText(Now(link, file)).Root;
+        Same(Spots(root["camps"].Members[0].Value["muster"]), "0,0 -1,-1", "where they come, in the file");
         Same(root["camps"].Members.Count + root["camps"].Members[0].Value["wave"].Members[0].Value["creature"].Text, "1wolf", "in the file");
         // Nothing that was there is gone or moved.
         string[] had = was.Split('\n'), has = Now(link, file).Split('\n');
@@ -1162,7 +1237,10 @@ static class EditorCheck
 
         // It has to come within what it stands on. That only the server says, and nothing is written.
         was = Now(link, file);
+        That(p.Sees("*Brown is a building."), "what stands there: " + p.All());
         e.Data.Set(e.Record, new[] { "muster", "0", "x" }, "12"); Wait(p);
+        That(p.Sees("One is not within the structure, and can't be saved like that.*"), "it says so before: " + p.All());
+        Picture(p, game, "21-muster-outside");
         save();
         That(p.Sees("*new-camp2 has a muster cell outside its structure*") && Now(link, file) == was, "what the server says: " + p.All());
         p.Press("Undo"); Wait(p);
