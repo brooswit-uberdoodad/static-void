@@ -68,6 +68,8 @@ namespace StaticVoid.Authoring
         public string[] Or = { };
         /// A reference that may be any name where the game has no such records at all.
         public bool Free;
+        /// Whether it is an item that is in the place that it goes by, and so has to go there (ProjectData.Takes).
+        public bool Goes;
         /// The field of the same record that names the one a reference can only be to something in.
         public string In = "";
         /// Fields of the records a reference is to, any of whose values it may say as well.
@@ -109,7 +111,7 @@ namespace StaticVoid.Authoring
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
             f.Another = Yes(n, "another"); if (n["like"] != null) { f.Same = Texts(n["like"]["same"]); f.Has = Texts(n["like"]["has"]); }
-            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]); f.AsMany = Text(n, "asMany"); f.Named = Yes(n, "named"); f.OtherNumber = n["other"] != null && n["other"].Members.Exists(m => m.Value.Kind == JsonKind.Number);
+            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.In = Text(n, "in"); f.Free = Yes(n, "free"); f.Goes = Yes(n, "goes"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]); f.AsMany = Text(n, "asMany"); f.Named = Yes(n, "named"); f.OtherNumber = n["other"] != null && n["other"].Members.Exists(m => m.Value.Kind == JsonKind.Number);
             if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
             if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
             if (n["kept"] != null) { f.Kept = Text(n["kept"], "says"); f.KeptBy = Text(n["kept"], "by"); }

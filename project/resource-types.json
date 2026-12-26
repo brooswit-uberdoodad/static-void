@@ -24,7 +24,7 @@
     {"key":"wallrun","kind":"number","label":"Wall running","min":0,"max":60,"help":"Seconds until it has to stand on the ground again."},
     {"key":"feather","kind":"number","label":"Falling slowly","min":0,"max":60,"help":"Seconds until it has to stand on the ground again."},
     {"key":"kick","kind":"int","label":"Kick","min":0,"max":16,"help":"Added to how far its kicks throw."}],
-  "gear":{"kind":"signs","min":1,"of":{"kind":"ref","to":"item","free":true},"keys":{"to":"equipment-slot","options":["kit0.mainHand","kit0.offHand"],
+  "gear":{"kind":"signs","min":1,"of":{"kind":"ref","to":"item","free":true,"goes":true},"keys":{"to":"equipment-slot","options":["kit0.mainHand","kit0.offHand"],
     "pattern":"^(kit[01][.](mainHand|offHand)|quick:[0-3]|pack:(0|[1-9][0-9]?))$","said":{"kit0.mainHand":"Main hand","kit0.offHand":"Off hand","kit1.mainHand":"Main hand, second set","kit1.offHand":"Off hand, second set"}}},
   "recipe":{"kind":"record","fields":[
     {"key":"name","kind":"text","label":"Name","required":true,"pattern":"^[a-z][a-z0-9-]{0,31}$","says":"This must begin with a small letter, with only small letters, digits and - after it, and 32 at most.","help":"What is being made goes by it, so it stays as it is once somebody plays. No other of its building has the same."},

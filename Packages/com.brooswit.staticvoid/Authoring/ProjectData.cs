@@ -678,6 +678,12 @@ namespace StaticVoid.Authoring
         IEnumerable<ResourceType> Kinds(FieldType f) => f.Or.Prepend(f.To).Select(TypeOf).Where(t => t != null);
         /// The records that a field of this one may say the key of. sign: what goes by another record to that field, if anything does.
         public List<ResourceRecord> Choices(ResourceRecord r, FieldType f, ResourceType to, string sign = null) => (f.Kind == "ref" ? Kinds(f) : new[] { to }).SelectMany(Records).Where(o => Within(r, f, o) && Fits(f, o) && !(f.Another && o.Is(r)) && Like(f, sign, o)).ToList();
+        /// Which items go in each place that has to take them, or null while that isn't
+        /// known: only the game's rules say so, and they run only in a check (project/check.cjs).
+        public Dictionary<string, HashSet<string>> Takes;
+        /// Whether an item is known not to go in the place that this field has it in.
+        /// The check has the last word: this is for what is offered.
+        internal bool Misfit(FieldType f, string place, string item) => f.Goes && Takes != null && place != null && Takes.TryGetValue(place, out var those) && !those.Contains(item);
         /// Whether a record can stand for the one that this goes by.
         internal bool Like(FieldType f, string sign, ResourceRecord to)
         {

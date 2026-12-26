@@ -167,7 +167,8 @@ namespace StaticVoid.Authoring
         /// A first value for a field that a record hasn't got, or for one more
         /// entry of a list. Null when nothing says what it would look like, or
         /// when it would be like the last one there.
-        public static string Fresh(ProjectData project, FieldType f, JsonNode list = null, ResourceRecord of = null, JsonNode home = null)
+        /// sign: what it goes by there, where that tells what it can be.
+        public static string Fresh(ProjectData project, FieldType f, JsonNode list = null, ResourceRecord of = null, JsonNode home = null, string sign = null)
         {
             if (list != null)
             {
@@ -206,14 +207,14 @@ namespace StaticVoid.Authoring
                 case "bool": return "true";
                 // Which other record it would be is for whoever makes it to say.
                 case "list": return f.Min >= 1 && f.Of != null && f.Of.Kind != "ref" && Fresh(project, f.Of, null, of) is string one ? "[" + string.Join(", ", Enumerable.Repeat(one, (int)f.Min)) + "]" : "[]";
-                case "signs": return f.Keys != null && f.Min >= 1 && Fresh(project, f.Of, null, of) is string it ? "{" + string.Join(", ", project.KeysLeft(of, f.Keys, null).Take(1).Select(k => JsonText.Quote(k) + ": " + it)) + "}" : "{}";
+                case "signs": return f.Keys != null && f.Min >= 1 ? "{" + string.Join(", ", project.KeysLeft(of, f.Keys, null).Select(k => new { k, it = Fresh(project, f.Of, null, of, null, k) }).Where(o => o.it != null).Take(1).Select(o => JsonText.Quote(o.k) + ": " + o.it)) + "}" : "{}";
                 case "records": return f.Min >= 1 && project.TypeOf(f.To) is ResourceType its ? "[" + Fresh(project, its.Fields, new Dictionary<string, string> { [its.Key] = JsonText.Quote("new-" + its.Label.ToLowerInvariant().Replace(' ', '-')) }, null, home) + "]" : "[]";
                 case "record": return Fresh(project, f.Fields, new Dictionary<string, string>(), of, home);
                 case "ref":
                     if (f.Other.Contains("")) return "\"\"";
                     var to = project.TypeOf(f.To);
                     // For one that is only being made, out of the first of those that it is to be in, as that is the one it gets.
-                    var first = to == null || of == null && f.Here ? null : of != null ? project.Choices(of, f, to).FirstOrDefault()
+                    var first = to == null || of == null && f.Here ? null : of != null ? project.Choices(of, f, to).FirstOrDefault(r => !project.Misfit(f, sign, r.Key))
                         : project.Records(to).FirstOrDefault(r => ProjectData.Fits(f, r) && (f.In == "" || project.HomeOf(r) is ResourceRecord holder && project.Records(holder.Type)[0].Is(holder)));
                     // Nor is there anything here to say its name where the game has none of those.
                     return first == null ? project.Unsaid(f) ? "\"\"" : null : KeyOf(first, null, f);

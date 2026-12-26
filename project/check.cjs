@@ -60,13 +60,23 @@ const environment = () => ({
   NODE_PATH: path.join(path.dirname(require.resolve('typescript/package.json')), '..'), ELECTRON_RUN_AS_NODE: '1',
   ...process.platform === 'win32' ? {SystemRoot: process.env.SystemRoot} : {}})
 
+/** What decides which items go in which places (goesIn), as text: the rules, the
+ * items that the world has, and the engine's own word on it. No rules run for this. */
+const engineSays = ['items', 'usables'].map(name => fs.readFileSync(path.join(server, name + '.ts')))
+const placing = (rules, pack) => hashOf(JSON.stringify([rules, engineSays.map(hashOf), pack?.usables ?? null]))
+/** That of a game as it is now, or undefined where it can't be read. */
+function placingOf(project) {
+  try { return placing(rulesOf(project).hash, JSON.parse(fs.readFileSync(project.paths.world, 'utf8'))) } catch { return undefined }
+}
+
 /** Checks an opened game, which runs its rules. trust: the hash of the rules
  * (rulesOf) that the user has said may run. With another or none it runs
  * nothing and throws 'untrusted'. instead: other files in place of its own
- * tiles or world, to check an edit before it is saved. {ok, problem?, hash, loses?}:
+ * tiles or world, to check an edit before it is saved. {ok, problem?, hash, loses?, goes?}:
  * hash is the one the server and the game compare their tiles by. loses, with
  * instead: {text, hash}, what rooms that were saved would or may lose by it, for
- * people, and what stands for exactly that. */
+ * people, and what stands for exactly that. goes: {by, places}, what goes where
+ * (goesIn), and what that was decided by (placingOf). */
 function check(project, {trust, instead = {}} = {}) {
   const rules = rulesOf(project)
   if (trust !== rules.hash) throw new ProjectError('untrusted', `Checking ${project.name} runs its rules (${rules.file}), a program that can do anything you can on this computer. ` +
@@ -92,12 +102,39 @@ function check(project, {trust, instead = {}} = {}) {
     const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, cwd: out, stdio: ['ignore', 'pipe', 'pipe'], env: environment()})
     const last = (run.stdout ?? '').trim().split('\n').at(-1)
     try {
-      const {rows, ...result} = JSON.parse(last)
+      const {rows, places, ...result} = JSON.parse(last)
       if (rows?.was) remember(was, rows.was)
       if (rows?.now) remember(now, rows.now)
-      return {...result, hash}
+      return {...result, hash, ...places && packs[1] && {goes: {by: placing(rules.hash, packs[1]), places}}}
     } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
   } finally { fs.rmSync(out, {recursive: true, force: true}) }
+}
+
+/** The game's items, as the server has them, where they go, and whether a set of
+ * them, [place, item] each, can be worn. Nothing for a game whose rules have none. */
+function dressing(out) {
+  const js = name => require(path.join(out, 'check', name + '.js'))
+  const {gameRules: rules} = js('game'), {usables, conjurable, callings} = js('survey')
+  if (!rules.items) return
+  const {checkUsables, withUsables} = js('usables'), {validLayout} = js('items')
+  const armour = rules.equipmentSlots ?? [], backpack = rules.backpackSize ?? 24
+  const defs = withUsables(rules.items, checkUsables(usables ?? [], armour, !!conjurable, callings.map(c => c.kind)))
+  return {defs, armour, fits: worn => validLayout(defs, worn.map(([slot, def], i) => ({id: BigInt(i), def, slot})), armour, backpack)}
+}
+
+/** Which items go in which places, [{places, items}], for the editor to offer
+ * those first. The backpack isn't there: it takes everything. */
+function goesIn(out) {
+  const {defs, armour, fits} = dressing(out) ?? {}
+  if (!defs) return
+  const {kitSlot, kitCount, quickSlot, quickCount} = require(path.join(out, 'check', 'items.js')), alike = new Map()
+  const several = (many, of) => Array.from({length: many}, (_, i) => of(i)).flat()
+  for (const place of [...armour, ...several(kitCount, kit => ['mainHand', 'offHand'].map(hand => kitSlot(kit, hand))), ...several(quickCount, quickSlot)]) {
+    const items = Object.keys(defs).filter(def => fits([[place, def]])), by = JSON.stringify(items)
+    if (alike.has(by)) alike.get(by).places.push(place)
+    else alike.set(by, {places: [place], items})
+  }
+  return [...alike.values()]
 }
 
 /** Gear that a town's units get where it doesn't go, such as boots on a head.
@@ -105,14 +142,9 @@ function check(project, {trust, instead = {}} = {}) {
  * it says without a word: it stands there half dressed, or holds nothing. Only
  * for a game whose rules have items: without them, nobody gets any gear. */
 function fitting(out) {
-  const js = name => require(path.join(out, 'check', name + '.js'))
-  const {gameRules: rules} = js('game'), {towns, usables, conjurable, callings} = js('survey')
-  if (!rules.items || !towns) return
-  const {checkUsables, withUsables} = js('usables'), {validLayout} = js('items')
-  const armour = rules.equipmentSlots ?? [], backpack = rules.backpackSize ?? 24
-  const defs = withUsables(rules.items, checkUsables(usables ?? [], armour, !!conjurable, callings.map(c => c.kind)))
+  const {towns} = require(path.join(out, 'check', 'survey.js')), {fits} = dressing(out) ?? {}
+  if (!fits || !towns) return
   for (const town of towns.towns) for (const unit of town.units) for (const set of [...unit.gear ?? [], ...unit.kit ?? []]) {
-    const fits = worn => validLayout(defs, worn.map(([slot, def], i) => ({id: BigInt(i), def, slot})), armour, backpack)
     const worn = Object.entries(set)
     if (fits(worn)) continue
     // What can't go in its place, or else the two that no pair of hands holds together.
@@ -175,7 +207,7 @@ function losing(out) {
   return {rows: {was: whole ? rows : undefined, now: failed.length ? undefined : now}, ...text && {loses: {text, hash: hashOf(JSON.stringify([text, lost, said]))}}}
 }
 
-module.exports = {check, prepare, rulesOf}
+module.exports = {check, placingOf, prepare, rulesOf}
 
 if (require.main === module) {
   if (process.argv[2] === '--load') {
@@ -184,7 +216,7 @@ if (require.main === module) {
       require(path.join(server, 'test-module.cjs'))(out)
       fitting(out)
       buildable(out)
-      answer({ok: true, ...losing(out)})
+      answer({ok: true, ...losing(out), places: goesIn(out)})
     } catch (error) { answer({ok: false, problem: error.message}) }
   } else if (process.argv.length < 3 || process.argv.length > 4 || (process.argv[3] ?? '--trust-rules') !== '--trust-rules') {
     console.error("Usage: node project/check.cjs DIRECTORY --trust-rules\nThis runs the game's rules, a program that can do anything you can on this computer."); process.exitCode = 2

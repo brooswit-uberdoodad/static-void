@@ -1328,6 +1328,7 @@ static class EditorCheck
         var p = Window(e, link);
         var unit = e.Data.Records(e.Data.TypeOf("town-unit")).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["gear"]?.Members[0].Value["head"] != null && r.Node["role"].Text == "soldier");
         if (unit == null) return;
+        int nth = e.Data.Records(unit.Type).ToList().FindIndex(r => r.Is(unit));
         string file = unit.File, was = Now(link, file);
         Action save = () =>
         {
@@ -1346,6 +1347,8 @@ static class EditorCheck
         That(p.Sees("Main hand") && p.Sees(slot) && p.Sees("+ Ring (*Left)") && p.Sees("+ Ring (*Right)"), "the places: " + p.All());
         Picture(p, game, "14-gear");
         string hat = Of(e, "gear", "0", "head"), club = e.Data.Records(e.Data.TypeOf("item")).First(i => i.Key == "sword").Key;
+        // Until the rules have run, nobody knows that a sword doesn't go there.
+        e.Data.Takes = null;
         p.Press(p.Beside(slot)[0]);
         p.Type("sword"); p.Hit(EditorKey.Enter);
         Same(Of(e, "gear", "0", "head"), club, "a sword on a head");
@@ -1372,6 +1375,32 @@ static class EditorCheck
         string[] a = was.Split('\n'), b = Now(link, file).Split('\n');
         That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) == 1, "one line of the file");
         File.WriteAllText(link.Root + "/" + file, was);
+
+        // From that check on it is known what goes where, and also the next time that the game is opened.
+        That(e.Data.Takes != null && e.Data.Takes["head"].Contains(hat) && !e.Data.Takes["head"].Contains(club), "what goes on a head");
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        That(e.Data.Takes != null && e.Data.Takes["head"].Contains(hat) && !e.Data.Takes["head"].Contains(club), "and still when it is opened again");
+        unit = e.Data.Records(e.Data.TypeOf("town-unit"))[nth];
+        e.Go(unit); Wait(p);
+        p.Press("#1"); Wait(p);
+        p.Reach("+ Off hand", p.Find("#1"));
+        p.Press(p.Beside(slot)[0]);
+        p.Type("sword"); Wait(p);
+        Picture(p, game, "14-goes");
+        That(p.Sees("doesn't go there") && p.Sees("The game's rules don't let this item go there."), "a sword doesn't, and it says why: " + p.All());
+        p.Hit(EditorKey.Enter); Wait(p);
+        Same(Of(e, "gear", "0", "head"), hat, "so it can't be had");
+        p.Hit(EditorKey.Escape); Wait(p);
+        p.Press(p.Beside(slot)[0]); Wait(p);
+        That(e.Data.Takes["head"].Where(i => e.Data.Find("item", i) != null).All(i => p.Sees("*(" + i + ")") || p.Sees(i)), "those that go there come first: " + p.All());
+        Picture(p, game, "14-first");
+        p.Hit(EditorKey.Escape); Wait(p);
+        e.Data.Remove(e.Record, new[] { "gear", "0", "head" }); Wait(p);
+        p.Press("+ " + slot);
+        That(e.Data.Takes["head"].Contains(Of(e, "gear", "0", "head")), "one more is something that goes there");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        Wait(p);
 
         // What somebody can't start without, by the names of the same places. No game here says so yet.
         e.Go(e.Data.Again(unit)); Wait(p);
