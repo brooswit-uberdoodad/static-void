@@ -141,7 +141,8 @@ a group, `what` is what to call that, and it is picked by its name, once. `here`
 a tileset are two of its own tiles. `in` names the field of the same record that says in which
 one it has to be, as a plan's rooms are its `tileset`'s: only those are offered, and one of another
 tileset is refused. `where` has what the record has to have in some of its fields to be picked at all, and
-`fits` is what is wrong with any other: stairs begin and end on tiles that can be turned. `or` has the other kinds that it can be to
+`fits` is what is wrong with any other: stairs begin and end on tiles that can be turned. There `"*"` is for
+whatever a field has, as long as it is there: a camp stands on a structure that has a `landmark`. `or` has the other kinds that it can be to
 as well, and `free` is for one that may be any name in a game that has none of
 those at all. With `another` it can't be to the record that it is in: a town is not at war with itself. With `fixed` a field is only shown, and that is why. `said` is what the editor calls an
 option or a value whose own name doesn't say enough. A `colour` is a number,

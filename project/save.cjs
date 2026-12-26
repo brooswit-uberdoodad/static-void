@@ -225,7 +225,8 @@ function knowing(project, then) {
     any: kind => all(kind).length > 0,
     record: (kind, key, by, as, place, split) =>
       all(kind).some(r => (place === undefined || r.place === place) && (as ? has(r.record?.[as], key, split) : r.key === key || by.some(b => r.record?.[b] === key))),
-    fits: (kind, key, where, place) => all(kind).some(r => (place === undefined || r.place === place) && r.key === key && Object.entries(where).every(([k, values]) => values.includes(String(r.record?.[k] ?? '')))),
+    // What it goes by there is as in record. A star is for whatever it has there, if it has that at all.
+    fits: (kind, key, where, place, as, split) => all(kind).some(r => (place === undefined || r.place === place) && (as ? has(r.record?.[as], key, split) : r.key === key) && Object.entries(where).every(([k, values]) => values.includes(String(r.record?.[k] ?? '')) || values.includes('*') && (r.record?.[k] ?? null) !== null)),
     like: (kind, key, other, like) => {
       const [a, b] = [key, other].map(k => all(kind).find(r => String(r.key) === String(k))?.record)
       return isObject(a) && isObject(b) && areLike(project.types.types.find(t => t.id === kind).fields, a, b, like)

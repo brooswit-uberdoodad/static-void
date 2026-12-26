@@ -110,7 +110,7 @@ function described(type, record, known, home = record, place) {
     if (whose && value !== '' && !known.record(whose.to, record[f.in], [])) return
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !(f.free && value !== '' && !known.any(f.to)) && ![f.to, ...f.or ?? []].some(kind => known.record(kind, value, f.by ?? [], f.as, within ?? (f.here && place), f.split))) say(path, value === '' ? "This can't be empty." : `There is no ${f.what ?? [f.to, ...f.or ?? []].join(' or ').replaceAll('-', ' ')} ${value}${whose ? ` in ${record[f.in]}` : ''}.`)
     else if (f.another && value === record[type.key]) say(path, `This can't be the ${type.label.toLowerCase()} itself.`)
-    else if (f.where && !(f.other ?? []).includes(value) && !known.fits(f.to, value, f.where, f.here && place)) say(path, f.fits)
+    else if (f.where && !(f.other ?? []).includes(value) && !known.fits(f.to, value, f.where, f.here && place, f.as, f.split)) say(path, f.fits)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
@@ -185,6 +185,10 @@ const validators = {
   structure: described,
   ridable: described,
   'placed-ridable': described,
+  // camps.ts looks at both, and every save asks it: that a camp's people come within
+  // the structure it stands on, and that no town has its name, are only its to say.
+  camp: described,
+  calling: described,
   // checkTowns in towns.ts refuses a town that can't live, and every save asks it.
   // Who can be what, that a unit is called by nobody, a study comes before the one
   // it is after or changes nothing, and what a town can come by, are the server's to
