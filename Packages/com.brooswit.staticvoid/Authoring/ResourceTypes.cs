@@ -25,6 +25,21 @@ namespace StaticVoid.Authoring
         public bool Required, Long;
         /// Text that can't be empty.
         public bool Filled;
+        /// A part with fields that may as well say it is nothing.
+        public bool Nothing;
+        /// Of a list of rows: which fields of the record that this one is in say how
+        /// many cells there are each way, and what each sign in them stands for.
+        public string DrawnSize = "", DrawnSigns = "";
+        /// A field that the record this one is in must have, and why.
+        public string GivenKey = "", GivenSays = "";
+        /// Other fields of the same record that it can't be there without.
+        public string[] Needs = { };
+        /// A reference only to those that are in the same record as this one, or in it.
+        public bool Here;
+        /// What a new one is, as JSON.
+        public string First = "";
+        /// What to call the entries of a list that has one for each of these.
+        public string[] Names = { };
         public string[] Options = { };
         /// What people call those choices that don't say it themselves.
         public Dictionary<string, string> Said = new Dictionary<string, string>();
@@ -55,6 +70,10 @@ namespace StaticVoid.Authoring
                 Of = n["of"] == null ? null : Read(n["of"]), Fields = All(n["fields"]),
             };
             if (n["said"] != null) foreach (var m in n["said"].Members) f.Said[m.Key] = m.Value.Text;
+            f.Nothing = Yes(n, "nothing"); f.Here = Yes(n, "here"); f.Needs = Texts(n["needs"]); f.Names = Texts(n["names"]);
+            if (n["drawn"] != null) { f.DrawnSize = Text(n["drawn"], "size"); f.DrawnSigns = Text(n["drawn"], "signs"); }
+            if (n["given"] != null) { f.GivenKey = Text(n["given"], "key"); f.GivenSays = Text(n["given"], "says"); }
+            if (n["first"] != null) f.First = n["first"].Kind == JsonKind.String ? JsonText.Quote(n["first"].Text) : n["first"].Text;
             var when = n["when"];
             if (when != null && when.Members.Count == 1) { f.WhenKey = when.Members[0].Key; f.WhenValues = Texts(when.Members[0].Value); }
             var start = n["start"];

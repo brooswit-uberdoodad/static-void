@@ -42,6 +42,7 @@ namespace StaticVoid.Authoring
         {
             this.host = host;
             Views["boxes"] = new BoxesView();
+            Views["drawing"] = new DrawingView();
             Open();
         }
 
@@ -66,7 +67,7 @@ namespace StaticVoid.Authoring
             made = -1;
             popup = null;
             kind = Data.TypeOf(kind?.Id ?? "") ?? Data.Types.FirstOrDefault(t => t.Saves && Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(t => Data.Records(t).Count > 0) ?? Data.Types.FirstOrDefault(Data.CanMake);
-            Record = back == null ? null : Data.Find(back.Type.Id, back.Key, back.File);
+            Record = back == null ? null : Data.Like(back);
             if (Record == null && kind != null) Record = Data.Records(kind).FirstOrDefault(r => Data.Locked(r) == null) ?? Data.Records(kind).FirstOrDefault();
             reveal = true;
         }
@@ -368,7 +369,7 @@ namespace StaticVoid.Authoring
             C.EndScroll("list", rest, list, end);
         }
         static string Plural(string label) => label.EndsWith("s") ? label : label.EndsWith("y") && !label.EndsWith("ay") && !label.EndsWith("ey") ? label.Substring(0, label.Length - 1) + "ies" : label + "s";
-        static bool Swatch(ResourceRecord r, out int rgb)
+        internal static bool Swatch(ResourceRecord r, out int rgb)
         {
             rgb = 0;
             if (r.Node.Kind != JsonKind.Object) return false;
@@ -385,6 +386,8 @@ namespace StaticVoid.Authoring
         static string Called(FieldType f, string choice) => choice != null && f.Said.TryGetValue(choice, out var name) ? name : choice;
         string Under(ResourceRecord r)
         {
+            // Two tilesets may each have a wall.
+            if (r.Inside) return "in " + r.HomePath.Last();
             var f = r.Type.Fields?.FirstOrDefault(x => x.Kind == "choice" && x.Key != r.Type.Key && x.Not.Length == 0);
             string what = f == null || r.Node.Kind != JsonKind.Object ? "" : Called(f, r.Node[f.Key]?.Text) ?? (r.Type.Fields.Any(x => x.Not.Contains(f.Key)) ? "" : "no " + (f.Label == "" ? f.Key : f.Label).ToLowerInvariant());
             return words.Trim() != "" && what == "" ? r.Type.Label : what;
@@ -403,6 +406,17 @@ namespace StaticVoid.Authoring
             foreach (var f in Record.Type.Fields ?? new FieldType[0])
                 if (Record != null && f.View != "" && Record.Node.Kind == JsonKind.Object && Record.Node[f.Key] != null) y = View(f.View, Record, new[] { f.Key }, f.Label == "" ? Form.Spoken(f.Key) : f.Label, x, y, w);
             if (Record == null) { C.EndScroll("side", pane, side, y); return; }
+            if (Data.HomeOf(Record) is ResourceRecord home)
+            {
+                C.Line(new Box(x, y, w, 24), "Part of", Look.Small, Look.Dim, Align.Left, true);
+                var row = new Box(x - 6, y + 26, w + 6, 24);
+                y += 60;
+                if (C.Shows(row))
+                {
+                    if (C.Item("home", row, false)) Go(home);
+                    C.Line(row.In(6, 0), home.Type.Label + ": " + NameOf(home), Look.Text, Look.Accent);
+                }
+            }
             C.Line(new Box(x, y, w, 24), usedBy.Count == 0 ? "Nothing in the data uses it" : "Used by " + usedBy.Count, Look.Small, Look.Dim, Align.Left, true);
             y += 26;
             foreach (var r in usedBy.Take(60).ToList())

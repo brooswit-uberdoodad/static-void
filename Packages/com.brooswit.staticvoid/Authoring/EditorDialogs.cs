@@ -110,10 +110,10 @@ namespace StaticVoid.Authoring
         /// Another record for a field that holds the key of one.
         void PickRecord(FormRow row)
         {
-            var all = Data.Records(row.To).ToList();
+            var all = Data.For(Record, row.To, row.Field.Here).ToList();
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
                 x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => (o == "" ? Empty(row) : o).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
+                text => row.Others.Where(o => (o == "" ? Empty(row) : o).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To).Where(r => !row.Field.Here || all.Contains(r))).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? ProjectData.Calls(row.Field, r) : (string)x) == row.Value.Text,
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
@@ -250,6 +250,13 @@ namespace StaticVoid.Authoring
                 if (problem == null) continue;
                 Go(r, problem.Path);
                 Say("Not saved. " + c.Type.Label + " " + NameOf(r) + ": " + problem.Text, true);
+                return;
+            }
+            // What was right until something else changed: a tile with a sign that its tileset no longer has.
+            foreach (var problem in Data.Beside().Take(1))
+            {
+                Go(problem.Record, problem.Path);
+                Say("Not saved. " + problem.Record.Type.Label + " " + NameOf(problem.Record) + ": " + problem.Text, true);
                 return;
             }
             foreach (var r in Data.Types.Where(t => t.Saves).SelectMany(t => Data.Records(t)).Where(Data.Counts))

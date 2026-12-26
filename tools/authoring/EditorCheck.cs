@@ -107,6 +107,7 @@ static class EditorCheck
             Sounds(link, game);
             Items(link, game);
             Worlds(link, game);
+            Buildings(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -258,7 +259,8 @@ static class EditorCheck
     static void Only(Page p, EditorScreen e, ResourceType other, string game)
     {
         var data = e.Data;
-        p.Press(other.Label);
+        // The list cuts a long name short.
+        p.Press(p.Sees(other.Label) ? other.Label : other.Label.Substring(0, 12) + "*");
         That(e.Record != null, "something is open");
         var first = e.Record;
         p.Press(p.Row(0));
@@ -770,6 +772,108 @@ static class EditorCheck
         That(e.Record.Type.Id == "placed-ridable", "one that stands somewhere: " + p.All());
         Picture(p, game, "11-placed");
         while (e.Data.CanUndo != null) e.Data.Undo();
+        File.WriteAllText(link.Root + "/" + file, was);
+    }
+    /// Tiles for buildings: a first tileset, a sign of its own, and drawing with it.
+    static void Buildings(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var set = e.Data.TypeOf("tileset");
+        Func<List<ResourceRecord>> sets = () => e.Data.Records(set).ToList();
+        int had = sets().Count;
+        string file = e.Data.Records(e.Data.TypeOf("world-settings"))[0].File, was = Now(link, file);
+        // What a game has already: a drawing over another, and what is placed by itself.
+        var its = e.Data.Records(e.Data.TypeOf("tileset-tile")).Where(r => r.Node["over"] != null).ToList();
+        if (its.Count > 0)
+        {
+            var tile = its.FirstOrDefault(r => r.Node["objects"] != null) ?? its[0];
+            e.Go(tile); Wait(p);
+            That(p.Sees("What hangs over that") && p.Sees("Part of"), "two drawings: " + p.All());
+            Picture(p, game, "12-both");
+            float side = p.Find("From above, north is up").X;
+            p.Press(p.Every("What hangs over that").Last(b => b.X >= side)); Wait(p);
+            Picture(p, game, "12-both-over");
+            p.Press("Building tileset: *"); Wait(p);
+            Picture(p, game, "12-lodge");
+            That(!e.Data.Changed, "looking changes nothing");
+        }
+        p.Press(set.Label);
+        p.Press("New " + set.Label.ToLowerInvariant(), had == 0 ? 1 : 0); Wait(p);
+        That(e.Record.Type == set && p.Sees("Tiles (1)"), "a tileset with a tile: " + p.All());
+        Picture(p, game, "12-tileset");
+        // What its drawings are made of: a tile of the game by a letter.
+        p.Press("+ What each sign stands for"); Wait(p);
+        p.Press("+ Add", 0); Wait(p);
+        That(e.Record.Node.At(new[] { "legend", "a" }) != null, "a sign: " + p.All());
+        Picture(p, game, "12-tileset-sign");
+        That(!e.Data.Problems(e.Record).Any(), "right as it is");
+
+        // Its tile, and a drawing for that to begin with.
+        p.Press("new-building-tile"); Wait(p);
+        That(e.Record.Type.Id == "tileset-tile" && p.Sees("Part of") && p.Sees("North"), "its tile: " + p.All());
+        Picture(p, game, "12-tile");
+        p.Press("+ What stands on it"); Wait(p);
+        That(p.Sees("4 by 4 cells, drawn in the picture") && p.Sees("From above, north is up"), "a drawing: " + p.All());
+        var pots = p.Beside("×");
+        That(pots.Count == 1, "its one sign beside nothing");
+        // The drawing is between what each side shows, 16 cells.
+        float from = p.Find("From above, north is up").X;
+        int across = 4;
+        Func<Func<int, int, Box>> cells = () =>
+        {
+            var sides = p.Every("wall").Where(b => b.X >= from).ToList();
+            float top = sides.Min(b => b.Bottom), size = (sides.Max(b => b.Y) - top) / across, left = sides.Min(b => b.Right) + 6;
+            return (x, row) => new Box(left + x * size, top + row * size, size, size);
+        };
+        var cell = cells();
+        Func<string> drawing = () => string.Join("/", e.Record.Node["rows"].Members.Select(m => m.Value.Text));
+        Same(drawing(), "..../..../..../....", "nothing yet");
+        p.Press(p.Every("a").Last());
+        That(p.Sees("a  *"), "what it is painted with: " + p.All());
+        var one = cell(0, 0);
+        // Along the north side, and then down the west.
+        p.Drag(one.X + one.W / 2, one.Y + one.H / 2, one.W * 3, 0);
+        Same(drawing(), "aaaa/..../..../....", "a wall in the north");
+        p.Drag(one.X + one.W / 2, one.Y + one.H / 2, 0, one.H * 3);
+        Same(drawing(), "aaaa/a.../a.../a...", "and in the west");
+        p.Press("Undo");
+        Same(drawing(), "aaaa/..../..../....", "one step each");
+        p.Press("Redo");
+        p.Press("×", p.Every("×").FindIndex(b => b.X >= from)); p.Press(cell(1, 0));
+        Same(drawing(), "a.aa/a.../a.../a...", "and one cell taken out again");
+        Picture(p, game, "12-tile-drawn");
+        // The sign it is drawn with can't be taken away under it.
+        p.Press("Building tileset: new-building-tileset"); Wait(p);
+        That(e.Record.Type == set, "where it is a part of");
+        Picture(p, game, "12-tileset-drawn");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string then = Now(link, file);
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        That(sets().Count == had + 1, "it is there when it is opened again");
+        var drawn = e.Data.In(sets().Last(), e.Data.TypeOf("tileset-tile")).Single();
+        Same(string.Join("/", drawn.Node["rows"].Members.Select(m => m.Value.Text)), "a.aa/a.../a.../a...", "as it was drawn");
+        // Larger tiles: what is wrong now is a drawing, which nobody touched.
+        e.Go(sets().Last()); Wait(p);
+        p.Press(p.Beside("Cells along each side*", "+")[0]);
+        Same(Of(e, "tileSize"), "5", "larger");
+        That(!e.Data.Problems(e.Record).Any(), "nothing wrong with the tileset itself");
+        p.Hit(EditorKey.Save); Wait(p);
+        That(e.Record.Key == "new-building-tile" && p.Sees("Not saved. Building tile new-building-tile: *"), "not saved, and there it is: " + p.All());
+        Same(Now(link, file), then, "the file is as it was");
+        Picture(p, game, "12-tile-larger");
+        // One press in the drawing has it at the new size.
+        across = 5;
+        cell = cells();
+        p.Press(p.Every("a").Last());
+        p.Press(cell(4, 4));
+        Same(string.Join("/", e.Record.Node["rows"].Members.Select(m => m.Value.Text)), "a.aa./a..../a..../a..../....a", "as large as it has to be");
+        p.Hit(EditorKey.Save); Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved now: " + p.All());
         File.WriteAllText(link.Root + "/" + file, was);
     }
     /// A key that was free until the world got a use for it: the save says so at

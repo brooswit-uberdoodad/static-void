@@ -12,6 +12,9 @@
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** What stands for nothing in a drawing without anybody saying so. */
+const blank = ['.', ' ']
+
 /** So many choices are all said. More would only hide what is wrong. */
 const few = 20
 
@@ -35,8 +38,8 @@ function wrongIn(f, value) {
       return f.options.length <= few ? `This must be ${f.options.join(', ')}.` : typeof value === 'string' ? `There is no ${f.label.toLowerCase()} called "${value}".` : 'This must be text.'
     case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : f.pattern && !new RegExp(f.pattern).test(value) ? f.says : undefined
     case 'bool': return typeof value !== 'boolean' ? 'This must be yes or no.' : f.only && !value ? 'This is yes, or taken out.' : undefined
-    case 'list': return Array.isArray(value) ? undefined : 'This must be a list.'
-    case 'record': return isObject(value) ? undefined : 'This must have fields.'
+    case 'list': case 'records': return Array.isArray(value) ? undefined : 'This must be a list.'
+    case 'record': case 'signs': return isObject(value) || value === null && f.nothing ? undefined : 'This must have fields.'
     case 'ref': return value !== null && typeof value === 'object' ? 'This must be one name or number.' : undefined
     default: return undefined
   }
@@ -45,9 +48,12 @@ function wrongIn(f, value) {
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
- * known: {record: (kind, key, by, as) => whether there is such a record, or one that
- * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}. */
-function described(type, record, known) {
+ * known: {record: (kind, key, by, as, place) => whether there is such a record, or one that
+ * has it in a field of those in by, or, with as, only one that has it there; asset: (kind, name) => whether there is such a file, or why it can't be used}.
+ * home: the record that this one is in, or itself: what is drawn has the size and
+ * the signs that home says (drawn), and some fields are only for some homes
+ * (given). place: whose records those in this one or beside it are (here). */
+function described(type, record, known, home = record, place) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
     if (!isObject(holder)) return say(path, 'This must have fields.')
@@ -57,6 +63,9 @@ function described(type, record, known) {
       if (!Object.hasOwn(holder, f.key)) { if (f.required && !not && !beside) say(at, 'This is needed.'); continue }
       if (not) say(at, `This is only for ${not[0].toLowerCase()} ${not[1].join(' or ')}.`)
       if (beside) say(at, `This can't go with "${fields.find(o => o.key === beside).label}".`)
+      if (f.given && !Object.hasOwn(home, f.given.key)) say(at, f.given.says)
+      const lacks = holder[f.key] === false ? undefined : f.needs?.find(k => !Object.hasOwn(holder, k))
+      if (lacks) say(at, `This needs "${fields.find(o => o.key === lacks).label}" as well.`)
       look(f, holder[f.key], at)
       const over = fields.find(o => o.key === f.over)
       if (over && ![f, over].some(o => wrongIn(o, holder[o.key])) && Math.fround(holder[f.key]) <= Math.fround(holder[over.key])) say(at, `This must be more than "${over.label}", which is ${holder[over.key]}.`)
@@ -65,16 +74,28 @@ function described(type, record, known) {
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
-    if (f.kind === 'record') inside(f.fields, value, path)
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [], f.as)) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
+    if (f.kind === 'record' && value) inside(f.fields, value, path)
+    if (f.kind === 'signs') for (const [sign, e] of Object.entries(value)) {
+      if ([...sign].length !== 1) say([...path, sign], 'Each of these goes by one sign, such as a letter.')
+      look(f.of, e, [...path, sign])
+    }
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [], f.as, f.here && place)) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
     if (f.kind === 'asset' && value) {
       const there = known.asset(f.asset, value)
       if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
     }
-    if (f.kind !== 'list') return
+    if (f.kind !== 'list' && f.kind !== 'records') return
+    if (f.drawn) return drawing(f.drawn, value, path)
     if (f.min !== undefined && value.length < f.min) say(path, `There must be at least ${f.min}.`)
     if (f.max !== undefined && value.length > f.max) say(path, `There can be at most ${f.max}.`)
-    value.forEach((e, i) => look(f.of, e, [...path, String(i)]))
+    if (f.kind === 'list') value.forEach((e, i) => look(f.of, e, [...path, String(i)]))
+  }
+  // Rows of signs, each a cell: as many as home says, and no sign it has nothing for.
+  const drawing = ({size, signs}, rows, path) => {
+    const n = home[size], known = isObject(home[signs]) ? home[signs] : {}
+    if (!rows.every(row => typeof row === 'string') || Number.isInteger(n) && (rows.length !== n || rows.some(row => [...row].length !== n))) return say(path, `This must be ${n} rows of ${n} signs.`)
+    const strange = [...rows.join('')].find(sign => !blank.includes(sign) && !Object.hasOwn(known, sign))
+    if (strange) say(path, `Nothing says what "${strange}" stands for.`)
   }
   inside(type.fields, record, [])
   return all
@@ -130,7 +151,15 @@ const validators = {
   'spawn-list': described,
   structure: described,
   ridable: described,
-  'placed-ridable': described
+  'placed-ridable': described,
+  // The server refuses tilesets that it can't build with (building.ts
+  // checkTileset, wfc.ts, and tower.ts for the towers that structures make of
+  // them), and every save asks it. It would take a sign in a drawing that
+  // nothing stands for as an empty cell, and leave a height or a stack out of a
+  // building on the ground: the description doesn't. Two things on one cell and
+  // stairs that can't turn are the server's to say.
+  tileset: described,
+  'tileset-tile': described
 }
 const saves = id => Object.hasOwn(validators, id)
 

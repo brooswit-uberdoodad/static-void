@@ -16,7 +16,7 @@ Which records are generated is up to each game to say (`authored` and
 reading its scripts showed.
 
 **Tiles, playtest goals, sounds, what players see of items, and of the world its settings,
-structures, spawn lists and mounts can be saved**, those made by hand and in a game that says so. All the other kinds are read only, by the save itself, until each has a
+structures, spawn lists, mounts and the tiles of its buildings can be saved**, those made by hand and in a game that says so. All the other kinds are read only, by the save itself, until each has a
 validator ([EDITOR.md](EDITOR.md)). The engine's check is no such thing for the rest
 of the world: it refuses much, and nobody has gone through what it doesn't.
 
@@ -30,7 +30,7 @@ have.
 | Tile | 108 | mixed: 57 source, 18 by `tools/looks/tiles.py`, 33 have their boxes from `tools/art/build-furnishings.py` | described | yes | has one |
 | **World** | | | | | |
 | World settings | 1 | source | described | yes | none needed |
-| Building tileset, building tile | 1, 24 | source | plain | no | wanted: its rows as a grid |
+| Building tileset, building tile | 1, 24 | source | described | yes | has one, to paint in |
 | Spawn list | 0 | source | described | yes | none needed |
 | Structure | 8 | source | described | yes | wanted: its footprint |
 | Camp, called creature | 0 | source | plain | no | |

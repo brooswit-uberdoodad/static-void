@@ -16,11 +16,20 @@ function valuesAt(data, at) {
     : isObject(v) && Object.hasOwn(v, step) ? [v[step]] : [])
   return now
 }
-/** The records of a kind in a document, each with the key it goes by. */
-const keyedRecordsOf = (type, data) => valuesAt(data, type.at).flatMap(v =>
-  type.shape === 'list' ? (Array.isArray(v) ? v.map((record, i) => ({key: type.key ? record?.[type.key] : i, record})) : [])
-    : type.shape === 'map' ? (isObject(v) ? Object.entries(v).map(([key, record]) => ({key, record})) : [])
-      : isObject(v) && type.keys.some(k => Object.hasOwn(v, k)) ? [{key: '', record: v}] : [])
+/** The records of a kind in a document, each with the key it goes by. Where a kind
+ * is in the records of another (tilesets/x/tiles), also place, which of those that
+ * is, and home, that record: only there is a key for one alone. */
+function keyedRecordsOf(type, data) {
+  let homes = [[[], data]]
+  const at = type.at.slice(), last = type.shape === 'record' ? [] : [at.pop()]
+  for (const step of at) homes = homes.flatMap(([place, v]) => step === '*' ? (v && typeof v === 'object' ? Object.entries(v).map(([k, e]) => [[...place, k], e]) : [])
+    : isObject(v) && Object.hasOwn(v, step) ? [[place, v[step]]] : [])
+  return homes.flatMap(([place, home]) => valuesAt(home, last).flatMap(v =>
+    type.shape === 'list' ? (Array.isArray(v) ? v.map((record, i) => ({key: type.key ? record?.[type.key] : i, record})) : [])
+      : type.shape === 'map' ? (isObject(v) ? Object.entries(v).map(([key, record]) => ({key, record})) : [])
+        : isObject(v) && type.keys.some(k => Object.hasOwn(v, k)) ? [{key: '', record: v}] : [])
+    .map(r => place.length ? {...r, place: JSON.stringify(place), home} : r))
+}
 const recordsOf = (type, data) => keyedRecordsOf(type, data).map(r => r.record)
 
 /** How many of some records each owner has, by what the game says (ownership.cjs). */

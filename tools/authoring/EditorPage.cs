@@ -122,6 +122,7 @@ class Page : ISurface
         if (all.Count <= nth) throw new Exception("nobody can see \"" + text + "\" in: " + All());
         return all[nth].at;
     }
+    public List<Box> Every(string text) => Seen().Where(s => Same(s.d.Text, text)).Select(s => s.at).ToList();
     /// Texts right of another in its row, from left to right.
     public List<Box> Beside(string text, string what = "*", float room = 520)
     {

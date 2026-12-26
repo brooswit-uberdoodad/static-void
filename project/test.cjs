@@ -212,8 +212,8 @@ test('kinds are told apart, each by its own and no other', () => {
   const kinds = new Set(registry.types.map(t => t.id))
   const fields = list => list.flatMap(f => [f, ...fields(f.fields ?? []), ...f.of ? fields([f.of]) : []])
   for (const f of fields(registry.types.flatMap(t => t.fields ?? []))) {
-    assert(['int', 'number', 'text', 'bool', 'choice', 'colour', 'list', 'record', 'ref', 'asset'].includes(f.kind), f.kind)
-    if (f.kind === 'ref') assert(kinds.has(f.to), f.to)
+    assert(['int', 'number', 'text', 'bool', 'choice', 'colour', 'list', 'record', 'records', 'signs', 'ref', 'asset'].includes(f.kind), f.kind)
+    if (f.kind === 'ref' || f.kind === 'records') assert(kinds.has(f.to), f.to)
   }
   assert.equal(kindOf({tilesets: {}, spawnLists: {}, structures: []}), undefined)
   assert.equal(kindOf(null), undefined)
@@ -288,7 +288,7 @@ test('saving: what was changed and no more, all of it or nothing', () => {
   refused([{file: 'static-void.json', was: '', text: '{}'}], 'not-data')
   refused([{file: '../kept', was: '', text: '{}'}], 'not-data')
   // One file that can be saved doesn't take another along that can't, nor does it go alone.
-  refused([better, change('data/world.json', world, '"tilesets": {}', '"tilesets": {"hut": {}}')], 'no-validator')
+  refused([better, change('data/world.json', world, '"tilesets": {}', '"tilesets": {}, "hut": 1')], 'no-validator')
   assert.throws(() => saveProject(p, [better]), {code: 'untrusted'})
   // Nor one that is right another that is wrong, by the description or by the engine.
   for (const [a, b, problem] of [['"object": 1', '"object": 99', 'Structure 2, object: There is no tile 99.'], ['"object": 1', '"object": 4', /World pack: post places cube object 4/]]) {
@@ -353,7 +353,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'tileset', 'tileset-tile']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -544,10 +544,10 @@ const placed = (world, type, value) => {
 
 test('what a world is made of is saved only if the server could make it', () => {
   const {document, beside, kinds} = require('./cases/world.json'), file = 'data/world.json'
-  for (const {kind, good, bad} of kinds) {
-    const type = registry.types.find(t => t.id === kind), covered = new Set(), one = type.shape === 'record'
+  for (const {kind, good, bad, in: home} of kinds) {
+    const type = registry.types.find(t => t.id === kind), of = {...type, at: type.at.map(k => k === '*' ? home : k)}, covered = new Set(), one = type.shape === 'record'
     // As the file has them: its one record, each by its name, or in a row.
-    const whole = records => placed(document, type, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
+    const whole = records => placed(document, of, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))
     const p = openProject(copy(d => {
       fs.writeFileSync(path.join(d, file), JSON.stringify(whole(good), null, 1) + '\n')
       fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify(beside.items))
@@ -562,7 +562,7 @@ test('what a world is made of is saved only if the server could make it', () => 
       const r = now(whole({...good, [c[kind]]: record}))
       assert.equal(r.ok, false, says)
       if (c.server) { assert.equal(r.problems, undefined, JSON.stringify([says, r])); assert(r.problem.includes(says), JSON.stringify([says, r])) }
-      else assert(r.problems?.some(x => x.type === kind && x.path.join('/') + ': ' + x.text === says), JSON.stringify([kind, says, r]))
+      else assert(r.problems?.some(x => x.type === (c.kindOf ?? kind) && x.path.join('/') + ': ' + x.text === says), JSON.stringify([kind, says, r]))
       assert.equal(print(p.root), before)
     }
     for (const f of type.fields.filter(f => f.fixed)) {
