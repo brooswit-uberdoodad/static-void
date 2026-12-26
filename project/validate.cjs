@@ -72,14 +72,14 @@ function described(type, record, known, home = record, place) {
     }
   }
   // Whether something can go by a name: one of the few there always are, one as they are written, or a record of the game's, if it has any of those.
-  const isKey = (keys, key) => key !== '' && (keys.options.includes(key) || new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, []))
+  const isKey = (keys, key) => key !== '' && (keys.options?.includes(key) || keys.pattern && new RegExp(keys.pattern).test(key) || !known.any(keys.to) || known.record(keys.to, key, []))
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
     if (f.kind === 'record' && value) inside(f.fields, value, path)
     if (f.kind === 'signs') {
       for (const [sign, e] of Object.entries(value)) {
-        if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? `The game has no ${sign || 'place without a name'} to put this in.` : 'Each of these goes by one sign, such as a letter.')
+        if (f.keys ? !isKey(f.keys, sign) : [...sign].length !== 1) say([...path, sign], f.keys ? f.keys.options ? `The game has no ${sign || 'place without a name'} to put this in.` : `There is no ${f.keys.to.replaceAll('-', ' ')} ${sign}.` : 'Each of these goes by one sign, such as a letter.')
         look(f.of, e, [...path, sign])
       }
       if (f.min !== undefined && Object.keys(value).length < f.min) say(path, `There must be at least ${f.min}.`)
@@ -166,6 +166,10 @@ const validators = {
   'town-unit': described,
   'called-unit': described,
   study: described,
+  // Where work can be done, what a room has to be called and what a town can come by
+  // go by the structure and all the other buildings, so those are the server's to say.
+  'town-building': described,
+  deposit: described,
   // The server refuses tilesets that it can't build with (building.ts
   // checkTileset, wfc.ts, and tower.ts for the towers that structures make of
   // them), and every save asks it. It would take a sign in a drawing that

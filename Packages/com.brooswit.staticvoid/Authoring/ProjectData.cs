@@ -309,7 +309,9 @@ namespace StaticVoid.Authoring
             return null;
         }
         /// Whether there can be a new record of a kind, also where there is none to copy.
-        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null) && type.Fields.All(Has);
+        public bool CanMake(ResourceType type) => Place(type, out _) != null && (type.Many || type.Key == "" || Unused(type) != null) && type.Fields.All(Has) && WithOthers(type);
+        // What only stands beside others: without those, the engine takes none.
+        bool WithOthers(ResourceType type) => type.With == null || !(TypeOf(type.With) is ResourceType other) || Records(other).Count > 0;
         // A field that has to name one of something, of which there is none, couldn't be right.
         bool Has(FieldType f) => !f.Required || f.WhenKey != null || f.Kind != "ref" || f.Other.Length > 0 || !(TypeOf(f.To) is ResourceType to) || Records(to).Count > 0;
         /// The choice that no record of a kind has, or null. Of a key that isn't one of a few: "".
@@ -320,7 +322,7 @@ namespace StaticVoid.Authoring
         {
             var file = Place(type, out var list);
             string key = file == null || type.Many || type.Key == "" ? "" : Unused(type);
-            if (file == null || key == null || !type.Fields.All(Has)) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
+            if (file == null || key == null || !type.Fields.All(Has) || !WithOthers(type)) throw new InvalidOperationException("There can't be another " + type.Label.ToLowerInvariant() + " here.");
             var its = new Dictionary<string, string>();
             string called = "New " + type.Label.ToLowerInvariant();
             var own = type.Many ? null : type.Fields.FirstOrDefault(f => f.Key == type.Key);
@@ -543,10 +545,10 @@ namespace StaticVoid.Authoring
         bool Unsaid(FieldType f) => f.Free && !Kinds(f).SelectMany(Records).Any();
         bool There(ResourceRecord from, FieldType f, string key) => f.Other.Contains(key) || TypeOf(f.To) == null || key != "" && Unsaid(f) || Kinds(f).SelectMany(Records).Any(r => (Calls(f, r) == key || f.By.Any(by => Said(r, by) == key)) && (!f.Here || Together(from, r)));
         /// Whether something can go by this name.
-        bool IsKey(FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || Fits(key, keys.Pattern) || !Named(keys).Any() || Named(keys).Any(r => r.Key == key));
+        bool IsKey(FieldType keys, string key) => key != "" && (keys.Options.Contains(key) || keys.Pattern != "" && Fits(key, keys.Pattern) || !Named(keys).Any() || Named(keys).Any(r => r.Key == key));
         IEnumerable<ResourceRecord> Named(FieldType keys) => TypeOf(keys.To) is ResourceType to ? Records(to) : new List<ResourceRecord>();
         /// What something could go by that isn't there yet, and what to call it.
-        internal IEnumerable<string> KeysLeft(FieldType keys, JsonNode value) => keys.Options.Concat(Named(keys).Select(r => r.Key)).Distinct().Where(k => k != "" && value[k] == null);
+        internal IEnumerable<string> KeysLeft(FieldType keys, JsonNode value) => keys.Options.Concat(Named(keys).Select(r => r.Key)).Distinct().Where(k => k != "" && value?[k] == null);
         /// Two places may well say the same, two rings for one: then each goes by its key too.
         internal string Called(FieldType keys, string key)
         {
@@ -734,7 +736,7 @@ namespace StaticVoid.Authoring
                 foreach (var e in Entries(value))
                 {
                     var one = at.Append(e.step).ToArray();
-                    if (f.Keys != null) { if (!IsKey(f.Keys, e.step)) say(one, "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
+                    if (f.Keys != null) { if (!IsKey(f.Keys, e.step)) say(one, f.Keys.Options.Length == 0 ? "There is no " + f.Keys.To.Replace('-', ' ') + " " + e.step + "." : "The game has no " + (e.step == "" ? "place without a name" : e.step) + " to put this in."); }
                     else if (Signs(e.step).Count != 1) say(one, "Each of these goes by one sign, such as a letter.");
                     Look(r, e.node, f.Of, one, say);
                 }

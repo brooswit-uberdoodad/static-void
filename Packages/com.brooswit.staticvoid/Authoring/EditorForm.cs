@@ -97,7 +97,12 @@ namespace StaticVoid.Authoring
             C.S.Fill(new Box(body.X, body.Y - 1, body.W, 1), Look.Line);
             float y = C.BeginScroll("form", body, form), x = body.X + 16, w = body.W - 36, top = y;
             y += 10;
-            if (locked != null) y += Banner(x, y, w, locked, false);
+            if (locked != null)
+            {
+                // Often it is a field or two that a script makes, and the rest can be changed.
+                var those = rows.Where(row => row.Locked == locked).ToList();
+                y += Banner(x, y, w, those.Count == 0 || those.Count == rows.Count ? locked : "Not to be changed here: " + string.Join(", ", those.Select(row => row.Label)) + ". " + locked, false);
+            }
             var document = Data.DocumentOf(r);
             if (locked == null && document.Note != "") y += Banner(x, y, w, document.Note, false);
             foreach (var t in Data.Types)
@@ -257,6 +262,7 @@ namespace StaticVoid.Authoring
                 if (Chip("add to " + id, new Box(x + 16, y + 2, Math.Min(w - 16, C.S.Wide("+ Add", Look.Small) + 24), 24), "+ Add", false))
                 {
                     C.Leave();
+                    if (row.Field.Picks) { PickKey(row); return y + 36; }
                     var path = row.Path.Append(Form.FreeSign(Data, Record, row.Field, row.Value)).ToArray();
                     if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path);
                 }

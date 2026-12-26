@@ -32,7 +32,7 @@ static class ProjectDataCheck
             // Those of one kind, or of a few in a game with these items and sounds.
             var all = new JsonText(File.ReadAllText(cases));
             foreach (var one in all.Root["kinds"] == null ? new List<JsonNode> { all.Root } : all.Root["kinds"].Members.Select(m => m.Value).ToList()) Cases(File.ReadAllText(args[1]), all, one);
-            if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); }
+            if (all.Root["document"]?["tilesets"] != null) { Worlds(File.ReadAllText(args[1])); Buildings(File.ReadAllText(args[1])); Studies(File.ReadAllText(args[1])); Units(File.ReadAllText(args[1])); Folk(File.ReadAllText(args[1])); }
             if (all.Root["sounds"] != null) Sounds(File.ReadAllText(args[1]), all);
         }
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
@@ -243,7 +243,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-building", "deposit", "town-unit", "called-unit", "study", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
@@ -438,7 +438,7 @@ static class ProjectDataCheck
     {
         const string was = "{\n  \"format\": 1,\n  \"towns\": {\"buildings\": {\"hall\": {}}, \"towns\": [\n    {\"name\": \"ember\", \"units\": [{\"creature\": \"hand\", \"role\": \"worker\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"club\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"hand\", \"wolf\"]},\n      {\"name\": \"boots\", \"at\": \"hall\", \"after\": \"march\", \"cost\": {}, \"seconds\": 1, \"units\": [\"wolf\"]}\n    ]},\n    {\"name\": \"tide\", \"units\": [{\"creature\": \"oar\", \"role\": \"worker\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"club\"}], \"called\": [{\"creature\": \"wolf\", \"equipment\": \"mace\", \"stays\": 5}], \"studies\": [\n      {\"name\": \"march\", \"at\": \"hall\", \"cost\": {}, \"seconds\": 1, \"units\": [\"oar\"]}\n    ]}\n  ]}\n}\n";
         Func<string, ProjectData> game = items => new ProjectData("{\"name\":\"Studies\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"items\",\"file\":\"i\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"i\"],\"generated\":[],\"types\":" + Types(description) + "}", f => f == "w" ? was : items);
-        Func<ProjectData, string> told = p => string.Join("; ", p.Problems().Where(x => x.Record.File == "w").Select(x => x.Record.HomePath.Last() + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
+        Func<ProjectData, string> told = p => string.Join("; ", p.Problems().Where(x => x.Record.File == "w" && x.Record.Type.Id != "town-building").Select(x => x.Record.HomePath.Last() + " " + x.Record.Key + " " + string.Join("/", x.Path) + ": " + x.Text));
         Func<ProjectData, string, string, string, ResourceRecord> of = (p, kind, home, key) => p.Records(p.TypeOf(kind)).Single(r => r.HomePath.Last() == home && r.Key == key);
 
         // A game may leave it to its rules what items there are, and then any name will do; with some, only theirs.
@@ -506,6 +506,52 @@ static class ProjectDataCheck
         var more = p.Duplicate(hand(p));
         That(more.Key == "hand-copy" && p.Problems(more).Count == 0, "one more of the same");
         p.Undo();
+    }
+    // What goes by records of which there can be many: one more is picked, and not offered a place for each.
+    static void Folk(string description)
+    {
+        Func<string, string, string, string> unit = (name, role, at) => "{\"creature\": \"" + name + "\", \"role\": \"" + role + "\", \"at\": \"" + at + "\", \"cost\": {}, \"seconds\": 1, \"equipment\": \"\"}";
+        string was = "{\n  \"format\": 1,\n  \"tilesets\": {\"hut\": {\"tileSize\": 1, \"border\": \"o\", \"legend\": {\"#\": {\"id\": 1}}, \"tiles\": [{\"name\": \"a\", \"sockets\": [\"o\", \"o\", \"o\", \"o\"], \"rows\": [\"#\"]}]}},\n  \"towns\": {\"structures\": {\"hut\": {\"tileset\": \"hut\"}}, \"buildings\": {\n    \"hall\": {\"structure\": \"hut\", \"homes\": 2},\n    \"yard\": {\"structure\": \"hut\", \"needs\": [\"hall\"], \"jobs\": {\"ember-guard\": 1}}\n  }, \"deposits\": [], \"towns\": [\n    {\"name\": \"ember\", \"units\": [" + unit("ember-hand", "worker", "hall") + ", " + unit("ember-guard", "guard", "hall") + "]},\n    {\"name\": \"tide\", \"units\": [" + unit("tide-guard", "guard", "hall") + "]}\n  ]}\n}\n";
+        Func<string, ProjectData> game = file => new ProjectData("{\"name\":\"Folk\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"},{\"document\":\"tiles\",\"file\":\"t\"},{\"document\":\"items\",\"file\":\"i\"}],\"manifest\":\"m\",\"authored\":[\"w\",\"t\",\"i\"],\"generated\":[],\"types\":" + Types(description) + "}",
+            f => f == "w" ? file : f == "i" ? "{\"items\":[{\"id\":\"club\",\"name\":\"Club\"},{\"id\":\"cap\",\"name\":\"Cap\"}]}" : "{\"format\":2,\"definitions\":[{\"id\":1,\"halfX\":0,\"halfZ\":0,\"solidHeight\":1}]}");
+        var p = game(was);
+        Func<string, ResourceRecord> of = key => p.Find("town-building", key);
+        Func<string, string> told = key => string.Join("; ", p.Problems(of(key)).Select(x => string.Join("/", x.Path) + ": " + x.Text));
+        Func<FormRow> jobs = () => Form.Of(p, of("yard")).Single(r => r.Path.Last() == "jobs");
+        Same(told("hall") + told("yard"), "", "two buildings");
+        Same(string.Join(", ", jobs().Rows.Select(r => r.Label + " " + r.Value.Text)), "ember-guard 1", "one job, and none for those who have none");
+        That(jobs().CanAdd && jobs().Field.Picks, "one more is picked");
+        Same(string.Join(" ", p.KeysLeft(jobs().Field.Keys, jobs().Value)), "ember-hand tide-guard", "from those who have none");
+        p.Set(of("yard"), P("jobs", "tide-guard"), Form.Fresh(p, jobs().Field.Of, null, of("yard")));
+        That(told("yard") == "" && jobs().Rows.Count == 2, "somebody of another town");
+        Same(string.Join(" ", p.UsedBy(p.Records(p.TypeOf("town-unit")).Single(r => r.Key == "tide-guard")).Select(r => r.Key)), "yard", "who works there");
+        p.Set(of("yard"), P("jobs", "ember-hand"), "1");
+        That(!jobs().CanAdd, "until all have one");
+        p.Set(of("yard"), P("jobs", "ghost"), "1");
+        Same(told("yard"), "jobs/ghost: There is no town unit ghost.", "nobody by that name");
+        p.Undo(); p.Undo(); p.Undo();
+
+        // What a field takes to begin with may be of more than one part, and names what there is.
+        var fields = p.TypeOf("town-building").Fields;
+        Func<string, string> fresh = key => Form.Fresh(p, fields.Single(f => f.Key == key), null, of("hall"));
+        p.Set(of("hall"), P("makes"), fresh("makes"));
+        Same(of("hall").Node["makes"]["from"]["wood"].Text + of("hall").Node["makes"]["to"]["metal"].Text + told("hall"), "11", "some goods from others");
+        p.Set(of("hall"), P("recipes"), fresh("recipes"));
+        p.Set(of("hall"), P("recipes"), "[" + Form.Fresh(p, fields.Single(f => f.Key == "recipes").Of, null, of("hall")) + "]");
+        Same(string.Join(" ", of("hall").Node["recipes"].Members[0].Value["items"].Members.Select(m => m.Key + m.Value.Text)) + (of("hall").Node["recipes"].Members[0].Value["to"] == null ? "" : "to"), "club1", "a recipe for the first item there is, and not for goods too");
+        p.Undo(); p.Undo(); p.Undo();
+        Same(p.TextOf("w"), was, "all taken back");
+
+        // Something new is called what it is to be before anything goes by it.
+        var more = p.New(p.TypeOf("town-building"));
+        Same(told(more.Key), "", "a new one");
+        bool no = false;
+        try { p.Rename(more, "road"); } catch (InvalidOperationException x) { no = x.Message.Contains("not road, path or ring"); }
+        That(no, "whose name the engine has for something else");
+        more = p.Rename(more, "shed");
+        That(p.CanMake(p.TypeOf("deposit")) && p.New(p.TypeOf("deposit")).Key == "stone", "and something to dig");
+        var none = game("{\n  \"format\": 1\n}\n");
+        That(!none.CanMake(none.TypeOf("deposit")) && !none.CanMake(none.TypeOf("town-building")), "neither in a world without towns");
     }
     static void Buildings(string description)
     {
@@ -591,7 +637,7 @@ static class ProjectDataCheck
         var p = game(was, "");
         Func<string, ResourceType> of = id => p.TypeOf(id);
         Func<string> wrong = () => string.Join("; ", p.Problems().Select(x => x.Record.Name + " " + string.Join("/", x.Path) + ": " + x.Text));
-        Same(string.Join(",", p.Types.Where(p.CanMake).Select(t => t.Id)), "tile,tileset,spawn-list,structure,ridable", "there is nothing yet to place");
+        Same(string.Join(",", p.Types.Where(p.CanMake).Select(t => t.Id)), "tile,tileset,spawn-list,structure,ridable", "there is nothing yet to place, and no town to lay anything round");
         Same(p.Locked(p.Find("world-settings", ""), P("formerSeeds")), of("world-settings").Fields.Single(f => f.Key == "formerSeeds").Fixed, "one field is only shown");
         That(p.Locked(p.Find("world-settings", ""), P("seeds")) == null, "and not the others");
 

@@ -110,6 +110,7 @@ static class EditorCheck
             Buildings(link, game);
             Studies(link, game);
             Units(link, game);
+            Folk(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -261,7 +262,9 @@ static class EditorCheck
     static void Only(Page p, EditorScreen e, ResourceType other, string game)
     {
         var data = e.Data;
-        // The list cuts a long name short.
+        // It may be further down than the list is high, and cuts a long name short.
+        var kinds = p.Find("Can be changed");
+        p.Roll(kinds.X, kinds.Y, 3000);
         p.Press(p.Sees(other.Label) ? other.Label : other.Label.Substring(0, 12) + "*");
         That(e.Record != null, "something is open");
         var first = e.Record;
@@ -270,6 +273,7 @@ static class EditorCheck
         That(p.Sees(data.Locked(e.Record)), "why it can't be changed: " + p.All());
         That(!p.Sees("−") && !p.Sees("+ Add") && !p.Sees("Shape  ▼"), "nothing to change it with");
         Picture(p, game, "9-to-look-at");
+        p.Roll(kinds.X, kinds.Y, -3000);
         p.Press("Back");
         That(e.Record.Is(first), "back");
     }
@@ -778,6 +782,56 @@ static class EditorCheck
     }
     /// What a town's people learn, and those that they call: whom it can be for, and what only the server finds.
     /// Who lives in a town: what somebody comes with, piece by piece.
+    static void Folk(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var hall = e.Data.Records(e.Data.TypeOf("town-building")).FirstOrDefault(r => e.Data.Locked(r, new[] { "jobs" }) == null && r.Node["jobs"]?.Members.Count > 1);
+        if (hall == null) return;
+        string file = hall.File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        e.Go(hall); Wait(p);
+        That(p.Sees("Homes") && p.Sees("Built as") && p.Sees("Work for those trained elsewhere") && p.Sees("+ Add"), "a building of a town: " + p.All());
+        Picture(p, game, "15-building");
+
+        // Work goes by who does it, and there are too many of those to offer a place for each.
+        string who = hall.Node["jobs"].Members[0].Key, other = e.Data.Records(e.Data.TypeOf("town-unit")).First(r => r.Node["role"].Text == "worker").Key;
+        e.Data.Remove(e.Record, new[] { "jobs", who }); Wait(p);
+        That(!p.Sees("+ " + other), "none of them on a button: " + p.All());
+        p.Press("+ Add");
+        p.Type(other); Wait(p);
+        Picture(p, game, "15-pick");
+        p.Hit(EditorKey.Enter); Wait(p);
+        Same(Of(e, "jobs", other), "1", "one of those that have none");
+        That(e.Data.Problems(e.Record).Count == 0, "which only the rules can tell");
+        save();
+        That(p.Sees("*jobs name " + other + ", who has no job trained at some other building*") && Now(link, file) == was, "so nothing is saved: " + p.All());
+        Picture(p, game, "15-no-job");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        Wait(p);
+        Same(Of(e, "jobs", who), hall.Node["jobs"].Members[0].Value.Text, "all as it was");
+
+        // More of them live there, saved.
+        long homes = long.Parse(Of(e, "homes")) + 1;
+        e.Data.Set(e.Record, new[] { "homes" }, homes.ToString()); Wait(p);
+        save();
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string[] a = was.Split('\n'), b = Now(link, file).Split('\n');
+        That(a.Length == b.Length && Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]) == 1, "one line of the file");
+        File.WriteAllText(link.Root + "/" + file, was);
+
+        // What makes things, and what lies round a town.
+        e.Go(e.Data.Records(e.Data.TypeOf("town-building")).First(r => r.Node["forges"] != null)); Wait(p);
+        p.Reach("Betters gear (*", p.Find("Built as"));
+        Picture(p, game, "15-makes");
+        e.Go(e.Data.Records(e.Data.TypeOf("deposit")).First(r => r.Node["again"] != null)); Wait(p);
+        That(p.Sees("Looks like") && p.Sees("Grows back after"), "something to dig: " + p.All());
+        Picture(p, game, "15-deposit");
+    }
     static void Units(Link link, string game)
     {
         var e = new EditorScreen(link);

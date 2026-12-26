@@ -118,6 +118,16 @@ namespace StaticVoid.Authoring
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value, row.Field) : JsonText.Quote((string)x)));
         }
 
+        /// A record to go by, for one more of what goes by those: a job for a unit, some of an item.
+        void PickKey(FormRow row)
+        {
+            var type = Data.TypeOf(row.Field.Keys.To);
+            // Two towns may each have one of the same name, and they go by that.
+            var all = Data.KeysLeft(row.Field.Keys, row.Value).Select(k => Data.Records(type).First(r => r.Key == k)).ToList();
+            PickFrom(row.Label, all, NameOf, Under, r => Swatch(r, out int rgb) ? rgb : (int?)null, text => Found(text, type).Where(all.Contains).ToList(), r => false,
+                r => { var path = row.Path.Append(r.Key).ToArray(); if (Change(path, Form.Fresh(Data, row.Field.Of, null, Record))) Pick(path); });
+        }
+
         // ---- a colour
 
         void PickColour(FormRow row, Box from)
