@@ -43,7 +43,7 @@ import {likenesses, isLikeness} from './likeness';
 import {called as calledBy, callingOf, isCalled} from './called';
 import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
-import * as gameRules from './rules';
+import {gameRules} from './game';
 import type {Cell, Ground} from './rules';
 
 // A game's rules.ts may leave out these hooks; they read as undefined.

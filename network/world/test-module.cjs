@@ -143,7 +143,8 @@ module.exports = function testModule(out, tables) {
   if(!items&&fs.existsSync(path.join(out,'src/items.ts')))items=load('./items')
   new Function('require','exports',js+inside)(id=>{
     if(id==='spacetimedb/server')return server
-    if(id==='./rules')return rules
+    if(id==='./game')return {gameRules:rules}
+    if(id==='./rules')return rules // a build from before game.ts
     if(id==='./walk'&&walk)return walk
     if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
     if(id==='./character')return character

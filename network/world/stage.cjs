@@ -2,7 +2,10 @@
 // OUT/src/*.ts, catalog.ts and worlddata.ts. build.sh and the offline tests share
 // this so every build reads the same files. Usage from a shell:
 //   node network/world/stage.cjs OUT [--rules F] [--world F] [--catalog F]
+//   node network/world/stage.cjs OUT --any-game
 // Paths must be absolute files (no links). Defaults are the engine's sample data.
+// With --any-game the build is every game's: it reads them from the text that
+// any-game.cjs makes of a game, and the sample's are there for their types only.
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
@@ -10,7 +13,7 @@ const {createHash} = require('node:crypto')
 
 const world = __dirname
 const sample = path.join(world, '../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey')
-const sources = ['index', 'survey', 'walk', 'bodies', 'skills', 'items', 'structures', 'terrain', 'land', 'horizon', 'silhouette', 'wfc', 'building', 'tower', 'pack', 'ridables', 'spawns', 'character', 'camps', 'nav', 'leaps', 'handholds', 'manners', 'mason', 'towns', 'repute', 'masonry', 'support', 'ledger', 'jobs', 'escorts', 'guards', 'outposts', 'seeking', 'grades', 'streets', 'country', 'townsfolk', 'arrow', 'impact', 'knockback', 'places', 'sweep', 'projectile', 'rules']
+const sources = ['index', 'survey', 'walk', 'bodies', 'skills', 'items', 'structures', 'terrain', 'land', 'horizon', 'silhouette', 'wfc', 'building', 'tower', 'pack', 'ridables', 'spawns', 'character', 'camps', 'nav', 'leaps', 'handholds', 'manners', 'mason', 'towns', 'repute', 'masonry', 'support', 'ledger', 'jobs', 'escorts', 'guards', 'outposts', 'seeking', 'grades', 'streets', 'country', 'townsfolk', 'arrow', 'impact', 'knockback', 'places', 'sweep', 'projectile', 'rules', 'game']
 const defaults = {
   rules: path.join(world, 'rules.ts'),
   world: path.join(sample, 'World.json'),
@@ -31,12 +34,23 @@ function input(file, name) {
 }
 
 function stage(out, options = {}) {
-  const o = {...defaults, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v))}
+  const {anyGame, ...own} = options
+  if (anyGame && Object.values(own).some(Boolean)) throw Error('A build for any game takes no game')
+  const o = {...defaults, ...Object.fromEntries(Object.entries(own).filter(([, v]) => v))}
   const src = path.join(out, 'src')
   fs.mkdirSync(src, {recursive: true})
   for (const f of sources) if (f !== 'rules') fs.copyFileSync(path.join(world, f + '.ts'), path.join(src, f + '.ts'))
   fs.writeFileSync(path.join(src, 'rules.ts'), input(o.rules, 'rules'), {flag: 'wx'})
   const tiles = input(o.catalog, 'catalog')
+  if (anyGame) {
+    const typed = (name, text) => `const sample=${JSON.stringify(JSON.parse(text))};\ndeclare const STATIC_VOID_GAME: {hash:string, ${name}:typeof sample};\n`
+    fs.writeFileSync(path.join(src, 'catalog.ts'), typed('catalog', tiles) +
+      'export const hash=STATIC_VOID_GAME.hash;\nexport const catalog=STATIC_VOID_GAME.catalog;\n', {flag: 'wx'})
+    fs.writeFileSync(path.join(src, 'worlddata.ts'), typed('world', input(o.world, 'world')) + 'export const world=STATIC_VOID_GAME.world;\n', {flag: 'wx'})
+    fs.writeFileSync(path.join(src, 'game.ts'), "import type * as sample from './rules';\ndeclare const STATIC_VOID_GAME: {rules:typeof sample};\n" +
+      'export const gameRules=STATIC_VOID_GAME.rules;\n')
+    return {}
+  }
   const hash = createHash('sha256').update(tiles).digest('hex')
   fs.writeFileSync(path.join(src, 'catalog.ts'),
     'export const hash=' + JSON.stringify(hash) + ';\nexport const catalog=' + JSON.stringify(JSON.parse(tiles)) + ';\n', {flag: 'wx'})
@@ -49,8 +63,9 @@ module.exports = {stage, sources, defaults}
 
 if (require.main === module) {
   const [out, ...rest] = process.argv.slice(2)
-  if (!out || rest.length % 2) throw Error('Usage: stage.cjs OUT [--rules F] [--world F] [--catalog F]')
   const options = {}
+  if (rest.length === 1 && rest[0] === '--any-game') options.anyGame = Boolean(rest.pop())
+  if (!out || rest.length % 2) throw Error('Usage: stage.cjs OUT [--rules F] [--world F] [--catalog F] | OUT --any-game')
   for (let i = 0; i < rest.length; i += 2) {
     const key = rest[i].replace(/^--/, '')
     if (!(key in defaults)) throw Error('Unknown option ' + rest[i])

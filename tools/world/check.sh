@@ -24,6 +24,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reconnect.test.cjs
 node network/world/names.test.cjs
 # A game as a directory: found, listed and checked, whichever game it is.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs
+# The server that is built once for every game is, with a game in front, that game's own.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/any-game.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node packaging/static-void/test.cjs
 # The editor's data and forms: a tile of that game changed, saved in a copy, opened again and checked.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" tools/authoring/check.sh
