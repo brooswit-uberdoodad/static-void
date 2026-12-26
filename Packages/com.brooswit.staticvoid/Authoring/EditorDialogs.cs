@@ -329,7 +329,7 @@ namespace StaticVoid.Authoring
                 if (a.Agree != null)
                 {
                     Say("Not saved.");
-                    Ask("Saved rooms would lose their towns", a.Problem + " Nothing is saved until you say so.", "Save anyway", () => Save(a.Agree));
+                    Ask("Saved rooms may lose their towns", a.Problem + " Nothing is saved until you say so.", "Save anyway", () => Save(a.Agree));
                     return;
                 }
                 trust = null;

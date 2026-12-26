@@ -191,19 +191,30 @@ computer that is busy with other work takes several times that.
 A server that starts with other data goes on with a saved town only where that
 lies as it did. Else it founds it anew, and what was built, stored and learned
 there is gone. Many things can move a town: its size and distance, its wall, how
-wide a plan is, the ground. So a save that touches any of them asks the server's
-own code which towns wouldn't lie as before ([`standing.cjs`](standing.cjs)), in
-every world that the game gives its rooms. If there are any, nothing is saved, and
-the window names them and asks. `Save anyway` saves, if it is still the same
-towns that go.
+wide a plan is, the ground. A save that touches any of them saves nothing yet if
+([`standing.cjs`](standing.cjs)):
+
+- **towns go:** the server's own code says so of a town that the game has, in any
+  world that its rooms have, by today's order or by any from before. The window
+  names them.
+- **nobody can tell:** the change isn't one that surely moves none. A town that went
+  over from one order to the next as it was built can stand in too many ways to
+  look at each, so none of these counts as looked at.
+- **the game as it was can't be looked through:** the server refuses it, or doesn't
+  get all of its towns laid out. Its rooms may be from before it was so.
+
+The window then asks, and `Save anyway` saves, if it is still the same change. What
+surely moves none, and isn't asked about: anything that no town lies by, such as a
+price or a stock; one more plan, building or name; and another order of building, if
+the one so far goes to the former ones.
 
 It doesn't know which rooms there are, so it asks for a game that was never
 played, too. It goes by towns with all that they can have, so it may name one
 that no room had come as far with. It is about towns alone, and only about a save
 made here: what is changed in the files by hand isn't asked about.
 
-For Prototype Night on 4 processors, finding out took 5 seconds more for the first
-such save and 3 for each later one. Other saves take no longer than before.
+For Prototype Night on 4 processors, finding out took 8 seconds more for the first
+such save and 5 for each later one. Other saves take no longer than before.
 
 ## What nobody touched stays as it was
 

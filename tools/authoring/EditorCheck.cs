@@ -752,6 +752,8 @@ static class EditorCheck
         {
             p.Hit(EditorKey.Save); Wait(p);
             if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+            // Other hills may move a town of some room, whatever becomes of those that the game has now.
+            if (p.Sees("Saved rooms may lose their towns")) { p.Press("Save anyway"); Wait(p); }
         };
         e.Go(world); Wait(p);
         That(p.Sees("Worlds (*") && p.Sees("Worlds that people already play in *"), "a world: " + p.All());
@@ -1043,10 +1045,10 @@ static class EditorCheck
         was = Now(link, file);
         e.Data.Set(e.Record, new[] { "distance", "max" }, further); Wait(p);
         p.Hit(EditorKey.Save); Wait(p);
-        That(p.Sees("Saved rooms would lose their towns") && p.Sees("With this, * founded anew, and lose* Nothing is saved until you say so."), "it asks first: " + p.All());
+        That(p.Sees("Saved rooms may lose their towns") && p.Sees("With this, * founded anew, and lose* Nothing is saved until you say so."), "it asks first: " + p.All());
         Picture(p, game, "20-towns-lost");
         p.Press("Cancel"); Wait(p);
-        That(!p.Sees("Saved rooms would*") && p.Sees("Not saved.") && Now(link, file) == was && e.Data.Changed, "and leaves the file as it was");
+        That(!p.Sees("Saved rooms may*") && p.Sees("Not saved.") && Now(link, file) == was && e.Data.Changed, "and leaves the file as it was");
         p.Hit(EditorKey.Save); Wait(p);
         p.Press("Save anyway"); Wait(p);
         That(p.Sees("Saved *") && Now(link, file).Split('\n').Except(was.Split('\n')).Single().Contains(further), "it is saved: " + p.All());
