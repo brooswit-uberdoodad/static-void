@@ -39,7 +39,7 @@ function wrongIn(f, value) {
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
  * known: {record: (kind, key, by) => whether there is such a record, or one that
- * has it in a field of those in by; asset: (kind, name) => whether there is such a file}. */
+ * has it in a field of those in by; asset: (kind, name) => whether there is such a file, or why it can't be used}. */
 function described(type, record, known) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
@@ -59,7 +59,10 @@ function described(type, record, known) {
     if (wrong) return say(path, wrong)
     if (f.kind === 'record') inside(f.fields, value, path)
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [])) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
-    if (f.kind === 'asset' && value && !known.asset(f.asset, value)) say(path, `The game has no ${f.asset} ${value} in a folder called Resources.`)
+    if (f.kind === 'asset' && value) {
+      const there = known.asset(f.asset, value)
+      if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
+    }
     if (f.kind !== 'list') return
     if (f.min !== undefined && value.length < f.min) say(path, `There must be at least ${f.min}.`)
     if (f.max !== undefined && value.length > f.max) say(path, `There can be at most ${f.max}.`)

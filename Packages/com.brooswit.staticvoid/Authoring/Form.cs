@@ -22,6 +22,8 @@ namespace StaticVoid.Authoring
         public string Problem, Locked;
         /// Why it can't be taken out, where that is for what is in it.
         public string Stays;
+        /// Why nothing can be added to a list, where that is for what the game has.
+        public string Nothing;
         public bool CanRemove, CanAdd;
         /// Rows under this one.
         public List<FormRow> Rows = new List<FormRow>();
@@ -62,6 +64,8 @@ namespace StaticVoid.Authoring
             else if (value.Kind == JsonKind.Array)
             {
                 row.CanAdd = row.Locked == null && (f.Max == null || value.Members.Count < f.Max) && (Fresh(project, f, value) != null || (f.Of == null && value.Members.Count > 0));
+                if (row.Locked == null && f.Of?.Kind == "asset" && project.Assets(f.Of.Asset)?.Count == 0)
+                    row.Nothing = "The game has no " + f.Of.Asset + " that could be used here." + string.Concat(project.Unusable(f.Of.Asset).Values.Take(1).Select(why => " " + why));
                 foreach (var e in ProjectData.Entries(value))
                 {
                     var of = f.Kind == "list" && f.Of != null ? f.Of : Guess("", e.node);

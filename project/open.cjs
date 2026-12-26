@@ -14,8 +14,9 @@ const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
 const roles = ['tiles', 'rules', 'world']
 const skipped = new Set(['node_modules', 'library', 'temp', 'obj', 'logs', 'usersettings', 'build', 'builds'])
 const largest = 32 << 20
-// What Unity takes as a sound.
-const audio = /\.(wav|mp3|ogg|aiff?|flac|mod|it|s3m|xm)$/i
+// What Unity takes as a sound, and what of that a game can be played with here: Unity
+// only has the others in a build that was made with them.
+const audio = /\.(wav|mp3|ogg|aiff?|flac|mod|it|s3m|xm)$/i, played = /\.(wav|mp3|ogg)$/i
 
 /** What went wrong in words for whoever picked the directory, and a code for programs. */
 class ProjectError extends Error {
@@ -160,15 +161,27 @@ function isGame(folder) { try { return Boolean(manifestOf(folder)) } catch { ret
 
 /** What Resources.Load calls a file: from the last folder of that name on, without how it ends. */
 const resource = file => /^(?:.*\/)?Resources\/(.+)\.[^.]+$/.exec(file)?.[1]
-/** The sounds of an opened game by what its data calls them, each with its file as it stands in the game: the first, where there are several. */
-function soundsOf(project) {
-  const all = new Map()
-  for (const full of dataFiles(project.root)) if (audio.test(full)) {
-    const file = show(project.root, full), name = resource(file)
-    if (name && !all.has(name)) all.set(name, file)
+/** Of a game's files, the sounds by what its data calls them: {file, not}, where not is why
+ * nothing should name it, or undefined. */
+function clipsIn(files) {
+  const all = new Map(), alike = new Map()
+  for (const file of files) {
+    const name = audio.test(file) && resource(file)
+    if (!name) continue
+    // Unity makes no difference between large and small letters here.
+    const one = name.toLowerCase()
+    alike.set(one, [...alike.get(one) ?? [], file])
+    if (!all.has(name)) all.set(name, {file})
+  }
+  for (const [name, clip] of all) {
+    const files = alike.get(name.toLowerCase())
+    if (files.length > 1) clip.not = `The game has ${files.length} sounds called ${name}, and any of them could be the one that is heard: ${files.join(', ')}. Give all but one of them another name.`
+    else if (!played.test(clip.file)) clip.not = `Static Void can't play ${clip.file}. Make it a .wav, .ogg or .mp3 file.`
   }
   return all
 }
+/** The sounds of an opened game, as `clipsIn` has them. */
+const soundsOf = project => clipsIn([...dataFiles(project.root)].map(full => show(project.root, full)))
 
 /** Opens a game's directory, or throws a ProjectError that says what is wrong with it.
  * Reads only. Files are given both as they stand in the game and in full. */
@@ -195,10 +208,10 @@ function openProject(directory) {
       if (!taken.has(file)) { taken.add(file); found.push({document, file}) }
     }
   }
-  const assets = {sound: []}
+  const sounds = []
   for (const full of dataFiles(root)) {
     const file = show(root, full)
-    if (audio.test(file)) { const at = resource(file); if (at) assets.sound.push(at); continue }
+    if (audio.test(file)) { sounds.push(file); continue }
     if (taken.has(file) || full === manifestFile || file === manifest.types) continue
     let data
     try { data = JSON.parse(fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '')) }
@@ -206,9 +219,12 @@ function openProject(directory) {
     const document = kindOf(data, documents)
     if (document) found.push({document, file})
   }
+  // What a record can name, and by name why not what else there is.
+  const clips = [...clipsIn(sounds)], assets = {sound: clips.filter(([, c]) => !c.not).map(([name]) => name)}
+  const unusable = {sound: Object.fromEntries(clips.filter(([, c]) => c.not).map(([name, c]) => [name, c.not]))}
   const {authored, generated} = ownersOf(root, manifestFile, manifest, found, types)
   return {root, name: titleOf(root, manifest), manifest: show(root, manifestFile), files,
-    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, authored, generated, problems}
+    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, unusable, authored, generated, problems}
 }
 
 module.exports = {openProject, soundsOf, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

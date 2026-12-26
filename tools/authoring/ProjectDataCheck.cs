@@ -344,7 +344,7 @@ static class ProjectDataCheck
         // What else it has: items, and sounds that can be played.
         var items = from.Root["items"];
         return new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":" + JsonText.Quote(type["document"].Text) + ",\"file\":\"t\"}" + (items == null ? "" : ",{\"document\":\"items\",\"file\":\"i\"}") + "],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[]," +
-            (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : text);
+            (items == null ? "" : "\"assets\":{\"sound\":" + from.Raw(from.Root["sounds"]) + "},\"unusable\":{\"sound\":" + from.Raw(from.Root["unusable"]) + "},") + "\"types\":" + Types(description) + "}", f => f == "i" ? "{\"items\":" + from.Raw(items) + "}" : text);
     }
     // Records with no name of their own: any of them can go, and which was changed is told by what is in them.
     static void Sounds(string description, JsonText from)
@@ -382,11 +382,16 @@ static class ProjectDataCheck
         Same(Refused(() => p.Delete(at(0))), "There must be at least 1 of these.", "the last one");
         // Clips are those that the game has.
         var clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
-        That(!clips.CanAdd && string.Join(",", p.Assets("sound")) == "sounds/hit" && p.Assets("picture") == null, "each is offered once");
+        That(!clips.CanAdd && string.Join(",", p.Assets("sound")) == "sounds/hit" && p.Assets("picture") == null && p.Unusable("sound").Count == 4 && p.Unusable("picture").Count == 0, "each is offered once");
         p.Remove(at(0), P("clips", "0"));
         clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
-        That(clips.CanAdd && p.Problems().Count == 0, "silent, and can have one");
+        That(clips.CanAdd && clips.Nothing == null && p.Problems().Count == 0, "silent, and can have one");
         Same(Form.Fresh(p, clips.Field, clips.Value), "\"sounds/hit\"", "the first there is");
+        // A game without any that can be played: silent as well, and why there is nothing to pick.
+        var silent = new JsonText(one("wall", "").Replace("\"sounds/hit\"", ""));
+        p = Holding(description, "combat-sound", new JsonText(from.Text.Replace("\"sounds\": [\"sounds/hit\"]", "\"sounds\": []")), new JsonText("{\"format\":1}").Root, new[] { silent.Root }, silent);
+        clips = Form.Of(p, at(0)).Single(r => r.Label == "Clips");
+        That(!clips.CanAdd && p.Problems().Count == 0 && clips.Nothing.StartsWith("The game has no sound that could be used here. The game has 2 sounds called "), "none to pick: " + clips.Nothing);
         // By the item, its cue or its kind.
         var use = Holding(description, "use-sound", from, new JsonText("{\"format\":1}").Root, new[] { new JsonText(one("use", "").Replace("weapon", "of")).Root }, new JsonText(one("use", "").Replace("weapon", "of")));
         Same(string.Join(",", Form.Of(use, use.Records(use.TypeOf("use-sound"))[0]).Single(r => r.Field.Key == "of").Others), ",blades,slash", "cues and kinds");

@@ -112,7 +112,8 @@ can't be empty. `when` is for which records it is: there it is needed if it is
 numbers, `over` is another field that a number has to be more than, and `long` is
 for text of a few lines. An `asset` is the name of a file of the game's that isn't
 data, as Unity's `Resources.Load` has it. So far that is `sound`, and `openProject`
-lists those there are (`assets`). [RESOURCES.md](RESOURCES.md) is where each stands.
+lists those there are (`assets`), and those that nothing should name, with why
+(`unusable`): one that can't be played, or a name that several files have. [RESOURCES.md](RESOURCES.md) is where each stands.
 
 `inventory.cjs` fails when a game has data that no kind covers, so a new part
 of the world pack can't go unseen.

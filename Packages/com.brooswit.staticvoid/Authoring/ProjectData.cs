@@ -54,6 +54,7 @@ namespace StaticVoid.Authoring
         readonly List<Generated> generated = new List<Generated>();
         readonly HashSet<string> authored = new HashSet<string>();
         readonly Dictionary<string, string[]> assets = new Dictionary<string, string[]>();
+        readonly Dictionary<string, Dictionary<string, string>> unusable = new Dictionary<string, Dictionary<string, string>>();
         readonly string manifest;
         readonly List<Step> done = new List<Step>(), undone = new List<Step>();
         /// Raised by one with every change, undone ones as well.
@@ -68,6 +69,7 @@ namespace StaticVoid.Authoring
             manifest = FieldType.Text(d, "manifest");
             if (d["authored"] != null) authored.UnionWith(FieldType.Texts(d["authored"]));
             if (d["assets"] != null) foreach (var m in d["assets"].Members) assets[m.Key] = FieldType.Texts(m.Value);
+            if (d["unusable"] != null) foreach (var m in d["unusable"].Members) unusable[m.Key] = m.Value.Members.ToDictionary(x => x.Key, x => x.Value.Text);
             var types = d["types"];
             foreach (var m in types["documents"].Members)
                 documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Whole = FieldType.Yes(m.Value, "whole") };
@@ -91,6 +93,9 @@ namespace StaticVoid.Authoring
         public string TextOf(string file) => files.Find(f => f.Name == file)?.Json.Text;
         /// The files of a kind that the game can load by name, by those names. Null: nobody has looked.
         public IReadOnlyList<string> Assets(string kind) => assets.TryGetValue(kind, out var all) ? all : null;
+        /// Of what else there is of a kind, by name, why nothing should name it.
+        public IReadOnlyDictionary<string, string> Unusable(string kind) => unusable.TryGetValue(kind, out var all) ? all : None;
+        static readonly Dictionary<string, string> None = new Dictionary<string, string>();
         public ResourceType TypeOf(string id) => Types.FirstOrDefault(t => t.Id == id);
 
         // ---- records
@@ -478,7 +483,7 @@ namespace StaticVoid.Authoring
             if (what != null) { say(at, what); return; }
             if (f.Kind == "record") Look(value, f.Fields, at, say);
             else if (f.Kind == "ref" && !There(f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + f.To.Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
-            else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Contains(value.Text) == false) say(at, "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
+            else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Contains(value.Text) == false) say(at, Unusable(f.Asset).TryGetValue(value.Text, out var why) ? why : "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.Kind == "list")
             {
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");

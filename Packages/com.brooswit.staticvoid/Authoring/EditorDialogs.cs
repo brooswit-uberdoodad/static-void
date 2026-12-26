@@ -35,8 +35,8 @@ namespace StaticVoid.Authoring
 
         // ---- picking one of many
 
-        /// A list to search and pick from: what each is called, and a word on it.
-        void PickFrom<T>(string title, List<T> all, Func<T, string> name, Func<T, string> more, Func<T, int?> colour, Func<string, List<T>> search, Func<T, bool> now, Action<T> pick)
+        /// A list to search and pick from: what each is called, and a word on it. not: why one can't be picked, or null.
+        void PickFrom<T>(string title, List<T> all, Func<T, string> name, Func<T, string> more, Func<T, int?> colour, Func<string, List<T>> search, Func<T, bool> now, Action<T> pick, Func<T, string> not = null)
         {
             string typed = "";
             var shown = all;
@@ -49,6 +49,15 @@ namespace StaticVoid.Authoring
                 var box = Sheet(window, 520, 520, title, out bool closed);
                 if (C.Field("pick", box.Top(34, out var rest), typed, out var text, "Search")) { typed = text; shown = text.Trim() == "" ? all : search(text); at = 0; scroll.At = 0; }
                 rest = new Box(rest.X, rest.Y + 8, rest.W, rest.H - 8);
+                // Room for that below the list, once one of those is chosen.
+                string why = at < shown.Count ? not?.Invoke(shown[at]) : null;
+                if (why != null)
+                {
+                    var below = new Box(rest.X, rest.Bottom - 76, rest.W, 76);
+                    rest = new Box(rest.X, rest.Y, rest.W, rest.H - 84);
+                    C.S.Fill(below, Look.BadBack);
+                    C.Words(below.X + 10, below.Y + 8, below.W - 20, why, Look.Small, Look.Ink);
+                }
                 var key = Pressed();
                 if (key == EditorKey.Down || key == EditorKey.Up) { at = Math.Max(0, Math.Min(shown.Count - 1, at + (key == EditorKey.Down ? 1 : -1))); Controls.Show(scroll, at * 32, at * 32 + 32, rest.H); }
                 bool done = key == EditorKey.Enter && shown.Count > 0;
@@ -61,12 +70,12 @@ namespace StaticVoid.Authoring
                     if (colour(shown[i]) is int rgb) { var sw = inner.Left(16, out inner); inner = new Box(inner.X + 8, inner.Y, inner.W - 8, inner.H); C.S.Fill(new Box(sw.X, sw.Y + 8, 16, 16), rgb); }
                     string note = more(shown[i]);
                     var right = inner.Cut(note == "" ? 0 : Math.Min(inner.W / 2, C.S.Wide(note, Look.Small) + 8), out inner);
-                    C.Line(inner, name(shown[i]), Look.Text, now(shown[i]) ? Look.Accent : Look.Ink);
+                    C.Line(inner, name(shown[i]), Look.Text, not?.Invoke(shown[i]) != null ? Look.Off : now(shown[i]) ? Look.Accent : Look.Ink);
                     C.Line(right, note, Look.Small, Look.Dim, Align.Right);
                 }
                 if (shown.Count == 0) C.Words(rest.X + 10, rest.Y + 10, rest.W - 20, "Nothing has \"" + typed.Trim() + "\" in it.", Look.Text, Look.Dim);
                 C.EndScroll("pick list", rest, scroll, y + shown.Count * 32);
-                if (done) { var what = shown[at]; Close(); pick(what); }
+                if (done && not?.Invoke(shown[at]) == null) { var what = shown[at]; Close(); pick(what); }
                 else if (closed) Close();
             };
         }
@@ -77,10 +86,12 @@ namespace StaticVoid.Authoring
         /// Another file of the game for a field that names one: by its own name, beside the folder it is in.
         void PickAsset(FormRow row)
         {
-            var all = Data.Assets(row.Field.Asset).ToList();
-            PickFrom("Which " + row.Field.Asset, all, FileOf, o => o.Substring(0, Math.Max(0, o.Length - FileOf(o).Length - 1)), o => null,
+            // Those that can't be used come last, and say why.
+            var not = Data.Unusable(row.Field.Asset);
+            var all = Data.Assets(row.Field.Asset).Concat(not.Keys).ToList();
+            PickFrom("Which " + row.Field.Asset, all, FileOf, o => not.ContainsKey(o) ? "can't be used" : o.Substring(0, Math.Max(0, o.Length - FileOf(o).Length - 1)), o => null,
                 text => all.Where(o => text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).All(w => o.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToList(),
-                o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)));
+                o => o == row.Value.Text, o => Change(row.Path, JsonText.Quote(o)), o => not.TryGetValue(o, out var why) ? why : null);
         }
         static string FileOf(string name) => name.Substring(name.LastIndexOf('/') + 1);
 

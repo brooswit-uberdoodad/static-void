@@ -14,8 +14,6 @@ const fail = (code, message) => { throw new ProjectError(code, message) }
 // the listing each is named as a field of C# can be.
 const sounds = ['movement-sounds', 'combat-sounds', 'gear-sounds', 'use-sounds']
 const besides = ['characters', 'items', ...sounds]
-// What a page can play of the clips that sounds are made of. Unity plays more once it has built them in.
-const heard = /\.(wav|mp3|ogg)$/i
 // And those of which it takes any number: the lists of playtest goals, to pick from.
 const several = ['goals']
 
@@ -50,23 +48,23 @@ function snapshot(project, folder) {
     listing[kind] = [...listing[kind] ?? [], `${kind}-${i + 1}.json`]
   })
   // The clips that its sounds name, each under a name that can be asked for whatever its own is.
+  // One that can't be played is in the listing without a file: the player says so.
   const clips = [], named = new Set(sounds.filter(kind => shown[kind]).flatMap(kind => clipsIn(shown[kind])))
   const files = named.size ? soundsOf(project) : new Map()
   for (const name of named) {
-    const file = files.get(name)
-    if (!file) left.push(`the clip ${name}: there is no such file`)
-    else if (!heard.test(file)) left.push(`the clip ${name}: a page can't play ${file}`)
-    else clips.push({name, file: `sounds/${clips.length + 1}${path.extname(file).toLowerCase()}`, bytes: fs.readFileSync(path.join(project.root, file))})
+    const {file, not = 'There is no such file.'} = files.get(name) ?? {}
+    if (file && !files.get(name).not) clips.push({name, file: `sounds/${clips.length + 1}${path.extname(file).toLowerCase()}`, bytes: fs.readFileSync(path.join(project.root, file))})
+    else { left.push(`the clip ${name}: ${not}`); clips.push({name}) }
   }
   if (clips.length) listing.clips = clips.map(({name, file}) => ({name, file}))
   // Which game this is, as it is: another as soon as anything of it is.
-  const version = createHash('sha256').update(JSON.stringify([own.hash, world, listing, shown, clips.map(c => createHash('sha256').update(c.bytes).digest('hex'))])).digest('hex').slice(0, 12)
+  const version = createHash('sha256').update(JSON.stringify([own.hash, world, listing, shown, clips.map(c => c.bytes && createHash('sha256').update(c.bytes).digest('hex'))])).digest('hex').slice(0, 12)
   fs.writeFileSync(paths.rules, own.bytes)
   fs.writeFileSync(paths.world, world)
   fs.mkdirSync(at('project'))
   for (const [kind, text] of Object.entries(shown)) fs.writeFileSync(at(`project/${kind}.json`), text)
   if (clips.length) fs.mkdirSync(at('project/sounds'))
-  for (const {file, bytes} of clips) fs.writeFileSync(at('project/' + file), bytes)
+  for (const {file, bytes} of clips) if (file) fs.writeFileSync(at('project/' + file), bytes)
   fs.writeFileSync(at('project/game.json'), JSON.stringify({format: 1, version, ...listing}) + '\n')
   return {
     ...paths, left, rulesHash: own.hash,

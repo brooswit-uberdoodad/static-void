@@ -468,9 +468,9 @@ test('a playtest goal is saved only if the game would take the whole list', () =
 })
 
 /** A game with these sounds in its Resources, these items, and one more file by hand. */
-const heard = (file, data, {items, sounds} = require('./cases/sounds.json')) => {
+const heard = (file, data, {items, sounds, others} = require('./cases/sounds.json')) => {
   const dir = copy(d => {
-    for (const s of sounds) { const to = path.join(d, 'Assets/Resources', s + '.wav'); fs.mkdirSync(path.dirname(to), {recursive: true}); fs.writeFileSync(to, '') }
+    for (const s of [...sounds.map(s => s + '.wav'), ...others]) { const to = path.join(d, 'Assets/Resources', s); fs.mkdirSync(path.dirname(to), {recursive: true}); fs.writeFileSync(to, '') }
     fs.writeFileSync(path.join(d, 'data/items.json'), JSON.stringify({items, equipmentSlots: []}))
     fs.writeFileSync(path.join(d, file), JSON.stringify(data, null, 1) + '\n')
     edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
@@ -498,7 +498,10 @@ test('a sound is saved only if the game would play it as it is written', () => {
     assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [])
     for (const change of [d => { d.format = 2 }, d => { d.also = 1 }]) { assert.throws(() => save(p, file, change), {code: 'no-validator'}); assert.equal(print(p.root), before) }
   }
-  // What the game has of sounds: the files that the engine could load by their name.
+  // What the game has of sounds: the files that the engine could load by their name, and those that nothing should name.
+  const cases = require('./cases/sounds.json')
+  const all = heard('data/sounds.json', {format: 1, sounds: [require('./cases/sounds.json').kinds.find(k => k.kind === 'gear-sound').good.any]})
+  assert.deepEqual([all.assets.sound, all.unusable.sound], [cases.sounds, cases.unusable])
   const p = openProject(copy(d => { for (const f of ['Assets/Resources/a/b.WAV', 'Packages/x/Resources/build/c.d.ogg', 'Assets/Sounds/e.wav', 'Resources/f.txt', 'Assets/Build/Resources/g.wav']) { fs.mkdirSync(path.dirname(path.join(d, f)), {recursive: true}); fs.writeFileSync(path.join(d, f), '') } }))
   assert.deepEqual(p.assets, {sound: ['a/b', 'build/c.d']})
 })
@@ -521,6 +524,13 @@ test('sounds have no names: they are added, moved and taken out, and lose nothin
   stuck(([a, s, , w]) => [a, s, w], 'Gear sound: #3 has to stay, as nothing can check "mine" in it.', undefined)
   stuck(l => [...l, sound('move', '', {mine: 2})], 'Gear sound move, mine: Nothing can check this field, so it has to stay as it was.', 4)
   stuck(([a]) => [], 'Gear sound: There must be at least 1 of these.', undefined)
+  // So is one that names a clip which can't be played, or a name that two files have, and nothing of it is lost.
+  const old = {...any, clips: ['sounds/old']}, two = {...sword, clips: ['sounds/two', 'sounds/hit']}
+  const dumb = () => heard(file, {format: 1, sounds: [old, two, mine]}), put2 = change => { const g = dumb(), r = save(g, file, d => { d.sounds = change(d.sounds) }); return r.problem ?? JSON.parse(readDocument(g, file)).sounds }
+  assert.deepEqual(put2(([o, t, m]) => [o, t, {...m, volume: .5}]), [old, two, {...mine, volume: .5}])
+  assert.deepEqual(put2(([, ...rest]) => [any, ...rest]), [any, two, mine])
+  assert.match(put2(([o, ...rest]) => [{...o, volume: .5}, ...rest]), /^Gear sound draw, clips 0: Static Void can't play Assets\/Resources\/sounds\/old\.aiff\. Make it a \.wav, \.ogg or \.mp3 file\.$/)
+  assert.match(put2(([o, t, m]) => [o, {...t, volume: .5}, m]), /, clips 0: The game has 2 sounds called sounds\/two, .*two\.ogg, .*two\.wav\. Give all but one/)
   // Two that are the same in all: one of them goes.
   const twice = heard(file, {format: 1, sounds: [any, any]})
   assert.equal(save(twice, file, d => { d.sounds.pop() }).problem, undefined)
@@ -873,7 +883,7 @@ function plays(dir) {
   // Every clip that its sounds name, each as it is in the game's own folder.
   const clips = new Set(project.documents.filter(d => hears[d.document]).flatMap(d => JSON.parse(readDocument(project, d.file)).sounds.flatMap(s => s.clips ?? [])))
   assert.deepEqual(listing.clips?.map(c => c.name).sort(), clips.size ? [...clips].sort() : undefined)
-  for (const {name, file} of listing.clips ?? []) assert.equal(digest(at('web/project/' + file)), digest(path.join(project.root, soundsOf(project).get(name))))
+  for (const {name, file} of listing.clips ?? []) assert.equal(digest(at('web/project/' + file)), digest(path.join(project.root, soundsOf(project).get(name).file)))
   for (const kind of ['tiles', 'characters', 'items', ...Object.keys(hears)]) {
     const its = project.documents.find(d => d.document === kind)
     assert.equal(listing[hears[kind] ?? kind], its && kind + '.json')
@@ -919,7 +929,7 @@ test('an edited sound is in what is played, with the clips it names', () => {
   const put = (d, name, text) => { fs.mkdirSync(path.dirname(path.join(d, name)), {recursive: true}); fs.writeFileSync(path.join(d, name), text) }
   const project = openProject(copy(d => {
     put(d, file, JSON.stringify({format: 1, stride: 1, sounds: [step]}, null, 1))
-    for (const name of ['Feet/one.wav', 'Feet/Two & ü.MP3', 'Feet/old.aiff', 'Feet/unused.wav']) put(d, 'art/Resources/' + name, 'RIFF ' + name)
+    for (const name of ['Feet/one.wav', 'Feet/Two & ü.MP3', 'Feet/old.aiff', 'Feet/unused.wav', 'Feet/Twice.wav', 'Feet/twice.ogg']) put(d, 'art/Resources/' + name, 'RIFF ' + name)
     edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
   }))
   const taken = () => {
@@ -927,7 +937,7 @@ test('an edited sound is in what is played, with the clips it names', () => {
     const {left} = snapshot(openProject(project.root), folder), {version, clips, ...listing} = JSON.parse(read('game.json'))
     assert.deepEqual(listing, {format: 1, tiles: 'tiles.json', movementSounds: 'movement-sounds.json'})
     assert.equal(read('movement-sounds.json'), readDocument(project, file))
-    return {version, left, clips: clips.map(c => [c.name, c.file, read(c.file)])}
+    return {version, left, clips: clips.map(c => c.file ? [c.name, c.file, read(c.file)] : [c.name])}
   }
   const save = clips => {
     const was = readDocument(project, file), text = JSON.stringify({...JSON.parse(was), sounds: [{...step, clips}]}, null, 1)
@@ -935,16 +945,22 @@ test('an edited sound is in what is played, with the clips it names', () => {
   }
   const old = taken()
   assert.deepEqual([old.left, old.clips], [[], [['Feet/one', 'sounds/1.wav', 'RIFF Feet/one.wav']]])
-  assert.deepEqual(save(['Feet/Two & ü', 'Feet/one', 'Feet/old']), [])
+  assert.match(save(['Feet/old'])[0].text, /can't play art/)
+  assert.match(save(['Feet/twice'])[0].text, /2 sounds called Feet\/twice/)
+  assert.deepEqual(save(['Feet/Two & ü', 'Feet/one']), [])
+  // Those that a file named before are left out by the player, which is told of them.
+  const was = JSON.parse(readDocument(project, file))
+  fs.writeFileSync(path.join(project.root, file), JSON.stringify({...was, sounds: [{...was.sounds[0], clips: ['Feet/Two & ü', 'Feet/one', 'Feet/old', 'Feet/twice']}]}, null, 1))
   const now = taken()
   assert.notEqual(now.version, old.version)
-  assert.deepEqual(now.clips, [['Feet/Two & ü', 'sounds/1.mp3', 'RIFF Feet/Two & ü.MP3'], ['Feet/one', 'sounds/2.wav', 'RIFF Feet/one.wav']])
-  assert.deepEqual(now.left, ["the clip Feet/old: a page can't play art/Resources/Feet/old.aiff"])
+  assert.deepEqual(now.clips, [['Feet/Two & ü', 'sounds/1.mp3', 'RIFF Feet/Two & ü.MP3'], ['Feet/one', 'sounds/2.wav', 'RIFF Feet/one.wav'], ['Feet/old'], ['Feet/twice']])
+  assert.deepEqual(now.left, ["the clip Feet/old: Static Void can't play art/Resources/Feet/old.aiff. Make it a .wav, .ogg or .mp3 file.",
+    'the clip Feet/twice: The game has 2 sounds called Feet/twice, and any of them could be the one that is heard: art/Resources/Feet/Twice.wav, art/Resources/Feet/twice.ogg. Give all but one of them another name.'])
   // Another clip by the same name is another game too, and one that went since is said.
   fs.writeFileSync(path.join(project.root, 'art/Resources/Feet/one.wav'), 'RIFF louder')
   assert.notEqual(taken().version, now.version)
   fs.rmSync(path.join(project.root, 'art/Resources/Feet/one.wav'))
-  assert.equal(taken().left[0], 'the clip Feet/one: there is no such file')
+  assert.equal(taken().left[0], 'the clip Feet/one: There is no such file.')
 })
 
 test('what is not made playable says why, and leaves nothing', () => {

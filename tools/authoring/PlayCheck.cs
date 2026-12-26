@@ -145,7 +145,7 @@ static class PlayCheck
         player = Start(beside("gone"));
         That(Says(player).Contains("Not all of the game's playtest goals can be read.") && Goals("Goals ").Contains("\n[x] " + title + "  (") && Given.All.ContainsKey("tiles"), "the lists that are there: " + Says(player));
         End();
-        That(Regex.IsMatch(Says(player), @"(^|\n)2 of the game's \d+ sounds can't be read\."), "and the sounds: " + Says(player));
+        That(Regex.IsMatch(Says(player), @"(^|\n)4 of the game's \d+ sounds can't be played: never, nowhere, none and 1 more\."), "and the sounds: " + Says(player));
         End();
         player = Start(beside("bare"));
         That(Says(player) == "" && Goals() == null && Given.All.ContainsKey("tiles"), "and a game without any has no panel");

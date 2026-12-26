@@ -212,6 +212,7 @@ namespace StaticVoid.Authoring
                 if (Chip("add to " + id, box, "+ Add", false)) { C.Leave(); if (Try(() => Data.AddTo(Record, row.Path, Another(row)))) Pick(row.Path.Append(n.ToString(CultureInfo.InvariantCulture)).ToArray()); }
                 y += 32;
             }
+            else if (row.Nothing != null) y += C.Words(x + 16, y + 2, w - 16, row.Nothing, Look.Small, Look.Note) + 6;
             if (y > from) C.S.Fill(new Box(x + 4, from, 1, y - from - 4), Look.Line);
             return y + 4;
         }

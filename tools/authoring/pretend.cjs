@@ -77,7 +77,7 @@ if (require.main === module) {
     quiet.sounds[0].volume = .25
     const {problems} = saveProject(copy, [{file, was, text: JSON.stringify(list, null, 2) + '\n'}, {file: heard, was: loud, text: JSON.stringify(quiet, null, 2) + '\n'}], {trust: rulesOf(copy).hash})
     if (problems?.length) throw Error(problems.join('\n'))
-    return {project: openProject(copy.root), args: [list.title, goal.title, String(lists().length), path.join(copy.root, heard), clip, path.join(copy.root, soundsOf(copy).get(clip))]}
+    return {project: openProject(copy.root), args: [list.title, goal.title, String(lists().length), path.join(copy.root, heard), clip, path.join(copy.root, soundsOf(copy).get(clip).file)]}
   }
   let server
   const end = code => { server?.close(); fs.rmSync(scratch, {recursive: true, force: true}); process.exitCode = code }
@@ -91,7 +91,7 @@ if (require.main === module) {
       if (!fs.existsSync(file)) { response.writeHead(404); return response.end('not here') }
       if (!other || !name.endsWith('/game.json')) return response.end(fs.readFileSync(file))
       const {goals, ...listing} = JSON.parse(fs.readFileSync(file)), {clips, movementSounds, combatSounds, gearSounds, useSounds, ...bare} = listing
-      response.end(JSON.stringify({bare, gone: {...listing, goals: [...goals, 'nowhere.json'], clips: [{name: 'none', file: 'sounds/none.wav'}, {name: 'no sound', file: 'tiles.json'}, ...clips]}, later: {...listing, goals, version: 'later'}}[other]))
+      response.end(JSON.stringify({bare, gone: {...listing, goals: [...goals, 'nowhere.json'], clips: [{name: 'none', file: 'sounds/none.wav'}, {name: 'Old/no sound', file: 'tiles.json'}, {name: 'never'}, {name: 'nowhere', file: ''}, ...clips]}, later: {...listing, goals, version: 'later'}}[other]))
     }).listen(0, '127.0.0.1', () => spawn(command, [...args, `http://127.0.0.1:${server.address().port}/index.html`, project.paths.tiles, ...goal], {stdio: 'inherit'}).on('exit', end))
   } catch (error) { console.error(error); end(1) }
 }

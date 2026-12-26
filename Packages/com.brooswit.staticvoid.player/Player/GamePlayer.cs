@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -24,7 +25,7 @@ namespace StaticVoid.Player
             public string[] goals;
             public Clip[] clips;
         }
-        /// A clip that the sounds name, and the file it is in.
+        /// A clip that the sounds name, and the file it is in: none if it can't be played.
         [Serializable] sealed class Clip { public string name, file; }
         const int Format = 1;
         const float Far = 600;
@@ -89,7 +90,10 @@ namespace StaticVoid.Player
         IEnumerator Sounds(string folder, Listing game)
         {
             var clips = game.clips ?? Array.Empty<Clip>();
-            int missing = 0;
+            var missing = new List<string>();
+            missing.AddRange(clips.Where(c => string.IsNullOrEmpty(c.file)).Select(c => c.name));
+            int named = clips.Length;
+            clips = clips.Where(c => !string.IsNullOrEmpty(c.file)).ToArray();
             for (int from = 0; from < clips.Length; from += Together)
             {
                 var asked = new List<UnityWebRequest>();
@@ -106,11 +110,11 @@ namespace StaticVoid.Player
                         while (!ask.isDone) yield return null;
                         var clip = ask.result == UnityWebRequest.Result.Success ? DownloadHandlerAudioClip.GetContent(ask) : null;
                         if (clip != null) { clip.name = clips[from + i].name; SoundClips.Give(clips[from + i].name, clip); }
-                        else { missing++; Debug.LogWarning(clips[from + i].name + " at " + ask.url + ": " + ask.responseCode + " " + ask.error); }
+                        else { missing.Add(clips[from + i].name); Debug.LogWarning(clips[from + i].name + " at " + ask.url + ": " + ask.responseCode + " " + ask.error); }
                     }
                 }
             }
-            if (missing > 0) Say(missing + " of the game's " + clips.Length + " sounds can't be read.");
+            if (missing.Count > 0) Say(missing.Count + " of the game's " + named + " sounds can't be played: " + string.Join(", ", missing.Take(3)) + (missing.Count > 3 ? " and " + (missing.Count - 3) + " more" : "") + ".");
             yield return Heard("movement", folder, game.movementSounds, StaticVoidMovementSounds.Install);
             yield return Heard("combat", folder, game.combatSounds, StaticVoidCombatSounds.Install);
             yield return Heard("gear", folder, game.gearSounds, StaticVoidGearSounds.Install);

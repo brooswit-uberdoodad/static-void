@@ -1,7 +1,14 @@
 {
-  "about": "As in goal.json, for each kind of sound, in a game that has this item and this sound.",
+  "about": "As in goal.json, for each kind of sound, in a game that has this item and this sound, and others that can't be used for what is said of them.",
   "items": [{"id": "sword", "cue": "slash", "kind": "blades"}],
   "sounds": ["sounds/hit"],
+  "others": ["sounds/old.aiff", "sounds/two.ogg", "sounds/two.wav", "sounds/Alike.wav", "sounds/alike.flac"],
+  "unusable": {
+    "sounds/Alike": "The game has 2 sounds called sounds/Alike, and any of them could be the one that is heard: Assets/Resources/sounds/Alike.wav, Assets/Resources/sounds/alike.flac. Give all but one of them another name.",
+    "sounds/alike": "The game has 2 sounds called sounds/alike, and any of them could be the one that is heard: Assets/Resources/sounds/Alike.wav, Assets/Resources/sounds/alike.flac. Give all but one of them another name.",
+    "sounds/old": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file.",
+    "sounds/two": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."
+  },
   "kinds": [
     {
       "kind": "movement-sound",
@@ -19,6 +26,8 @@
         {"movement-sound": "step", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
         {"movement-sound": "step", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
         {"movement-sound": "step", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
         {"movement-sound": "step", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
         {"movement-sound": "step", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
         {"movement-sound": "step", "field": "volume", "says": "This is needed."},
@@ -76,6 +85,8 @@
         {"combat-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
         {"combat-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
         {"combat-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
         {"combat-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
         {"combat-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
         {"combat-sound": "any", "field": "volume", "says": "This is needed."},
@@ -112,6 +123,8 @@
         {"gear-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
         {"gear-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
         {"gear-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
         {"gear-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
         {"gear-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
         {"gear-sound": "any", "field": "volume", "says": "This is needed."},
@@ -149,6 +162,8 @@
         {"use-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
         {"use-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
         {"use-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
         {"use-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
         {"use-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
         {"use-sound": "any", "field": "volume", "says": "This is needed."},

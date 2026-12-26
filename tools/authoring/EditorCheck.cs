@@ -437,6 +437,9 @@ static class EditorCheck
     /// A sound for a weapon: made of another, given a clip that the game has, saved, and taken out again.
     static void Sounds(Link link, string game)
     {
+        // Two that nothing should name: one that can't be played, and one that could be either of two files.
+        string odd = Directory.CreateDirectory(link.Root + "/Odd/Resources/odd").FullName;
+        foreach (var f in new[] { "rusty.aiff", "torn.wav", "torn.ogg" }) File.WriteAllText(odd + "/" + f, "");
         var e = new EditorScreen(link);
         var p = Window(e, link);
         if (!e.Data.Records(e.Data.TypeOf("combat-sound")).Any(x => e.Data.Locked(x) == null))
@@ -477,6 +480,13 @@ static class EditorCheck
         string first = Of(e, "clips", "0"), other = e.Data.Assets("sound").First(a => a != first && e.Data.Assets("sound").Count(b => b.Contains(a)) == 1), wav = other.Substring(other.LastIndexOf('/') + 1);
         p.Press(p.Beside("#1")[0]);
         That(p.Sees("Which sound") && p.Sees("Search"), "the clips there are: " + p.All());
+        p.Type("odd/rusty");
+        That(p.Sees("rusty") && p.Sees("can't be used") && p.Sees("Static Void can't play Odd/Resources/odd/rusty.aiff. Make it a .wav, .ogg or .mp3 file."), "one that can't be played says so: " + p.All());
+        Picture(p, game, "9-sound-unusable");
+        p.Hit(EditorKey.Enter);
+        That(p.Sees("Which sound") && Of(e, "clips", "0") == first, "and can't be picked");
+        p.Type("odd/torn");
+        That(p.Sees("The game has 2 sounds called odd/torn, *Odd/Resources/odd/torn.ogg, Odd/Resources/odd/torn.wav. *"), "nor one that is two: " + p.All());
         p.Type(wav);
         Picture(p, game, "9-sound-clip");
         p.Type(other);
@@ -515,6 +525,7 @@ static class EditorCheck
         if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
         That(p.Sees("Saved *"), "saved without it: " + p.All());
         Same(Now(link, file), was, "as it was at first");
+        Directory.Delete(link.Root + "/Odd", true);
     }
 
     /// Something else writes the file while it is open here.

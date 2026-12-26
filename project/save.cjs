@@ -145,7 +145,7 @@ function checked(project, {file, was, text}) {
         .flatMap(d => keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))))))
       return there.get(kind).some(r => r.key === key || by.some(b => r.record?.[b] === key))
     },
-    asset: (kind, name) => project.assets[kind].includes(name)
+    asset: (kind, name) => project.assets[kind].includes(name) || Object.hasOwn(project.unusable[kind], name) && project.unusable[kind][name]
   }
   for (const type of types) if (saves(type.id)) {
     const say = (key, path, problem) => { all.push({file, type: type.id, key: String(key ?? ''), path, text: problem}) }
