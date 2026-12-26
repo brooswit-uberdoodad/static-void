@@ -634,7 +634,7 @@ const withTowns = change => {
 const changing = p => {
   const file = 'data/world.json', trust = rulesOf(p).hash, {all} = mine()
   all.open(p.root)
-  return (change, agree) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return all.save(p.root, {trust, agree, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}) }
+  return (change, agree) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); const {goes, ...answer} = all.save(p.root, {trust, agree, changes: [{file, was, text: JSON.stringify(data, null, 1) + '\n'}]}); return answer }
 }
 /** The server's own code for a game, as a check has it. */
 const served = p => {

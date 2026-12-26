@@ -165,7 +165,8 @@ own. A kind may have a `body` in place of `fields`: then the whole record is tha
 wall pattern is only a map from each side to what stands along it. The `view` `wall` paints such a map, one side at a time. `signs` is for an object with a field for each sign, one character, and `of`
 says what each holds. With `keys` its fields are named after records instead, those
 of the kind in `to`, or after the `options` there: a set of gear has an item for
-each place that something is worn or held in, and `min` is how many it has at least.
+each place that something is worn or held in, and `min` is how many it has at least. With `goes`
+what it holds goes by the game's rules: once a save has asked them which of these go in which place, the editor offers those first.
 Each place that has nothing yet is there to be filled. Without `options` there can be
 hundreds, as for how many of each item a recipe makes, and one more is picked from a list.
 A `where` with its `fits` is there as in a `ref`: only a floor has a block to stand in for it.
