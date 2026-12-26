@@ -280,7 +280,7 @@ namespace StaticVoid.Authoring
                 case "choice":
                     var names = f.Options.Select(f.Say).ToArray();
                     if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, JsonText.Quote); return 0; }
-                    if (C.Button("choose " + id, box, f.Say(v.Text) + "  ▼")) { C.Leave(); PickFrom(row.Label, f.Options.ToList(), f.Say, o => "", o => null, t => f.Options.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
+                    if (C.Button("choose " + id, box, f.Say(v.Text) + "  ▼")) { C.Leave(); if (row.Path.Length == 1 && Record.Type.OnceUnsaid != "" && f.Key == Record.Type.Once[0]) PickFree(row); else PickFrom(row.Label, f.Options.ToList(), f.Say, o => "", o => null, t => f.Options.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
                     return 0;
                 case "asset":
                     if (Data.Assets(f.Asset) == null) goto default;

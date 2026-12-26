@@ -33,7 +33,7 @@ $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/data.exe" tools/authoring/
 $mcs -nologo -langversion:7.2 -warnaserror -nowarn:0067,0169,0219,0414,0649,0661 -out:"$out/goals.exe" tools/authoring/{GoalCheck,AppStubs}.cs $authoring/*.cs "$out"/goals/*.cs & goals=$!
 # What the engine makes of a game's default keys, by its own lines.
 mkdir "$out/keys"
-python3 tools/authoring/keys.py project/resource-types.json Packages/com.brooswit.staticvoid/Runtime/StaticVoidInventory.cs > "$out/keys/keys.cs"
+python3 tools/authoring/keys.py project/resource-types.json Packages/com.brooswit.staticvoid/Runtime ProjectSettings/InputManager.asset > "$out/keys/keys.cs"
 python3 tools/authoring/older.py "$out/keys" Packages/com.brooswit.staticvoid/Runtime/QuickSlots.cs
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/keys.exe" tools/authoring/KeysCheck.cs $authoring/*.cs "$out"/keys/*.cs & keys=$!
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/window.exe" tools/authoring/EditorCheck.cs tools/authoring/EditorPage.cs $authoring/*.cs

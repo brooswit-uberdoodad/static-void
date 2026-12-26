@@ -223,7 +223,13 @@ kind. Default keys and looks of areas can all go, as the engine has its own for
 them. That counts when one is checked: with Pick up on X and nothing said of Drop,
 which the engine has on X, a new player would do both at once, so X is refused
 until Drop has another. So is taking Drop's out again after that, and a quick
-slot more whose key is in use. An equipment slot has to be one of the five by
+slot more whose key is in use. Nor can one be a key that the engine itself
+listens to in that game: those to walk, jump, crouch and sprint in every game, G
+where there are playtest goals, and O, P, - and = where the view distance can be
+changed. Nothing in a project sets those, so another key is the only way out:
+the picker has the free ones first, says who has each of the others, and doesn't
+give out the engine's. One that a game had before stops nobody from saving
+something else. What a game's own code listens to, the editor can't know. An equipment slot has to be one of the five by
 five places that fit beside the backpack. Two sounds for the same event and
 thing are refused where the game would only ever hear one of them. The editor is told which kinds can
 be saved and locks the others, but that is only to say so sooner.
@@ -295,5 +301,7 @@ quiet as it was saved. That it can be heard, only Unity in a real window can say
 `StaticVoidInventory.cs`) which keys somebody gets who never played before, in
 some ten thousand small games and in those it is given, and holds the editor to
 that: something is wrong with the default keys just where one key does two things
-or the engine has to move one. What a player chose is not in it, nor are the keys
-that aren't the inventory's, such as those to walk and jump.
+or the engine has to move one. What a player chose is not in it. What else in the
+engine listens to a key, `keys.py` finds in its source and in Unity's axes. It
+stops if that is in a file it doesn't know, and the editor has to know the same
+keys, for the same games.

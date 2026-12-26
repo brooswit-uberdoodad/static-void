@@ -79,6 +79,18 @@ namespace StaticVoid.Authoring
                 else if (closed) Close();
             };
         }
+        /// One of a few that only one can have: the free ones first, then who has the
+        /// others. One that nothing here can change isn't to be picked; another
+        /// record's can be, for two to trade.
+        void PickFree(FormRow row)
+        {
+            var f = row.Field;
+            var others = Data.Others(Record);
+            Func<string, ProjectData.Holder> who = o => others.OrderByDescending(h => h.Held).FirstOrDefault(h => h.Value == o);
+            var all = f.Options.OrderBy(o => who(o) == null ? 0 : who(o).Held ? 2 : 1).ToList();
+            PickFrom(row.Label, all, f.Say, o => who(o)?.By ?? "", o => null, t => all.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(o => !ProjectData.Alike(f.Say(o), t.Trim())).ToList(),
+                o => ProjectData.Alike(o, row.Value.Text), o => Change(row.Path, JsonText.Quote(o)), o => who(o)?.Held == true ? Data.Alike(Record, others, who(o)) : null);
+        }
         void PickKind() => PickFrom("What to show", ToShow().OrderByDescending(t => t.Saves).ToList(), t => t.Label,
             t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => ToShow().Where(t => t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
             t => t == kind, Show);

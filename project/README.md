@@ -107,7 +107,10 @@ is a list, that goes for each entry of it. With `unsaid` the engine has
 something of its own for every choice of that field that no record is for, which
 is what a new one starts with (`start`), and those count too: a game's default
 keys are checked as a new player gets them. Of the choices in `among` only as
-many count as the file has in that list. `min` and `max` are how many there can
+many count as the file has in that list. `held` is what the engine itself has
+some of them for (`keys`, and `by` what), in no file, so that nobody else can
+have them: in every game, or with `where` in those that have a kind of
+`document`, and in it something other than nothing `at` a place. `min` and `max` are how many there can
 be in one place. A kind of file may have a `format`, the only one that its
 records can be saved in. It is `whole` if the game takes nothing of it for one
 record that is wrong: then a save checks every record in it, also those that

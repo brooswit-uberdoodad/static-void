@@ -507,13 +507,14 @@ test('a sound is saved only if the game would play it as it is written', () => {
 })
 
 /** A game with these records of a kind in its items file, and the other files of the cases. */
-const shown = (type, document, records) => {
+const shown = (type, document, records, more) => {
   const {beside} = require('./cases/items.json'), file = 'data/items.json', whole = r => type.shape === 'record' ? {...document, ...r[0]} : {...document, [type.at[0]]: r}
   // The keys that such a file is known by.
   const text = r => JSON.stringify({items: [], equipmentSlots: [], ...whole(r)}, null, 1) + '\n'
   const p = openProject(copy(d => {
     fs.writeFileSync(path.join(d, file), text(records))
     fs.writeFileSync(path.join(d, 'data/characters.json'), JSON.stringify(beside.characters))
+    more?.(d)
     edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) })
   }))
   const was = readDocument(p, file), trust = rulesOf(p).hash
@@ -594,6 +595,36 @@ test('no two actions of an inventory get one key, whoever gave it to them', () =
   assert.deepEqual(go(wrong, [wrong[0], row('grip', 'X')]), [['pickUp', 'key', two], ['grip', 'key', two], ['grip', 'key', own('Drop')]])
   assert.deepEqual(go(wrong, [row('pickUp', 'Q'), wrong[1]]), [['pickUp', 'key', own('Swap kit')]])
   assert.deepEqual(go(wrong, [row('pickUp', 'E'), wrong[1]]), [])
+})
+
+test('no default key is one that the engine itself has a use for in that game', () => {
+  const type = registry.types.find(t => t.id === 'key-binding'), row = (action, key) => ({action, key})
+  const has = (by, ...free) => `"${by}" has this key already, and nothing here can change that. Free are ${free.join(', ')} and more.`
+  const goals = d => fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 1, "milestone": "One", "version": 1, "goals": []}\n')
+  const far = max => d => edit(path.join(d, 'data/world.json'), w => { w.terrain.profile = {name: 'coast-to-summit', version: 1, view: {default: 0, max}} })
+  const go = (old, next, more) => {
+    const {p, file} = shown(type, {items: [], quickSlots: []}, old, more), was = readDocument(p, file), before = print(p.root), d = JSON.parse(was)
+    d.keys = next
+    const r = saveProject(p, [{file, was, text: JSON.stringify(d, null, 1) + '\n'}], {trust: rulesOf(p).hash})
+    assert.equal(r.ok, print(p.root) !== before)
+    return r.ok ? [] : r.problems.map(x => [x.key, x.path.join('/'), x.text])
+  }
+  // Walking, jumping, crouching and sprinting are in every game.
+  for (const [by, ...keys] of [['Walking forward', 'W', 'UpArrow'], ['Walking back', 'S', 'DownArrow'], ['Walking left', 'A', 'LeftArrow'], ['Walking right', 'D', 'RightArrow'],
+    ['Jumping', 'Space'], ['Crouching', 'LeftControl', 'C'], ['Sprinting', 'LeftShift', 'RightShift']])
+    for (const key of keys) assert.deepEqual(go([], [row('inventory', key)]), [['inventory', 'key', has(by, 'B', 'F', 'G', 'H', 'I')]])
+  // The engine reads its names in any letters, and so does this. One that is written so is wrong besides.
+  assert(go([], [row('inventory', 'w')]).some(p => p[2] === has('Walking forward', 'B', 'F', 'G', 'H', 'I')))
+  // Those of the goals and of the view only where the game has some.
+  assert.deepEqual(go([], [row('drop', 'G')]), [])
+  assert.deepEqual(go([], [row('drop', 'G')], goals), [['drop', 'key', has('Opening the playtest goals', 'B', 'F', 'H', 'J', 'K')]])
+  for (const more of [undefined, far(0)]) assert.deepEqual(go([], [row('drop', 'O'), row('grip', 'P')], more), [])
+  assert.deepEqual(go([], [row('drop', 'O')], far(256)), [['drop', 'key', has('Showing the view distance', 'B', 'F', 'G', 'H', 'J')]])
+  // What was there before stops nobody else, and can only change to a free one.
+  const old = [row('inventory', 'W'), row('drop', 'G')]
+  assert.deepEqual(go(old, [...old, row('grip', 'B')], goals), [])
+  assert.deepEqual(go(old, [old[0], row('drop', 'S')], goals), [['drop', 'key', has('Walking back', 'B', 'F', 'H', 'I', 'J')]])
+  assert.deepEqual(go(old, [row('inventory', 'I'), old[1]], goals), [])
 })
 
 test('there are as many places for equipment as its screen has room for', () => {

@@ -652,6 +652,21 @@ static class EditorCheck
         That(e.Record == null && p.Sees("There are none yet."), "taken back: " + p.All());
         p.Press("Redo");
         That(e.Record != null && Of(e, "key") == "I", "and there again");
+        // Free ones come first, then those of other actions, and those that nothing here can change are not to be had.
+        p.Press(p.Beside("Key")[0]);
+        That(p.Sees("B") && p.Sees("F") && !p.Sees("Walking forward"), "free ones: " + p.All());
+        Picture(p, game, "10-keys-free");
+        p.Type("W");
+        That(p.Sees("Walking forward"), "whose it is: " + p.All());
+        Picture(p, game, "10-keys-engine");
+        p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == "I" && p.Sees("\"Walking forward\" has this key already, and nothing here can change that. Free are B, F, *"), "not to be picked: " + p.All());
+        p.Hit(EditorKey.Escape);
+        bool goals = e.Data.Records(e.Data.TypeOf("goal")).Count > 0;
+        p.Press(p.Beside("Key")[0]); p.Type("G"); p.Hit(EditorKey.Enter);
+        That(Of(e, "key") == (goals ? "I" : "G") && goals == p.Sees("\"Opening the playtest goals\" has this key already*"), "G is for goals where there are some: " + p.All());
+        if (goals) p.Hit(EditorKey.Escape); else p.Press("Undo");
+        That(Of(e, "key") == "I", "as before");
         // The engine's own for dropping things, which nothing in this list says.
         p.Press(p.Beside("Key")[0]); p.Type("X"); p.Hit(EditorKey.Enter);
         That(Of(e, "key") == "X" && p.Sees("\"Drop\" has this key already.*"), "one that the engine gave away: " + p.All());

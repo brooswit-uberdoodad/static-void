@@ -68,6 +68,9 @@ namespace StaticVoid.Authoring
         public string[] Other;
     }
 
+    /// Values of a field that the engine has a use of its own for.
+    public sealed class Held { public string By, Document; public string[] Keys, At; }
+
     /// One kind of record: in which kind of document, where, and what it has.
     public sealed class ResourceType
     {
@@ -90,6 +93,10 @@ namespace StaticVoid.Authoring
         /// as the file has in the list it is for.
         public string OnceUnsaid;
         public Dictionary<string, string[]> OnceAmong = new Dictionary<string, string[]>();
+        /// What the engine itself has some of them for, in no file and so not to be
+        /// changed here: all the time, or in games with a kind of document that has
+        /// something at a place.
+        public Held[] OnceHeld = { };
         /// Whether whoever saves the game can tell if a change to one is right
         /// (project/validate.cjs). The rest can only be looked at.
         public bool Saves;
@@ -101,6 +108,12 @@ namespace StaticVoid.Authoring
         {
             var type = Each(n);
             if (n["once"]?["among"] != null) foreach (var m in n["once"]["among"].Members) type.OnceAmong[m.Key] = FieldType.Texts(m.Value);
+            if (n["once"]?["held"] != null)
+                type.OnceHeld = n["once"]["held"].Members.ConvertAll(m => new Held
+                {
+                    Keys = FieldType.Texts(m.Value["keys"]), By = FieldType.Text(m.Value, "by"),
+                    Document = m.Value["where"] == null ? "" : FieldType.Text(m.Value["where"], "document"), At = FieldType.Texts(m.Value["where"]?["at"]),
+                }).ToArray();
             return type;
         }
 
