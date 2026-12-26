@@ -87,6 +87,8 @@ static class ProjectDataCheck
       {""id"":""settings"",""saves"":true,""label"":""Settings"",""document"":""world"",""shape"":""record"",""at"":[],""keys"":[""seeds""]},
       {""id"":""route"",""saves"":true,""label"":""Route"",""document"":""away"",""shape"":""list"",""at"":[""routes""],""key"":""host""}]}";
 
+    static string Described(string authored = "\"t.json\",\"w.json\"") => "{\"name\":\"Small\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t.json\"},{\"document\":\"world\",\"file\":\"w.json\"},{\"document\":\"away\",\"file\":\"r.json\"}],\"types\":" + Kinds +
+            ",\"manifest\":\"game.json\",\"authored\":[" + authored + "],\"generated\":[{\"file\":\"t.json\",\"type\":\"tile\",\"keys\":[2],\"fields\":[\"boxes\"],\"by\":\"tools/boxes.py\"},{\"file\":\"w.json\",\"type\":\"cost\",\"by\":\"tools/costs.py\",\"from\":\"costs.csv\"}]}";
     static ProjectData Make(out Dictionary<string, string> texts, string authored = "\"t.json\",\"w.json\"")
     {
         var t = texts = new Dictionary<string, string>
@@ -95,8 +97,7 @@ static class ProjectDataCheck
             ["w.json"] = "{\"seeds\":[7],\"plans\":{\"hut\":{\"legend\":{\"#\":{\"id\":2}},\"rows\":[0,5]}},\"costs\":{\"5\":{\"wood\":1}},\"songs\":{\"hum\":{\"loud\":1}},\"unheard\":true}",
             ["r.json"] = "{\"routes\":[{\"host\":\"a\"}]}",
         };
-        return new ProjectData("{\"name\":\"Small\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t.json\"},{\"document\":\"world\",\"file\":\"w.json\"},{\"document\":\"away\",\"file\":\"r.json\"}],\"types\":" + Kinds +
-            ",\"manifest\":\"game.json\",\"authored\":[" + authored + "],\"generated\":[{\"file\":\"t.json\",\"type\":\"tile\",\"keys\":[2],\"fields\":[\"boxes\"],\"by\":\"tools/boxes.py\"},{\"file\":\"w.json\",\"type\":\"cost\",\"by\":\"tools/costs.py\",\"from\":\"costs.csv\"}]}", f => t[f]);
+        return new ProjectData(Described(authored), f => t[f]);
     }
 
     static void Small()
@@ -230,9 +231,90 @@ static class ProjectDataCheck
         p.Undo();
         Same(p.TextOf("w.json"), was["w.json"], "a map as it was");
 
+        Which();
+
         // Finding.
         Same(string.Join(",", p.Search("tile").Select(r => r.Key)), "1,2,5", "by kind");
         That(p.Search("5")[0].Type.Id == "tile" && p.Search("strange").Single().Key == "1" && p.Search("nowhere").Count == 0, "by key and by what is in it");
+    }
+
+    // Which record is the one that was saved: that one keeps its number, whatever is done to it, and however like it a new one is.
+    static void Which()
+    {
+        ProjectData p = null;
+        Func<string, List<ResourceRecord>> those = key => p.Records(p.TypeOf("tile")).Where(r => r.Key == key).ToList();
+        Func<ResourceRecord, string> told = r => (r.Node["shape"]?.Text ?? "none") + (p.Locked(r, P("id")) != null ? " stays" : " free");
+        Func<ResourceRecord, bool> goes = r =>
+        {
+            try { p.Delete(r); } catch (InvalidOperationException e) { That(e.Message.Contains("can't be taken out"), e.Message); return false; }
+            p.Undo();
+            return true;
+        };
+        Func<string> all = () => string.Join("; ", p.Records(p.TypeOf("tile")).Where(r => r.Key != "1" && r.Key != "2").Select(r => r.Key + " " + told(r)));
+        const string was = "5 floor stays", both = "5 block stays; 5 floor free";
+        Action copy = () => p.Duplicate(those("5")[0]);
+        Action edit = () => p.Set(those("5")[0], P("shape"), "\"block\"");
+        Action give = () => p.Set(those("6")[0], P("id"), "5");
+        Action settle = () => p.Settle();
+
+        // In any order: the copy made first or last, the change before or after it gets the number.
+        foreach (var order in new[] { new[] { copy, edit, give }, new[] { edit, copy, () => p.Set(those("6")[0], P("shape"), "\"floor\""), give }, new[] { copy, give, edit } })
+        {
+            p = Make(out var texts);
+            Same(all(), was, "as it was saved");
+            var seen = new List<string> { all() };
+            foreach (var step in order) { step(); settle(); seen.Add(all()); }
+            Same(all(), both, "the one that was saved stays, the copy is free");
+            That(Refused(() => p.Set(those("5")[0], P("id"), "9")).Contains("nothing here can tell what goes by it"), "nor does it get another");
+            // Taken back and done again, one by one, and all of it twice.
+            for (int round = 0; round < 2; round++)
+            {
+                for (int i = seen.Count - 2; i >= 0; i--) { p.Undo(); Same(all(), seen[i], "taken back to " + i); }
+                Same(p.TextOf("t.json"), texts["t.json"], "to the last character");
+                for (int i = 1; i < seen.Count; i++) { p.Redo(); Same(all(), seen[i], "done again to " + i); }
+            }
+            // Put right by the copy, saved, and opened again: then each of the two is known by its own.
+            p.Set(those("5")[1], P("id"), "7");
+            Same(all(), "5 block stays; 7 floor free", "put right");
+            That(!goes(those("5")[0]) && goes(those("7")[0]), "only the copy can go");
+            p.MarkSaved();
+            Same(all(), "5 block stays; 7 floor stays", "saved");
+            var again = p.TextOf("t.json");
+            p.Undo();
+            Same(all(), "5 block stays; 5 floor free", "undone past the save: it can get the number that it was saved with");
+            That(!goes(those("5")[0]) && !goes(those("5")[1]), "but not go");
+            p.Set(those("5")[1], P("id"), "7");
+            Same(p.TextOf("t.json"), again, "and has it again");
+            Same(all(), "5 block stays; 7 floor stays", "which then stays");
+            Make(out var fresh);
+            fresh["t.json"] = again;
+            p = new ProjectData(Described(), f => fresh[f]);
+            Same(all(), "5 block stays; 7 floor stays", "opened again");
+        }
+
+        Func<ResourceRecord, string> raw = r => p.TextOf("t.json").Substring(r.Node.Start, r.Node.End - r.Node.Start);
+        // Two can be the same but for that, to the last character.
+        p = Make(out _);
+        p.Duplicate(those("5")[0]);
+        p.Set(those("6")[0], P("height"), "3");
+        p.Duplicate(those("6")[0]);
+        p.Delete(those("6")[0]);
+        p.Set(those("7")[0], P("id"), "5");
+        p.Set(those("5")[0], P("height"), "3");
+        That(raw(those("5")[0]) == raw(those("5")[1]) && p.Locked(those("5")[0], P("id")) != null && p.Locked(those("5")[1], P("id")) == null, "two that are the same but for where they come from");
+
+        // One that was made and taken out, and comes back, is still a new one; so is one that comes back after a save without it.
+        p = Make(out _);
+        copy();
+        p.Delete(those("6")[0]);
+        p.Undo();
+        Same(all(), was + "; 6 floor free", "a new one that came back");
+        p.Delete(those("6")[0]);
+        p.MarkSaved();
+        p.Undo();
+        Same(all(), was + "; 6 floor free", "also after a save");
+        p.Undo();
+        Same(all(), was, "and gone");
     }
 
     static ProjectData Open(string root, string description) => new ProjectData(description, f => File.ReadAllText(Path.Combine(root, f)));
@@ -717,6 +799,13 @@ static class ProjectDataCheck
             That(told(u) == "" && stays(u, of(u, "study", "0", to)) && !stays(u, of(u, "study", "0", "walk")), "put right: " + told(u));
             while (u.Changed) u.Undo();
         }
+        // A town more, before another: each still has its own, and those of the new one are new.
+        u.Duplicate(u.Records(u.TypeOf("town"))[0]);
+        That(stays(u, of(u, "study", "0", "march")) && stays(u, of(u, "study", "0", "boots")), "the first town's stay");
+        That(!stays(u, of(u, "study", "1", "march")) && !stays(u, of(u, "study", "1", "boots")), "those of the new town are free");
+        That(stays(u, of(u, "study", "2", "march")) && Refused(() => u.Delete(of(u, "study", "2", "march"))).Contains("nothing here can tell what still needs it"), "that of the town behind it stays, though it is the third now");
+        u.Undo();
+        Same(u.TextOf("w"), was, "taken back");
         // Two that had one name when they were saved aren't known by it, so either can be put right.
         var twice = new ProjectData("{\"name\":\"Studies\",\"documents\":[{\"document\":\"world\",\"file\":\"w\"}],\"manifest\":\"m\",\"authored\":[\"w\"],\"generated\":[],\"types\":" + Types(description) + "}", f => was.Replace("\"boots\"", "\"march\""));
         That(those(twice, "0", "march").Count == 2 && those(twice, "0", "march").All(r => !stays(twice, r)), "a name that two had");

@@ -455,10 +455,27 @@ static class EditorCheck
         p.Type("4321"); p.Hit(EditorKey.Enter); Wait(p);
         That(e.Record.Key == "4321", "and is: " + e.Record.Key);
         Picture(p, game, "19-name-new");
+        // The one that the game has is changed, and the new one gets its number: the first is still the one that stays.
+        Func<string, ResourceRecord[]> those = key => e.Data.Records(kind).Where(x => x.File == r.File && x.Key == key).ToArray();
+        Action<string> type = key => { p.Press(p.Beside(label)[0]); p.Type(key); p.Hit(EditorKey.Enter); Wait(p); };
+        e.Data.Set(those(r.Key)[0], new[] { "rgb" }, "1193046");
+        type(r.Key);
+        That(those(r.Key).Length == 2 && !p.Sees(stays), "a new tile with the number of one that the game has: " + p.All());
+        e.Go(those(r.Key)[0]); Wait(p);
+        That(p.Sees(stays) && e.Record.Node["rgb"].Text == "1193046", "which was changed, and stays: " + p.All());
+        e.Go(those(r.Key)[1]); Wait(p);
+        That(!p.Sees(stays), "so the new one is put right: " + p.All());
+        type("4321");
         p.Hit(EditorKey.Save); Wait(p);
         if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
         That(p.Sees("Saved *") && Now(link, r.File) != was, "a new tile is saved: " + p.All());
         That(p.Sees(stays), "and from then on it stays: " + p.All());
+        // Opened again, both are there, each by its own number.
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        kind = e.Data.TypeOf("tile");
+        That(those(r.Key).Length == 1 && those(r.Key)[0].Node["rgb"].Text == "1193046" && those("4321").Length == 1 && those("4321")[0].Node["rgb"]?.Text != "1193046", "saved as they were meant");
+        foreach (string key in new[] { r.Key, "4321" }) { e.Go(those(key)[0]); Wait(p); That(p.Sees(stays), "and " + key + " stays: " + p.All()); }
         File.WriteAllText(Path.Combine(link.Root, r.File), was);
     }
     static void Goals(Link link, string game)

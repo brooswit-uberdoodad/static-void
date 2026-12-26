@@ -271,7 +271,9 @@ mount or a spawn list has its name at the top of its form for as long, if
 nothing goes by it yet. So can one of several that shared a number when
 they were saved, or one without, so that this can be put right. What is in one
 other record goes by its name there only, as each town has its own studies, and
-a new one that is given the name of one that was there doesn't free that one. Sounds have neither, and nothing
+a new one that is given the name of one that was there doesn't free that one:
+the editor follows each record from the last save through every change, undo and redo, and never
+goes by what it looks like. Sounds have neither, and nothing
 goes by which they are, so they can be taken out as well, but never all of one
 kind. A building's tiles are told apart in their own tileset only: two may each
 have a wall. One can be taken out unless the stairs go by it or it is the last,
