@@ -42,10 +42,12 @@ function readDocument(project, file) {
 }
 
 const parse = text => JSON.parse(text.replace(/^\uFEFF/, ''))
+/** One record of a kind. Where that is a whole document, only the keys in it that are the kind's. */
+const of = (type, record) => type.shape === 'record' ? Object.fromEntries(type.keys.filter(k => Object.hasOwn(record, k)).map(k => [k, record[k]])) : record
 /** The records of a kind in a file's text: each with its key, as it is read, and as it is to compare. */
 function recordsIn(type, text) {
   const written = keyedRecordsOf(type, exact(text))
-  return keyedRecordsOf(type, parse(text)).map((r, i) => ({...r, exact: written[i].record}))
+  return keyedRecordsOf(type, parse(text)).map(({key, record}, i) => ({key, record: of(type, record), exact: of(type, written[i].record)}))
 }
 
 /** Refuses a new text for a file that isn't by hand, or that differs in what a script makes in it. */
@@ -89,9 +91,10 @@ const seen = (type, data) => keyedRecordsOf(type, data).map(({key, record}) =>
 /** What is left of a document without the records that can be checked. */
 function rest(types, data) {
   const left = structuredClone(data)
-  for (const t of types) if (saves(t.id)) for (const holder of valuesAt(left, t.at.slice(0, -1))) {
+  for (const t of types) if (saves(t.id)) for (const holder of valuesAt(left, t.shape === 'record' ? t.at : t.at.slice(0, -1))) {
     const last = t.at.at(-1)
-    if (t.shape !== 'record' && isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) holder[last] = null
+    if (t.shape === 'record') { if (isObject(holder)) for (const k of t.keys) delete holder[k] }
+    else if (isObject(holder) && (t.shape === 'list' ? Array.isArray(holder[last]) : isObject(holder[last]))) holder[last] = null
   }
   return JSON.stringify(left)
 }
@@ -100,11 +103,12 @@ function rest(types, data) {
  * that can be checked, and says what is wrong with those that do. */
 function checked(project, {file, was, text}) {
   const before = exact(was), after = exact(text), next = parse(text)
-  const {document} = project.documents.find(d => d.file === file), {label} = project.types.documents.find(d => d.id === document)
+  const {document} = project.documents.find(d => d.file === file), {label, format} = project.types.documents.find(d => d.id === document)
   const types = project.types.types.filter(t => t.document === document), no = what => fail('no-validator', `${file} can't be saved: ${what}`)
   const nothing = 'Nothing here can tell yet whether a change to it is right, so it can only be looked at.'
   // The engine's check reads one file of tiles, and that is the one.
   if (!types.some(t => saves(t.id)) || document === 'tiles' && file !== project.files.tiles) no(`it holds ${label.toLowerCase()} data. ${nothing}`)
+  if (format !== undefined && before.format !== format) no(`it isn't in format ${format}, the only one that can be checked here.`)
   const other = types.find(t => !saves(t.id) && JSON.stringify(seen(t, before)) !== JSON.stringify(seen(t, after)))
   if (other) no(`${other.label} data is different in it. ${nothing}`)
   if (rest(types, before) !== rest(types, after)) no(`something besides its records is different in it. ${nothing}`)
@@ -120,7 +124,9 @@ function checked(project, {file, was, text}) {
       if (old.has(String(key))) say(String(key), [type.key], `Another ${type.label.toLowerCase()} had this too, so nothing can tell what became of which.`)
       old.set(String(key), exact)
     }
-    for (const {key, record, exact} of recordsIn(type, text)) {
+    const records = recordsIn(type, text)
+    if (records.length > type.max) say(String(records[type.max].key), [], `There can be at most ${type.max} of these.`)
+    for (const {key, record, exact} of records) {
       const name = String(key), stood = old.get(name)
       if (now.has(name)) say(name, [type.key], `Another ${type.label.toLowerCase()} has this too.`)
       now.add(name)
@@ -151,7 +157,7 @@ function saveProject(project, changes, {trust, backup} = {}) {
   }
   if (problems.length) {
     const [{type, key, path: at, text}] = problems, {label} = now.types.types.find(t => t.id === type)
-    return {ok: false, problem: `${label} ${key}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}
+    return {ok: false, problem: `${label}${key ? ` ${key}` : ''}${at.length ? ', ' + at.join(' ') : ''}: ${text}`, problems}
   }
   const files = changes.map(c => {
     // Through a link, to what it leads to: the link stays.

@@ -359,10 +359,11 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), ['tile'])
-  assert.deepEqual(Object.keys(kept.validators), ['tile'])
-  const tried = new Set(['tile'])
-  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && t.id !== 'tile')) {
+  const can = ['tile', 'goal-list', 'goal']
+  assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id), can)
+  assert.deepEqual(Object.keys(kept.validators), can)
+  const tried = new Set(can)
+  for (const {document, file} of p.documents) for (const type of p.types.types.filter(t => t.document === document && !can.includes(t.id))) {
     const readOnly = p.types.documents.find(d => d.id === document).readOnly
     const change = data => { const [r] = valuesAt(data, type.at); assert(r, type.id)
       if (type.shape === 'record') r[type.keys[0]] = 'other'; else { const one = Array.isArray(r) ? r[0] : Object.values(r)[0]; assert(one, type.id); one.different = true } }
@@ -400,6 +401,45 @@ test('a tile is saved only if every field of it is right', () => {
     no(change, at + ': Nothing can check this field, so it has to stay as it was.')
   assert.equal(tiles(t => { t[0].solidHeight = 1.5; t[1].boxes[0].width = 2; t.push(...Object.values(good)) }).problem, undefined)
   assert.deepEqual(openProject(dir).problems, [])
+})
+
+test('a playtest goal is saved only if the game would take the whole list', () => {
+  for (const {kind, document, good, bad} of [require('./cases/goal.json'), require('./cases/goal-list.json')]) {
+    const type = registry.types.find(t => t.id === kind), one = type.shape === 'record', file = 'data/goals.json', covered = new Set()
+    const whole = records => one ? {...document, ...records[0]} : {...document, [type.at[0]]: records}
+    const dir = copy(d => { fs.writeFileSync(path.join(d, file), JSON.stringify(whole(Object.values(good)), null, 1) + '\n'); edit(path.join(d, 'static-void.json'), m => { m.authored.push(file) }) })
+    const p = openProject(dir), before = print(dir), was = readDocument(p, file), trust = rulesOf(p).hash
+    assert.deepEqual(p.documents.at(-1), {document: 'goals', file})
+    const to = text => saveProject(p, [{file, was, text}], {trust}), now = records => to(JSON.stringify(whole(records)))
+    const no = (records, says, words) => { const r = now(records); assert.equal(r.ok, false, says); assert(r.problems.some(x => x.type === kind && x.path.join('/') + ': ' + x.text === says), JSON.stringify([says, r])); if (words) assert.equal(r.problem, words); assert.equal(print(dir), before) }
+    for (const c of bad) {
+      const record = structuredClone(good[c[kind]])
+      if ('value' in c) record[c.field] = c.value; else delete record[c.field]
+      covered.add(c.field)
+      // One of the others is as it was. The one with another id is a new one.
+      no(Object.values(good).map(g => g === good[c[kind]] ? record : g), `${c.at ?? c.field}: ${c.says}`)
+    }
+    assert.deepEqual(type.fields.map(f => f.key).filter(k => !covered.has(k)), [])
+    const stays = (change, words) => { const data = JSON.parse(was); change(data); assert.throws(() => to(JSON.stringify(data)), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, words); return true }); assert.equal(print(dir), before) }
+    stays(d => { d.format = 2 }, /besides its records/)
+    stays(d => { d.also = 1 }, /besides its records/)
+    if (one) {
+      no([{...good.list, version: 0}], 'version: This must be 1 or more.', 'Goal list, version: This must be 1 or more.')
+      assert.equal(now([{...good.list, version: 2}]).problem, undefined)
+      assert.deepEqual(JSON.parse(readDocument(p, file)), whole([{...good.list, version: 2}]))
+      continue
+    }
+    const all = Object.values(good), more = n => Array.from({length: n}, (_, i) => ({...good.seen, id: 'more' + i}))
+    // A game's code may go by the goals there are.
+    no(all.slice(1), ": It can't be taken out or get another id: nothing here can tell what still needs it.")
+    no([...all, ...more(62)], ': There can be at most 64 of these.')
+    assert.equal(now([...more(1), ...all.slice(1), {...good.seen, title: 'See the clouds'}, ...more(61).slice(1)]).problem, undefined)
+    assert.equal(JSON.parse(readDocument(p, file)).goals.length, 64)
+  }
+  // Another format than the one these rules are for.
+  const dir = copy(d => { fs.writeFileSync(path.join(d, 'data/goals.json'), '{"format": 2, "milestone": "a", "version": 1, "goals": []}'); edit(path.join(d, 'static-void.json'), m => { m.authored.push('data/goals.json') }) }), before = print(dir)
+  assert.throws(() => save(openProject(dir), 'data/goals.json', d => { d.version = 2 }), e => { assert.equal(e.code, 'no-validator'); assert.match(e.message, /isn't in format 1/); return true })
+  assert.equal(print(dir), before)
 })
 
 test('no save loses, changes or adds what nobody described', () => {

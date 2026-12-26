@@ -1,0 +1,39 @@
+{
+  "about": "As in tile.json, for the goals of a playtest. Those marked engine are the ones that PlaytestRun.Parse refuses a whole list for, and it has to take all others, but for those where a value is of another sort than it reads: what becomes of it is up to Unity.",
+  "kind": "goal",
+  "document": {"format": 1, "milestone": "First walk", "version": 1, "title": "First walk"},
+  "good": {
+    "seen": {"id": "sky", "title": "See the sky", "kind": "observation", "prompt": "Look up. Is it blue?"},
+    "bare": {"id": "door", "title": "Open a door", "kind": "event", "event": "door"},
+    "full": {"id": "wolves", "title": "Fell three wolves", "kind": "event", "prompt": "By day or by night.", "event": "kill", "where": [{"key": "who", "value": "wolf"}, {"key": "with", "value": ""}], "evidence": ["seed"], "count": 3}
+  },
+  "bad": [
+    {"goal": "seen", "field": "id", "says": "This is needed.", "engine": true},
+    {"goal": "seen", "field": "id", "value": "", "says": "This can't be empty.", "engine": true},
+    {"goal": "seen", "field": "id", "value": 5, "says": "This must be text."},
+    {"goal": "seen", "field": "id", "value": "door", "says": "Another playtest goal has this too.", "engine": true},
+    {"goal": "seen", "field": "title", "says": "This is needed.", "engine": true},
+    {"goal": "seen", "field": "title", "value": "", "says": "This can't be empty.", "engine": true},
+    {"goal": "seen", "field": "kind", "says": "This is needed.", "engine": true},
+    {"goal": "seen", "field": "kind", "value": "", "says": "This must be event, observation.", "engine": true},
+    {"goal": "seen", "field": "kind", "value": "event", "at": "event", "says": "This is needed.", "engine": true},
+    {"goal": "seen", "field": "prompt", "value": ["Look up."], "says": "This must be text."},
+    {"goal": "seen", "field": "event", "value": "sky", "says": "This is only for kind event.", "engine": true},
+    {"goal": "seen", "field": "evidence", "value": ["seed"], "says": "This is only for kind event."},
+    {"goal": "seen", "field": "count", "value": 2, "says": "This is only for kind event."},
+    {"goal": "bare", "field": "kind", "value": "observation", "at": "event", "says": "This is only for kind event.", "engine": true},
+    {"goal": "bare", "field": "event", "says": "This is needed.", "engine": true},
+    {"goal": "bare", "field": "event", "value": "", "says": "This can't be empty.", "engine": true},
+    {"goal": "bare", "field": "where", "value": {"who": "wolf"}, "says": "This must be a list."},
+    {"goal": "bare", "field": "where", "value": [{"value": "wolf"}], "at": "where/0/key", "says": "This is needed."},
+    {"goal": "bare", "field": "where", "value": [{"key": "", "value": "wolf"}], "at": "where/0/key", "says": "This can't be empty."},
+    {"goal": "bare", "field": "where", "value": [{"key": "who"}], "at": "where/0/value", "says": "This is needed."},
+    {"goal": "bare", "field": "where", "value": [{"key": "level", "value": 3}], "at": "where/0/value", "says": "This must be text."},
+    {"goal": "bare", "field": "evidence", "value": "seed", "says": "This must be a list."},
+    {"goal": "bare", "field": "evidence", "value": ["seed", ""], "at": "evidence/1", "says": "This can't be empty."},
+    {"goal": "bare", "field": "count", "value": 0, "says": "This must be 1 or more."},
+    {"goal": "bare", "field": "count", "value": -1, "says": "This must be 1 or more.", "engine": true},
+    {"goal": "bare", "field": "count", "value": 1001, "says": "This must be 1000 or less.", "engine": true},
+    {"goal": "bare", "field": "count", "value": 1.5, "says": "This must be a whole number."}
+  ]
+}

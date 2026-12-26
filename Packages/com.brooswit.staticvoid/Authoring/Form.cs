@@ -43,7 +43,7 @@ namespace StaticVoid.Authoring
             if (node.Kind != JsonKind.Object) return rows;
             foreach (var f in fields ?? new FieldType[0])
                 if (node[f.Key] != null || ProjectData.Applies(f, node))
-                    rows.Add(Row(project, record, f, f.Label == "" ? Spoken(f.Key) : f.Label, node[f.Key], path.Append(f.Key).ToArray(), problems, !f.Required));
+                    rows.Add(Row(project, record, f, f.Label == "" ? Spoken(f.Key) : f.Label, node[f.Key], path.Append(f.Key).ToArray(), problems, !f.Required || !ProjectData.Applies(f, node)));
             foreach (var m in node.Members)
                 if ((fields == null || fields.All(f => f.Key != m.Key)) && (only == null || only.Contains(m.Key)) && node[m.Key] == m.Value)
                     rows.Add(Row(project, record, Guess(m.Key, m.Value), Spoken(m.Key), m.Value, path.Append(m.Key).ToArray(), problems, true));
@@ -153,7 +153,7 @@ namespace StaticVoid.Authoring
                 case "asset": return "\"\"";
                 case "bool": return "true";
                 case "list": return "[]";
-                case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
+                case "record": return "{" + string.Join(", ", f.Fields.Where(x => x.Required && x.WhenKey == null).Select(x => JsonText.Quote(x.Key) + ": " + (Fresh(project, x) ?? "null"))) + "}";
                 case "ref":
                     var to = project.TypeOf(f.To);
                     var first = to == null ? null : project.Records(to).FirstOrDefault();

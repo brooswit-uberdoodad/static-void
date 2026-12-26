@@ -103,6 +103,7 @@ static class EditorCheck
             Look(e, Window(e, link), game);
             string another = Wrong(e, Window(e, link), link, game, tile);
             Again(link, game, tile, another);
+            Goals(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -376,6 +377,36 @@ static class EditorCheck
         p.Reach("#ff00ff", form);
         That(e.Data.Find("tile", another) != null, "so is the other one");
         Picture(p, game, "9-again");
+    }
+
+    /// A goal for playtesters, where a game has any: written anew, saved, and there again.
+    static void Goals(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var r = e.Data.Records(e.Data.TypeOf("goal")).FirstOrDefault(x => e.Data.Locked(x) == null && x.Node["prompt"]?.Text.Length > 60);
+        if (r == null) return;
+        string was = Now(link, r.File), title = r.Node["title"].Text;
+        p.Press("Goal list"); p.Press(p.Row(0));
+        That(p.Sees("Milestone") && p.Sees("Version") && !p.Sees("Delete") && !p.Sees("Duplicate"), "a list of goals: " + p.All());
+        Picture(p, game, "9-goals");
+        p.Press("Playtest goal");
+        Find(e, p, r);
+        That(p.Sees("How it is met") && p.Sees("What to do") && !p.Sees("Delete"), "a goal's form: " + p.All());
+        That(p.Sees(r.Node["prompt"].Text), "what is too long for its field is shown whole: " + p.All());
+        Picture(p, game, "9-goal");
+        p.Press(p.Beside("Title")[0]);
+        p.Type("");
+        That(p.Sees("This can't be empty.*"), "a goal has a title: " + p.All());
+        p.Type("Look around");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        Same(Now(link, r.File), was.Replace(JsonText.Quote(title), "\"Look around\""), "its title, and nothing else in the file");
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        That(e.Data.Find("goal", r.Key, r.File).Node["title"].Text == "Look around" && e.Data.Problems().Count == 0, "it is there again");
     }
 
     /// Something else writes the file while it is open here.

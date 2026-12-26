@@ -8,7 +8,7 @@
 // To add a kind, find out what the server and the client do with each of its
 // fields, describe them all with their limits, and add it to `validators` with
 // whatever a description can't say and the server doesn't refuse, and with
-// cases for each field (cases/tile.json).
+// cases for each field (cases/, such as goal.json).
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -26,7 +26,7 @@ function wrongIn(f, value) {
       if (f.max !== undefined && value > f.max) return `This must be ${f.max} or less.`
       return f.kind === 'int' && Math.abs(value) > 0x7fffffff ? 'This number is too big.' : undefined
     case 'choice': return f.options.includes(value) ? undefined : `This must be ${f.options.join(', ')}.`
-    case 'text': case 'asset': return typeof value === 'string' ? undefined : 'This must be text.'
+    case 'text': case 'asset': return typeof value !== 'string' ? 'This must be text.' : f.filled && !value ? "This can't be empty." : undefined
     case 'bool': return typeof value === 'boolean' ? undefined : 'This must be yes or no.'
     case 'list': return Array.isArray(value) ? undefined : 'This must be a list.'
     case 'record': return isObject(value) ? undefined : 'This must have fields.'
@@ -44,8 +44,9 @@ function described(type, record, known) {
     if (!isObject(holder)) return say(path, 'This must have fields.')
     for (const f of fields) {
       const at = [...path, f.key]
-      if (!Object.hasOwn(holder, f.key)) { if (f.required) say(at, 'This is needed.'); continue }
-      for (const [k, values] of Object.entries(f.when ?? {})) if (!values.includes(holder[k])) say(at, `This is only for ${k.toLowerCase()} ${values.join(' or ')}.`)
+      const not = Object.entries(f.when ?? {}).find(([k, values]) => !values.includes(holder[k]))
+      if (!Object.hasOwn(holder, f.key)) { if (f.required && !not) say(at, 'This is needed.'); continue }
+      if (not) say(at, `This is only for ${not[0].toLowerCase()} ${not[1].join(' or ')}.`)
       look(f, holder[f.key], at)
     }
   }
@@ -69,7 +70,12 @@ const validators = {
   // sense (survey.ts, tower.ts badShape), and every save asks it. It says
   // nothing of colours, boxes and how far a tile is in the way, which the client
   // reads as whole or 32-bit numbers (StreamedWorld.cs): the description does.
-  tile: described
+  tile: described,
+  // PlaytestRun.Parse refuses a whole list for one goal that is wrong, and what
+  // the rest of PlaytestRun.cs does with each field is in the description too.
+  // Which events there are only the game's own code knows.
+  'goal-list': described,
+  goal: described
 }
 const saves = id => Object.hasOwn(validators, id)
 

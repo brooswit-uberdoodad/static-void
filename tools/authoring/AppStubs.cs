@@ -146,6 +146,7 @@ namespace UnityEngine
     {
         public static T FromJson<T>(string json) where T : new() { object o = new T(); Into(o, Read(json)); return (T)o; }
         public static void FromJsonOverwrite(string json, object o) => Into(o, Read(json));
+        public static string ToJson(object o) => throw new NotSupportedException("nothing is written as JSON here");
         static JsonNode Read(string json) { try { return new JsonText(json).Root; } catch (FormatException e) { throw new ArgumentException(e.Message); } }
         static void Into(object o, JsonNode from)
         {

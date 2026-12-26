@@ -1,5 +1,7 @@
 {
   "about": "A good tile of each sort, and what one field of it may not be (without a value: may not be left out). The save (validate.cjs) and the editor (ProjectData.cs) must both say the same of each, at the field or further in. Those marked server are only refused by the world server, which has to take the good ones too.",
+  "kind": "tile",
+  "document": {"format": 2},
   "good": {
     "flat": {"id": 900, "halfX": 1, "halfZ": 0, "solidHeight": 0.5, "boxes": [{"x": 0.5, "z": -0.5, "base": -1, "width": 0.5, "depth": 0.25, "height": 2, "rgb": 255}]},
     "block": {"id": 901, "shape": "block", "height": 2, "halfX": 0, "halfZ": 0, "solidHeight": 2, "rgb": 16777215, "climb": ["n", "e"], "climbRgb": 0},
