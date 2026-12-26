@@ -30,6 +30,7 @@ function wrongIn(f, value) {
     case 'bool': return typeof value === 'boolean' ? undefined : 'This must be yes or no.'
     case 'list': return Array.isArray(value) ? undefined : 'This must be a list.'
     case 'record': return isObject(value) ? undefined : 'This must have fields.'
+    case 'ref': return value !== null && typeof value === 'object' ? 'This must be one name or number.' : undefined
     default: return undefined
   }
 }
@@ -37,7 +38,8 @@ function wrongIn(f, value) {
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
  * What it has beside those fields isn't seen here: every save keeps that as it
  * was (untouched.cjs).
- * known: (kind, key) => whether there is such a record. */
+ * known: {record: (kind, key, by) => whether there is such a record, or one that
+ * has it in a field of those in by; asset: (kind, name) => whether there is such a file, or why it can't be used}. */
 function described(type, record, known) {
   const all = [], say = (path, text) => { all.push({path, text}) }
   const inside = (fields, holder, path) => {
@@ -48,13 +50,19 @@ function described(type, record, known) {
       if (!Object.hasOwn(holder, f.key)) { if (f.required && !not) say(at, 'This is needed.'); continue }
       if (not) say(at, `This is only for ${not[0].toLowerCase()} ${not[1].join(' or ')}.`)
       look(f, holder[f.key], at)
+      const over = fields.find(o => o.key === f.over)
+      if (over && ![f, over].some(o => wrongIn(o, holder[o.key])) && Math.fround(holder[f.key]) <= Math.fround(holder[over.key])) say(at, `This must be more than "${over.label}", which is ${holder[over.key]}.`)
     }
   }
   const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
     if (f.kind === 'record') inside(f.fields, value, path)
-    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known(f.to, value)) say(path, `There is no ${f.to} ${JSON.stringify(value)}.`)
+    if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known.record(f.to, value, f.by ?? [])) say(path, value === '' ? "This can't be empty." : `There is no ${f.to.replaceAll('-', ' ')} ${value}.`)
+    if (f.kind === 'asset' && value) {
+      const there = known.asset(f.asset, value)
+      if (there !== true) say(path, there || `The game has no ${f.asset} ${value} in a folder called Resources.`)
+    }
     if (f.kind !== 'list') return
     if (f.min !== undefined && value.length < f.min) say(path, `There must be at least ${f.min}.`)
     if (f.max !== undefined && value.length > f.max) say(path, `There can be at most ${f.max}.`)
@@ -75,7 +83,17 @@ const validators = {
   // the rest of PlaytestRun.cs does with each field is in the description too.
   // Which events there are only the game's own code knows.
   'goal-list': described,
-  goal: described
+  goal: described,
+  // The client reads these tables with defaults for what is missing and says
+  // nothing of what is wrong (MovementEvents.cs, CombatEvents.cs, GearEvents.cs,
+  // UseEvents.cs): a sound is silent then, or loud at any distance. The
+  // description has the events there are, what each may be for, and that a sound
+  // ends further away than where it starts to fade. The server never reads them.
+  'movement-sound': described,
+  'movement-sound-settings': described,
+  'combat-sound': described,
+  'gear-sound': described,
+  'use-sound': described
 }
 const saves = id => Object.hasOwn(validators, id)
 

@@ -222,7 +222,13 @@ static class CombatSoundsCheck
         Blows("alpha", false, new Fighter { target = "npc", who = "Town/8" }.Kick(1, "hit"));
         Hears("", "somebody not drawn");
 
-        if (failures == 0) Console.WriteLine("PASS combat sounds: a kick is one swing and one hit or block at whoever kicks, this player, another or an NPC alike, nothing for a bash; punches and cuts are heard once; none replayed on joining or coming back; silent without sounds of its own");
+        // A clip that wasn't built in with the game is played as one that was, also in place of one.
+        SoundClips.Give("blade", new AudioClip { name = "blade as it came" });
+        Begin(true);
+        everybody[0].Strike(1, 1, "main", "sword", "hit");
+        Hears("blade as it came@10, cut@50", "a clip that was given");
+
+        if (failures == 0) Console.WriteLine("PASS combat sounds: a kick is one swing and one hit or block at whoever kicks, this player, another or an NPC alike, nothing for a bash; punches and cuts are heard once; none replayed on joining or coming back; silent without sounds of its own; a clip that came with no build is played too");
         return failures == 0 ? 0 : 1;
     }
 }

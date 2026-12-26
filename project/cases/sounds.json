@@ -1,0 +1,189 @@
+{
+  "about": "As in goal.json, for each kind of sound, in a game that has this item and this sound, and others that can't be used for what is said of them.",
+  "items": [{"id": "sword", "cue": "slash", "kind": "blades"}],
+  "sounds": ["sounds/hit"],
+  "others": ["sounds/old.aiff", "sounds/two.ogg", "sounds/two.wav", "sounds/Alike.wav", "sounds/alike.flac"],
+  "unusable": {
+    "sounds/Alike": "The game has 2 sounds called sounds/Alike, and any of them could be the one that is heard: Assets/Resources/sounds/Alike.wav, Assets/Resources/sounds/alike.flac. Give all but one of them another name.",
+    "sounds/alike": "The game has 2 sounds called sounds/alike, and any of them could be the one that is heard: Assets/Resources/sounds/Alike.wav, Assets/Resources/sounds/alike.flac. Give all but one of them another name.",
+    "sounds/old": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file.",
+    "sounds/two": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."
+  },
+  "kinds": [
+    {
+      "kind": "movement-sound",
+      "document": {"format": 1, "stride": 1},
+      "good": {
+        "step": {"event": "step", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30, "full": 8, "soft": 0.4},
+        "run": {"event": "step", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30, "from": 4},
+        "land": {"event": "land", "clips": [], "volume": 0.5, "near": 2, "far": 30}
+      },
+      "bad": [
+        {"movement-sound": "step", "field": "event", "says": "This is needed."},
+        {"movement-sound": "step", "field": "event", "value": "boom", "says": "This must be step, wallstep, climb, jump, land, catch, mantle, slide, skid, feather, fall."},
+        {"movement-sound": "step", "field": "event", "value": "", "says": "This must be step, wallstep, climb, jump, land, catch, mantle, slide, skid, feather, fall."},
+        {"movement-sound": "step", "field": "clips", "says": "This is needed."},
+        {"movement-sound": "step", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"movement-sound": "step", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
+        {"movement-sound": "step", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
+        {"movement-sound": "step", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
+        {"movement-sound": "step", "field": "volume", "says": "This is needed."},
+        {"movement-sound": "step", "field": "volume", "value": 1.5, "says": "This must be 1 or less."},
+        {"movement-sound": "step", "field": "volume", "value": -0.5, "says": "This must be 0 or more."},
+        {"movement-sound": "step", "field": "volume", "value": "1", "says": "This must be a number."},
+        {"movement-sound": "step", "field": "near", "says": "This is needed."},
+        {"movement-sound": "step", "field": "near", "value": 0, "says": "This must be more than 0."},
+        {"movement-sound": "step", "field": "near", "value": null, "says": "This must be a number."},
+        {"movement-sound": "step", "field": "near", "value": 30, "at": "far", "says": "This must be more than \"Full volume within\", which is 30."},
+        {"movement-sound": "step", "field": "far", "says": "This is needed."},
+        {"movement-sound": "step", "field": "far", "value": 2, "says": "This must be more than \"Full volume within\", which is 2."},
+        {"movement-sound": "step", "field": "far", "value": -1, "says": "This must be more than 0."},
+        {"movement-sound": "step", "field": "far", "value": 1e+39, "says": "This must be a number."},
+        {"movement-sound": "step", "field": "soft", "value": 2, "says": "This must be 1 or less."},
+        {"movement-sound": "step", "field": "soft", "value": -1, "says": "This must be 0 or more."},
+        {"movement-sound": "step", "field": "full", "value": -1, "says": "This must be 0 or more."},
+        {"movement-sound": "step", "field": "from", "value": -1, "says": "This must be 0 or more."},
+        {"movement-sound": "step", "field": "from", "value": "fast", "says": "This must be a number."},
+        {"movement-sound": "step", "field": "event", "value": "land", "says": "Another movement sound is for the same event and speed. Only one of them is heard."},
+        {"movement-sound": "run", "field": "from", "value": 0, "at": "event", "says": "Another movement sound is for the same event and speed. Only one of them is heard."},
+        {"movement-sound": "run", "field": "from", "at": "event", "says": "Another movement sound is for the same event and speed. Only one of them is heard."}
+      ]
+    },
+    {
+      "kind": "movement-sound-settings",
+      "document": {"format": 1, "sounds": [{"event": "step", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30}]},
+      "good": {
+        "settings": {"stride": 1, "lengthen": 0, "rung": 0.5}
+      },
+      "bad": [
+        {"movement-sound-settings": "settings", "field": "stride", "says": "This is needed."},
+        {"movement-sound-settings": "settings", "field": "stride", "value": 0, "says": "This must be more than 0."},
+        {"movement-sound-settings": "settings", "field": "stride", "value": "1", "says": "This must be a number."},
+        {"movement-sound-settings": "settings", "field": "lengthen", "value": -1, "says": "This must be 0 or more."},
+        {"movement-sound-settings": "settings", "field": "lengthen", "value": true, "says": "This must be a number."},
+        {"movement-sound-settings": "settings", "field": "rung", "value": 0, "says": "This must be more than 0."},
+        {"movement-sound-settings": "settings", "field": "rung", "value": [], "says": "This must be a number."}
+      ]
+    },
+    {
+      "kind": "combat-sound",
+      "document": {"format": 1},
+      "good": {
+        "any": {"event": "swing", "weapon": "", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "sword": {"event": "swing", "weapon": "sword", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "fists": {"event": "swing", "weapon": "fists", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "kick": {"event": "flesh", "weapon": "kick", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30}
+      },
+      "bad": [
+        {"combat-sound": "any", "field": "event", "says": "This is needed."},
+        {"combat-sound": "any", "field": "event", "value": "boom", "says": "This must be swing, flesh, block, wall."},
+        {"combat-sound": "any", "field": "event", "value": "", "says": "This must be swing, flesh, block, wall."},
+        {"combat-sound": "any", "field": "clips", "says": "This is needed."},
+        {"combat-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"combat-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
+        {"combat-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
+        {"combat-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
+        {"combat-sound": "any", "field": "volume", "says": "This is needed."},
+        {"combat-sound": "any", "field": "volume", "value": 1.5, "says": "This must be 1 or less."},
+        {"combat-sound": "any", "field": "volume", "value": -0.5, "says": "This must be 0 or more."},
+        {"combat-sound": "any", "field": "volume", "value": "1", "says": "This must be a number."},
+        {"combat-sound": "any", "field": "near", "says": "This is needed."},
+        {"combat-sound": "any", "field": "near", "value": 0, "says": "This must be more than 0."},
+        {"combat-sound": "any", "field": "near", "value": null, "says": "This must be a number."},
+        {"combat-sound": "any", "field": "near", "value": 30, "at": "far", "says": "This must be more than \"Full volume within\", which is 30."},
+        {"combat-sound": "any", "field": "far", "says": "This is needed."},
+        {"combat-sound": "any", "field": "far", "value": 2, "says": "This must be more than \"Full volume within\", which is 2."},
+        {"combat-sound": "any", "field": "far", "value": -1, "says": "This must be more than 0."},
+        {"combat-sound": "any", "field": "far", "value": 1e+39, "says": "This must be a number."},
+        {"combat-sound": "any", "field": "weapon", "says": "This is needed."},
+        {"combat-sound": "any", "field": "weapon", "value": "spoon", "says": "There is no item spoon."},
+        {"combat-sound": "any", "field": "weapon", "value": "blades", "says": "There is no item blades."},
+        {"combat-sound": "any", "field": "weapon", "value": ["sword"], "says": "This must be one name or number."},
+        {"combat-sound": "any", "field": "weapon", "value": "sword", "at": "event", "says": "Another combat sound is for the same event and weapon. Only one of them is heard."}
+      ]
+    },
+    {
+      "kind": "gear-sound",
+      "document": {"format": 1},
+      "good": {
+        "any": {"event": "draw", "item": "", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "letters": {"event": "stow", "item": "", "clips": ["Sounds/HIT"], "volume": 0.5, "near": 2, "far": 30},
+        "sword": {"event": "draw", "item": "sword", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30}
+      },
+      "bad": [
+        {"gear-sound": "any", "field": "event", "says": "This is needed."},
+        {"gear-sound": "any", "field": "event", "value": "boom", "says": "This must be draw, stow, swap, equip, unequip, move."},
+        {"gear-sound": "any", "field": "event", "value": "", "says": "This must be draw, stow, swap, equip, unequip, move."},
+        {"gear-sound": "any", "field": "clips", "says": "This is needed."},
+        {"gear-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"gear-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
+        {"gear-sound": "any", "field": "clips", "value": ["SOUNDS/old"], "at": "clips/0", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"gear-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
+        {"gear-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
+        {"gear-sound": "any", "field": "volume", "says": "This is needed."},
+        {"gear-sound": "any", "field": "volume", "value": 1.5, "says": "This must be 1 or less."},
+        {"gear-sound": "any", "field": "volume", "value": -0.5, "says": "This must be 0 or more."},
+        {"gear-sound": "any", "field": "volume", "value": "1", "says": "This must be a number."},
+        {"gear-sound": "any", "field": "near", "says": "This is needed."},
+        {"gear-sound": "any", "field": "near", "value": 0, "says": "This must be more than 0."},
+        {"gear-sound": "any", "field": "near", "value": null, "says": "This must be a number."},
+        {"gear-sound": "any", "field": "near", "value": 30, "at": "far", "says": "This must be more than \"Full volume within\", which is 30."},
+        {"gear-sound": "any", "field": "far", "says": "This is needed."},
+        {"gear-sound": "any", "field": "far", "value": 2, "says": "This must be more than \"Full volume within\", which is 2."},
+        {"gear-sound": "any", "field": "far", "value": -1, "says": "This must be more than 0."},
+        {"gear-sound": "any", "field": "far", "value": 1e+39, "says": "This must be a number."},
+        {"gear-sound": "any", "field": "item", "says": "This is needed."},
+        {"gear-sound": "any", "field": "item", "value": "fists", "says": "There is no item fists."},
+        {"gear-sound": "any", "field": "item", "value": null, "says": "There is no item null."},
+        {"gear-sound": "any", "field": "item", "value": "sword", "at": "event", "says": "Another gear sound is for the same event and item. Only one of them is heard."}
+      ]
+    },
+    {
+      "kind": "use-sound",
+      "document": {"format": 1},
+      "good": {
+        "any": {"event": "use", "of": "", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "item": {"event": "use", "of": "sword", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30},
+        "cue": {"event": "use", "of": "slash", "clips": [], "volume": 0.5, "near": 2, "far": 30},
+        "kind": {"event": "use", "of": "blades", "clips": ["sounds/hit"], "volume": 0.5, "near": 2, "far": 30}
+      },
+      "bad": [
+        {"use-sound": "any", "field": "event", "says": "This is needed."},
+        {"use-sound": "any", "field": "event", "value": "boom", "says": "This must be cast, use, broken, trigger, refused."},
+        {"use-sound": "any", "field": "event", "value": "", "says": "This must be cast, use, broken, trigger, refused."},
+        {"use-sound": "any", "field": "clips", "says": "This is needed."},
+        {"use-sound": "any", "field": "clips", "value": "sounds/hit", "says": "This must be a list."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/gone"], "at": "clips/1", "says": "The game has no sound sounds/gone in a folder called Resources."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/hit.wav"], "at": "clips/0", "says": "The game has no sound sounds/hit.wav in a folder called Resources."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/hit", "sounds/old"], "at": "clips/1", "says": "Static Void can't play Assets/Resources/sounds/old.aiff. Make it a .wav, .ogg or .mp3 file."},
+        {"use-sound": "any", "field": "clips", "value": ["sounds/two"], "at": "clips/0", "says": "The game has 2 sounds called sounds/two, and any of them could be the one that is heard: Assets/Resources/sounds/two.ogg, Assets/Resources/sounds/two.wav. Give all but one of them another name."},
+        {"use-sound": "any", "field": "clips", "value": [""], "at": "clips/0", "says": "This can't be empty."},
+        {"use-sound": "any", "field": "clips", "value": [null], "at": "clips/0", "says": "This must be text."},
+        {"use-sound": "any", "field": "volume", "says": "This is needed."},
+        {"use-sound": "any", "field": "volume", "value": 1.5, "says": "This must be 1 or less."},
+        {"use-sound": "any", "field": "volume", "value": -0.5, "says": "This must be 0 or more."},
+        {"use-sound": "any", "field": "volume", "value": "1", "says": "This must be a number."},
+        {"use-sound": "any", "field": "near", "says": "This is needed."},
+        {"use-sound": "any", "field": "near", "value": 0, "says": "This must be more than 0."},
+        {"use-sound": "any", "field": "near", "value": null, "says": "This must be a number."},
+        {"use-sound": "any", "field": "near", "value": 30, "at": "far", "says": "This must be more than \"Full volume within\", which is 30."},
+        {"use-sound": "any", "field": "far", "says": "This is needed."},
+        {"use-sound": "any", "field": "far", "value": 2, "says": "This must be more than \"Full volume within\", which is 2."},
+        {"use-sound": "any", "field": "far", "value": -1, "says": "This must be more than 0."},
+        {"use-sound": "any", "field": "far", "value": 1e+39, "says": "This must be a number."},
+        {"use-sound": "any", "field": "of", "says": "This is needed."},
+        {"use-sound": "any", "field": "of", "value": "fists", "says": "There is no item fists."},
+        {"use-sound": "any", "field": "of", "value": "blades", "at": "event", "says": "Another use sound is for the same event and item, cue or kind. Only one of them is heard."}
+      ]
+    }
+  ]
+}

@@ -104,6 +104,7 @@ static class EditorCheck
             string another = Wrong(e, Window(e, link), link, game, tile);
             Again(link, game, tile, another);
             Goals(link, game);
+            Sounds(link, game);
             Meanwhile(link, game, tile);
         }
         using (var link = new Link(home)) Choosing(link, game, root, Path.GetFullPath(args[1]), home);
@@ -431,6 +432,100 @@ static class EditorCheck
         if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
         That(p.Sees("Saved *"), "both are right now: " + p.All());
         Same(File.ReadAllText(file), was, "as it was at first");
+    }
+
+    /// A sound for a weapon: made of another, given a clip that the game has, saved, and taken out again.
+    static void Sounds(Link link, string game)
+    {
+        // Two that nothing should name: one that can't be played, and one that could be either of two files.
+        string odd = Directory.CreateDirectory(link.Root + "/Odd/Resources/odd").FullName;
+        foreach (var f in new[] { "rusty.aiff", "torn.wav", "torn.ogg" }) File.WriteAllText(odd + "/" + f, "");
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        if (!e.Data.Records(e.Data.TypeOf("combat-sound")).Any(x => e.Data.Locked(x) == null))
+        {
+            // The small game makes no sound, so its copy gets some.
+            string to = Directory.CreateDirectory(link.Root + "/Assets/Resources/sounds").FullName, own = link.Root + "/static-void.json";
+            foreach (var clip in new[] { "swish", "thud" }) File.WriteAllText(to + "/" + clip + ".wav", "");
+            File.WriteAllText(link.Root + "/data/sounds.json", "{\n \"format\": 1,\n \"sounds\": [\n  {\"event\": \"swing\", \"weapon\": \"\", \"clips\": [\"sounds/swish\"], \"volume\": 0.5, \"near\": 2, \"far\": 20},\n  {\"event\": \"flesh\", \"weapon\": \"fists\", \"clips\": [\"sounds/thud\"], \"volume\": 1, \"near\": 2, \"far\": 30}\n ]\n}\n");
+            File.WriteAllText(own, File.ReadAllText(own).Replace("\"data/world.json\"]", "\"data/world.json\", \"data/sounds.json\"]"));
+            e = new EditorScreen(link);
+            p = Window(e, link);
+        }
+        var kind = e.Data.TypeOf("combat-sound");
+        p.Press("Combat sound"); p.Press(p.Row(0));
+        string file = e.Record.File, was = Now(link, file), happens = e.Record.Key;
+        int n = e.Data.Records(kind).Count;
+        That(p.Sees("Weapon") && p.Sees("Clips (*") && p.Sees("Full volume within") && p.Sees("Duplicate") && p.Sees("Delete"), "a sound's form: " + p.All());
+        Picture(p, game, "9-sound");
+        p.Press(p.Beside("Silent beyond")[0]);
+        p.Type("0.5");
+        That(p.Sees("This must be more than \"Full volume within\", which is *"), "it ends further away than it fades: " + p.All());
+        p.Press("Undo");
+        That(!e.Data.Changed, "as it was");
+
+        p.Press("Duplicate");
+        That(e.Data.Records(kind).Count == n + 1 && e.Record.Path[1] == "1" && p.Sees("1 change") && p.Sees("Another combat sound is for the same event and weapon. *"), "one more, that nobody would hear: " + p.All());
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. Combat sound *: Another combat sound is for the same event and weapon. *") && Now(link, file) == was && e.Record.Path[1] == "1", "so it isn't saved: " + p.All());
+        // For a weapon that has none for this.
+        string weapon = new[] { "kick", "fists" }.Concat(e.Data.Records(e.Data.TypeOf("item")).Select(r => r.Key)).First(k => e.Data.Records(kind).All(r => r.Key != happens || r.Title != k));
+        p.Press(p.Beside("Weapon")[0]);
+        That(p.Sees("Any other") && p.Sees("Fists"), "what it can be for: " + p.All());
+        p.Type(weapon);
+        p.Hit(EditorKey.Enter);
+        Same(Of(e, "weapon"), weapon, "picked");
+        // Another clip, by a word of its name.
+        string first = Of(e, "clips", "0"), other = e.Data.Assets("sound").First(a => a != first && e.Data.Assets("sound").Count(b => b.Contains(a)) == 1), wav = other.Substring(other.LastIndexOf('/') + 1);
+        p.Press(p.Beside("#1")[0]);
+        That(p.Sees("Which sound") && p.Sees("Search"), "the clips there are: " + p.All());
+        p.Type("odd/rusty");
+        That(p.Sees("rusty") && p.Sees("can't be used") && p.Sees("Static Void can't play Odd/Resources/odd/rusty.aiff. Make it a .wav, .ogg or .mp3 file."), "one that can't be played says so: " + p.All());
+        Picture(p, game, "9-sound-unusable");
+        p.Hit(EditorKey.Enter);
+        That(p.Sees("Which sound") && Of(e, "clips", "0") == first, "and can't be picked");
+        p.Type("odd/torn");
+        That(p.Sees("The game has 2 sounds called odd/torn, *Odd/Resources/odd/torn.ogg, Odd/Resources/odd/torn.wav. *"), "nor one that is two: " + p.All());
+        p.Type(wav);
+        Picture(p, game, "9-sound-clip");
+        p.Type(other);
+        p.Hit(EditorKey.Enter);
+        Same(Of(e, "clips", "0"), other, "picked");
+        That(e.Data.Problems(e.Record).Count == 0, "now it is right");
+        // The clip goes while the editor is open: only the save can tell, and says which sound it is.
+        string at = Directory.GetFiles(link.Root, wav + ".*", SearchOption.AllDirectories).First(f => !f.EndsWith(".meta") && f.Replace('\\', '/').Contains("/Resources/" + other + ".")), away = Path.Combine(Path.GetDirectoryName(link.Root), "away");
+        File.Move(at, away);
+        var made = e.Record;
+        e.Go(e.Data.Find("tile", e.Data.Records(e.Data.TypeOf("tile"))[0].Key));
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        That(p.Sees("Not saved. *The game has no sound " + other + " in a folder called Resources.") && e.Record.Is(made) && Now(link, file) == was, "a clip that is gone: " + p.All());
+        File.Move(away, at);
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved: " + p.All());
+        string saved = Now(link, file);
+        That(saved.Length > was.Length && saved.Split('\n').Length >= was.Split('\n').Length, "one more in the file");
+
+        // There again, and it can go, though it was saved.
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        p.Press("Combat sound"); p.Press(p.Row(1));
+        That(Of(e, "weapon") == weapon && Of(e, "clips", "0") == other && e.Data.Problems().Count == 0, "it is there again");
+        Picture(p, game, "9-sound-new");
+        p.Press("Delete");
+        That(e.Data.Records(kind).Count == n && p.Sees("1 change"), "taken out: " + p.All());
+        p.Press("1 change");
+        That(p.Sees("Taken out, in " + file), "and that is said: " + p.All());
+        p.Press("Close");
+        p.Hit(EditorKey.Save);
+        Wait(p);
+        if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        That(p.Sees("Saved *"), "saved without it: " + p.All());
+        Same(Now(link, file), was, "as it was at first");
+        Directory.Delete(link.Root + "/Odd", true);
     }
 
     /// Something else writes the file while it is open here.

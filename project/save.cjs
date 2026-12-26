@@ -8,7 +8,7 @@
 // a check does. Copying and reading don't.
 const fs = require('node:fs')
 const path = require('node:path')
-const {openProject, ProjectError} = require('./open.cjs')
+const {openProject, alike, ProjectError} = require('./open.cjs')
 const {check} = require('./check.cjs')
 const {ownership} = require('./ownership.cjs')
 const {keyedRecordsOf, valuesAt} = require('./inventory.cjs')
@@ -99,6 +99,29 @@ function rest(types, data) {
   return JSON.stringify(left)
 }
 
+/** What is wrong with the records of a kind that has no name for each: several may
+ * have the same key, and nothing goes by it. So they can be taken out, added and
+ * moved, and one that is as it was is found by all that is in it.
+ * [{key, at, path, text}]: at is which of the file's records of the kind it is. */
+function several(type, old, records, known) {
+  const all = [], say = (at, path, text) => { all.push({key: String(records[at]?.key ?? ''), ...at === undefined ? {} : {at}, path, text}) }
+  const left = old.map(o => JSON.stringify(o.exact)), text = records.map(r => JSON.stringify(r.exact)), {fields: once = [], says} = type.once ?? {}
+  // A field that isn't there is read as nothing: 0, or empty.
+  const alike = (a, b) => once.every(k => (a?.[k] || '') === (b?.[k] || ''))
+  // As it was where it was, or else anywhere.
+  const stayed = text.map((t, i) => left[i] === t && delete left[i])
+  records.forEach(({record}, i) => {
+    const moved = stayed[i] ? -1 : left.indexOf(text[i])
+    if (stayed[i] || moved >= 0 && delete left[moved]) return
+    for (const p of validators[type.id](type, record, known)) say(i, p.path, p.text)
+    if (once.length && records.some((r, j) => j !== i && alike(r.record, record))) say(i, [once[0]], says)
+  })
+  if (records.length < type.min) say(undefined, [], `There must be at least ${type.min} of these.`)
+  for (const {path: [at, ...path], text} of untouched({kind: 'list', of: {kind: 'record', fields: type.fields}}, old.map(o => o.exact), records.map(r => r.exact)))
+    say(at === undefined ? undefined : Number(at), path, text)
+  return all
+}
+
 /** Refuses a new text for a file that differs in anything but records of kinds
  * that can be checked, and says what is wrong with those that do, and with
  * the others too where the game takes all that is in such a file or nothing. */
@@ -115,12 +138,19 @@ function checked(project, {file, was, text}) {
   if (rest(types, before) !== rest(types, after)) no(`something besides its records is different in it. ${nothing}`)
   for (const t of [was, text]) { const name = doubled(t); if (name !== undefined) fail('bad-json', `${file} can't be saved: "${name}" is there twice in one place.`) }
 
-  const all = []
+  const all = [], there = new Map(), known = {
+    // Read once, however many ask.
+    record: (kind, key, by) => {
+      if (!there.has(kind)) there.set(kind, project.types.types.filter(t => t.id === kind).flatMap(t => project.documents.filter(d => d.document === t.document)
+        .flatMap(d => keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))))))
+      return there.get(kind).some(r => r.key === key || by.some(b => r.record?.[b] === key))
+    },
+    asset: (kind, name) => alike(project.assets[kind], name) !== undefined || project.unusable[kind][alike(Object.keys(project.unusable[kind]), name)]
+  }
   for (const type of types) if (saves(type.id)) {
     const say = (key, path, problem) => { all.push({file, type: type.id, key: String(key ?? ''), path, text: problem}) }
-    const known = (kind, key) => project.types.types.some(t => t.id === kind && project.documents.some(d => d.document === t.document &&
-      keyedRecordsOf(t, d.file === file ? next : parse(readDocument(project, d.file))).some(r => r.key === key)))
     const old = recordsIn(type, was), records = recordsIn(type, text), times = new Map()
+    if (type.many) { all.push(...several(type, old, records, known).map(p => ({file, type: type.id, ...p}))); continue }
     for (const {key} of old) times.set(String(key), (times.get(String(key)) ?? 0) + 1)
     // Which it was: by its key. One that had none, or that another had too, is
     // told by where it stands, so that this can be put right.
@@ -152,7 +182,8 @@ function checked(project, {file, was, text}) {
  * trust: as check wants it. Without it nothing is saved ('untrusted').
  * backup: a folder outside the game that gets the files as they were.
  * {ok: true, hash} or, with nothing written, {ok: false, problem}, and
- * problems, [{file, type, key, path, text}], where it is known which records have them. */
+ * problems, [{file, type, key, at, path, text}], where it is known which records have them:
+ * by key, or by at, which of its kind in the file, where several may have the same. */
 function saveProject(project, changes, {trust, backup} = {}) {
   // Opened again: the folder may be another by now.
   const now = openProject(project.root), whose = ownership(now)

@@ -35,8 +35,8 @@ namespace StaticVoid.Authoring
 
         // ---- picking one of many
 
-        /// A list to search and pick from: what each is called, and a word on it.
-        void PickFrom<T>(string title, List<T> all, Func<T, string> name, Func<T, string> more, Func<T, int?> colour, Func<string, List<T>> search, Func<T, bool> now, Action<T> pick)
+        /// A list to search and pick from: what each is called, and a word on it. not: why one can't be picked, or null.
+        void PickFrom<T>(string title, List<T> all, Func<T, string> name, Func<T, string> more, Func<T, int?> colour, Func<string, List<T>> search, Func<T, bool> now, Action<T> pick, Func<T, string> not = null)
         {
             string typed = "";
             var shown = all;
@@ -49,6 +49,15 @@ namespace StaticVoid.Authoring
                 var box = Sheet(window, 520, 520, title, out bool closed);
                 if (C.Field("pick", box.Top(34, out var rest), typed, out var text, "Search")) { typed = text; shown = text.Trim() == "" ? all : search(text); at = 0; scroll.At = 0; }
                 rest = new Box(rest.X, rest.Y + 8, rest.W, rest.H - 8);
+                // Room for that below the list, once one of those is chosen.
+                string why = at < shown.Count ? not?.Invoke(shown[at]) : null;
+                if (why != null)
+                {
+                    var below = new Box(rest.X, rest.Bottom - 76, rest.W, 76);
+                    rest = new Box(rest.X, rest.Y, rest.W, rest.H - 84);
+                    C.S.Fill(below, Look.BadBack);
+                    C.Words(below.X + 10, below.Y + 8, below.W - 20, why, Look.Small, Look.Ink);
+                }
                 var key = Pressed();
                 if (key == EditorKey.Down || key == EditorKey.Up) { at = Math.Max(0, Math.Min(shown.Count - 1, at + (key == EditorKey.Down ? 1 : -1))); Controls.Show(scroll, at * 32, at * 32 + 32, rest.H); }
                 bool done = key == EditorKey.Enter && shown.Count > 0;
@@ -61,12 +70,12 @@ namespace StaticVoid.Authoring
                     if (colour(shown[i]) is int rgb) { var sw = inner.Left(16, out inner); inner = new Box(inner.X + 8, inner.Y, inner.W - 8, inner.H); C.S.Fill(new Box(sw.X, sw.Y + 8, 16, 16), rgb); }
                     string note = more(shown[i]);
                     var right = inner.Cut(note == "" ? 0 : Math.Min(inner.W / 2, C.S.Wide(note, Look.Small) + 8), out inner);
-                    C.Line(inner, name(shown[i]), Look.Text, now(shown[i]) ? Look.Accent : Look.Ink);
+                    C.Line(inner, name(shown[i]), Look.Text, not?.Invoke(shown[i]) != null ? Look.Off : now(shown[i]) ? Look.Accent : Look.Ink);
                     C.Line(right, note, Look.Small, Look.Dim, Align.Right);
                 }
                 if (shown.Count == 0) C.Words(rest.X + 10, rest.Y + 10, rest.W - 20, "Nothing has \"" + typed.Trim() + "\" in it.", Look.Text, Look.Dim);
                 C.EndScroll("pick list", rest, scroll, y + shown.Count * 32);
-                if (done) { var what = shown[at]; Close(); pick(what); }
+                if (done && not?.Invoke(shown[at]) == null) { var what = shown[at]; Close(); pick(what); }
                 else if (closed) Close();
             };
         }
@@ -74,13 +83,25 @@ namespace StaticVoid.Authoring
             t => Data.Records(t).Count + (t.Saves ? "" : ", to look at"), t => null, text => Data.Types.Where(t => Data.Records(t).Count > 0 && t.Label.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(),
             t => t == kind, t => { kind = t; words = ""; list.At = 0; });
 
+        /// Another file of the game for a field that names one: by its own name, beside the folder it is in.
+        void PickAsset(FormRow row)
+        {
+            // Those that can't be used come last, and say why.
+            var not = Data.Unusable(row.Field.Asset);
+            var all = Data.Assets(row.Field.Asset).Concat(not.Keys).ToList();
+            PickFrom("Which " + row.Field.Asset, all, FileOf, o => not.ContainsKey(o) ? "can't be used" : o.Substring(0, Math.Max(0, o.Length - FileOf(o).Length - 1)), o => null,
+                text => all.Where(o => text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).All(w => o.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToList(),
+                o => ProjectData.Alike(o, row.Value.Text), o => Change(row.Path, JsonText.Quote(o)), o => not.TryGetValue(o, out var why) ? why : null);
+        }
+        static string FileOf(string name) => name.Substring(name.LastIndexOf('/') + 1);
+
         /// Another record for a field that holds the key of one.
         void PickRecord(FormRow row)
         {
             var all = Data.Records(row.To).ToList();
             PickFrom<object>(row.Label, row.Others.Cast<object>().Concat(all).ToList(),
-                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? "None" : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
-                text => row.Others.Where(o => o.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
+                x => x is ResourceRecord r ? NameOf(r) : (string)x == "" ? Empty(row) : Form.Spoken((string)x), x => x is ResourceRecord r ? Under(r) : "", x => x is ResourceRecord r && Swatch(r, out int rgb) ? rgb : (int?)null,
+                text => row.Others.Where(o => (o == "" ? Empty(row) : o).IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).Cast<object>().Concat(Found(text, row.To)).ToList(),
                 x => row.Value != null && (x is ResourceRecord r ? r.Key : (string)x) == row.Value.Text,
                 x => Change(row.Path, x is ResourceRecord r ? Form.KeyOf(r, row.Value) : JsonText.Quote((string)x)));
         }
@@ -171,13 +192,14 @@ namespace StaticVoid.Authoring
                 var buttons = new Box(box.X, box.Bottom - 32, box.W, 32);
                 box = new Box(box.X, box.Y, box.W, box.H - 44);
                 float y = C.BeginScroll("changed", box, sheet);
+                int n = 0;
                 foreach (var c in changes.ToList())
                 {
                     var row = new Box(box.X, y, box.W - 12, 44);
                     y += 44;
                     if (!C.Shows(row)) continue;
-                    var r = Data.Records(c.Type).FirstOrDefault(o => o.File == c.File && o.Name == c.Name);
-                    if (C.Item("change " + c.File + c.Type.Id + c.Name, row, false) && r != null) { Close(); Go(r); return; }
+                    var r = c.Record;
+                    if (C.Item("change " + n++, row, false) && r != null) { Close(); Go(r); return; }
                     C.Line(row.In(8, 4).Top(18, out var low), c.Type.Label + " " + (r == null ? c.Name : NameOf(r)));
                     C.Line(low, (c.What == "new" ? "New" : c.What == "gone" ? "Taken out" : c.What) + ", in " + c.File, Look.Small, Look.Dim);
                 }
@@ -211,7 +233,7 @@ namespace StaticVoid.Authoring
             Work();
             foreach (var c in changes)
             {
-                var r = c.What == "gone" ? null : Data.Records(c.Type).FirstOrDefault(o => o.File == c.File && o.Name == c.Name);
+                var r = c.Record;
                 var problem = r == null ? null : Data.Problems(r).FirstOrDefault();
                 if (problem == null) continue;
                 Go(r, problem.Path);
@@ -244,7 +266,7 @@ namespace StaticVoid.Authoring
                 // Where the answer is lost, nobody knows whether it was saved.
                 if (a.Code == "lost") { Say(a.Problem, true); return; }
                 Say("Not saved. " + a.Problem, true);
-                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(Data.Find(p.type, p.key, p.file), p.path); Say("Not saved. " + a.Problem, true); }
+                if (a.Problems.Count > 0) { var p = a.Problems[0]; Go(p.at < 0 ? Data.Find(p.type, p.key, p.file) : Data.Records(Data.TypeOf(p.type)).Where(r => r.File == p.file).ElementAtOrDefault(p.at), p.path); Say("Not saved. " + a.Problem, true); }
                 else if (a.Code == "changed") Ask("The files were changed by something else", a.Problem + " Opening the game again shows what they are now, and drops what you changed here.", "Open again", () => { Say(""); Open(); });
             });
         }

@@ -14,6 +14,9 @@ const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
 const roles = ['tiles', 'rules', 'world']
 const skipped = new Set(['node_modules', 'library', 'temp', 'obj', 'logs', 'usersettings', 'build', 'builds'])
 const largest = 32 << 20
+// What Unity takes as a sound, and what of that a game can be played with here: Unity
+// only has the others in a build that was made with them.
+const audio = /\.(wav|mp3|ogg|aiff?|flac|mod|it|s3m|xm)$/i, played = /\.(wav|mp3|ogg)$/i
 
 /** What went wrong in words for whoever picked the directory, and a code for programs. */
 class ProjectError extends Error {
@@ -124,13 +127,14 @@ function typesOf(root, manifest) {
   return all
 }
 
-function* jsonFiles(root, folder = root, depth = 0) {
+function* dataFiles(root, folder = root, depth = 0) {
   if (depth > 12) return
   for (const d of fs.readdirSync(folder, {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : 1)) {
     if (d.name.startsWith('.') || d.name.endsWith('~')) continue
     const full = path.join(folder, d.name)
-    if (d.isDirectory()) { if (!skipped.has(d.name.toLowerCase())) yield* jsonFiles(root, full, depth + 1) }
-    else if (d.isFile() && d.name.toLowerCase().endsWith('.json') && fs.statSync(full).size <= largest) yield full
+    // What is in a folder called Resources is the game's, whatever its folders are called.
+    if (d.isDirectory()) { if (!skipped.has(d.name.toLowerCase()) || show(root, folder).split('/').includes('Resources')) yield* dataFiles(root, full, depth + 1) }
+    else if (d.isFile() && (audio.test(d.name) || d.name.toLowerCase().endsWith('.json') && fs.statSync(full).size <= largest)) yield full
   }
 }
 
@@ -154,6 +158,34 @@ function folderAt(directory) {
 }
 /** Whether a folder says that it is a game. Whether that opens is another question. */
 function isGame(folder) { try { return Boolean(manifestOf(folder)) } catch { return false } }
+
+/** What Resources.Load calls a file: from the last folder of that name on, without how it ends. */
+const resource = file => /^(?:.*\/)?Resources\/(.+)\.[^.]+$/.exec(file)?.[1]
+/** Of a game's files, the sounds by what its data calls them: {file, not}, where not is why
+ * nothing should name it, or undefined. */
+function clipsIn(files) {
+  const all = new Map(), alike = new Map()
+  for (const file of files) {
+    const name = audio.test(file) && resource(file)
+    if (!name) continue
+    // Unity makes no difference between large and small letters here.
+    const one = name.toLowerCase()
+    alike.set(one, [...alike.get(one) ?? [], file])
+    if (!all.has(name)) all.set(name, {file})
+  }
+  for (const [name, clip] of all) {
+    const files = alike.get(name.toLowerCase())
+    if (files.length > 1) clip.not = `The game has ${files.length} sounds called ${name}, and any of them could be the one that is heard: ${files.join(', ')}. Give all but one of them another name.`
+    else if (!played.test(clip.file)) clip.not = `Static Void can't play ${clip.file}. Make it a .wav, .ogg or .mp3 file.`
+  }
+  return all
+}
+/** The name that the game's own files have it by, of one that data says: Unity finds
+ * `Feet/tap` as `feet/TAP` as well. Undefined if there is none; one of them if several are alike,
+ * which none of them can be used for then. */
+const alike = (names, said) => { const all = [...names], one = said.toLowerCase(); return all.includes(said) ? said : all.find(name => name.toLowerCase() === one) }
+/** The sounds of an opened game, as `clipsIn` has them. */
+const soundsOf = project => clipsIn([...dataFiles(project.root)].map(full => show(project.root, full)))
 
 /** Opens a game's directory, or throws a ProjectError that says what is wrong with it.
  * Reads only. Files are given both as they stand in the game and in full. */
@@ -180,8 +212,10 @@ function openProject(directory) {
       if (!taken.has(file)) { taken.add(file); found.push({document, file}) }
     }
   }
-  for (const full of jsonFiles(root)) {
+  const sounds = []
+  for (const full of dataFiles(root)) {
     const file = show(root, full)
+    if (audio.test(file)) { sounds.push(file); continue }
     if (taken.has(file) || full === manifestFile || file === manifest.types) continue
     let data
     try { data = JSON.parse(fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '')) }
@@ -189,9 +223,12 @@ function openProject(directory) {
     const document = kindOf(data, documents)
     if (document) found.push({document, file})
   }
+  // What a record can name, and by name why not what else there is.
+  const clips = [...clipsIn(sounds)], assets = {sound: clips.filter(([, c]) => !c.not).map(([name]) => name)}
+  const unusable = {sound: Object.fromEntries(clips.filter(([, c]) => c.not).map(([name, c]) => [name, c.not]))}
   const {authored, generated} = ownersOf(root, manifestFile, manifest, found, types)
   return {root, name: titleOf(root, manifest), manifest: show(root, manifestFile), files,
-    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, authored, generated, problems}
+    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, assets, unusable, authored, generated, problems}
 }
 
-module.exports = {openProject, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}
+module.exports = {openProject, soundsOf, alike, folderAt, isGame, ProjectError, kindOf, MANIFEST, PIN}

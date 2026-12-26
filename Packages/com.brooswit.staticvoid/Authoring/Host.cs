@@ -21,8 +21,9 @@ namespace StaticVoid.Authoring
         /// A code for the editor ("changed", "untrusted" and so on) and words for people.
         /// "lost": whether it was saved isn't known.
         public string Code = "", Problem = "";
-        /// Which records have something wrong, where that is known.
-        public readonly List<(string file, string type, string key, string[] path, string text)> Problems = new List<(string, string, string, string[], string)>();
+        /// Which records have something wrong, where that is known. at: which of
+        /// its kind in the file, where that is what tells them apart, or -1.
+        public readonly List<(string file, string type, string key, int at, string[] path, string text)> Problems = new List<(string, string, string, int, string[], string)>();
         /// The game's rules, to be read before they are trusted. Null unless that is what it waits for.
         public string RulesFile, RulesText, RulesHash;
     }
@@ -142,7 +143,7 @@ namespace StaticVoid.Authoring
             var a = new SaveAnswer { Ok = FieldType.Yes(d, "ok"), Code = FieldType.Text(d, "code"), Problem = FieldType.Text(d, "problem") };
             if (d["problems"] != null)
                 foreach (var p in d["problems"].Members)
-                    a.Problems.Add((FieldType.Text(p.Value, "file"), FieldType.Text(p.Value, "type"), FieldType.Text(p.Value, "key"), FieldType.Texts(p.Value["path"]), FieldType.Text(p.Value, "text")));
+                    a.Problems.Add((FieldType.Text(p.Value, "file"), FieldType.Text(p.Value, "type"), FieldType.Text(p.Value, "key"), p.Value["at"] == null ? -1 : Number(p.Value["at"]), FieldType.Texts(p.Value["path"]), FieldType.Text(p.Value, "text")));
             var rules = d["rules"];
             if (rules != null) { a.RulesFile = FieldType.Text(rules, "file"); a.RulesText = FieldType.Text(rules, "text"); a.RulesHash = FieldType.Text(rules, "hash"); }
             return a;

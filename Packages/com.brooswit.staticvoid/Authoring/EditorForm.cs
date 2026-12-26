@@ -71,7 +71,8 @@ namespace StaticVoid.Authoring
             var head = pane.In(16, 10).Top(40, out _);
             // Taken from the right, so the name gets what is left.
             var bar = new Box(head.X, head.Y + 4, head.W, 30);
-            bool own = changes.Any(c => c.What == "new" && c.File == r.File && c.Type == r.Type && c.Name == r.Name);
+            // One that nothing else goes by can always go. The rest only while they are new.
+            bool own = r.Type.Many && r.Type.Saves || changes.Any(c => c.What == "new" && r.Is(c.Record));
             if (r.Type.Shape != "record")
             {
                 if (own && C.Button("delete", ref bar, "Delete", true, locked == null)) { C.Drop(); Try(() => Data.Delete(r)); }
@@ -211,6 +212,7 @@ namespace StaticVoid.Authoring
                 if (Chip("add to " + id, box, "+ Add", false)) { C.Leave(); if (Try(() => Data.AddTo(Record, row.Path, Another(row)))) Pick(row.Path.Append(n.ToString(CultureInfo.InvariantCulture)).ToArray()); }
                 y += 32;
             }
+            else if (row.Nothing != null) y += C.Words(x + 16, y + 2, w - 16, row.Nothing, Look.Small, Look.Note) + 6;
             if (y > from) C.S.Fill(new Box(x + 4, from, 1, y - from - 4), Look.Line);
             return y + 4;
         }
@@ -267,6 +269,10 @@ namespace StaticVoid.Authoring
                     var names = f.Options.Select(Form.Spoken).ToArray();
                     if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, JsonText.Quote); return 0; }
                     if (C.Button("choose " + id, box, Form.Spoken(v.Text) + "  ▼")) { C.Leave(); PickFrom(row.Label, f.Options.ToList(), Form.Spoken, o => "", o => null, t => f.Options.Where(o => Form.Spoken(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
+                    return 0;
+                case "asset":
+                    if (Data.Assets(f.Asset) == null) goto default;
+                    if (C.Button("choose " + id, box, (v.Text == "" ? "None" : FileOf(v.Text)) + "  ▼")) { C.Leave(); picked = id; PickAsset(row); }
                     return 0;
                 case "null": C.Line(box, "nothing", Look.Text, Look.Off); return 0;
                 default:
@@ -337,12 +343,13 @@ namespace StaticVoid.Authoring
             }
             return y + 28 - box.Y;
         }
+        static string Empty(FormRow row) => row.Field.None == "" ? "None" : row.Field.None;
         void Reference(FormRow row, string id, Box box)
         {
             var to = Data.Records(row.To).FirstOrDefault(r => r.Key == row.Value.Text);
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
-            string name = to != null ? NameOf(to) : row.Value.Text == "" ? "None" : row.Value.Text;
+            string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? Form.Spoken(row.Value.Text) : row.Value.Text;
             if (to != null && to.Title == "" && name == to.Key) name = row.To.Label + " " + name;
             if (row.Locked != null) C.Line(box, name, Look.Text, Look.Dim);
             else if (C.Button("pick " + id, box, name + "  ▼")) { C.Leave(); picked = id; PickRecord(row); }

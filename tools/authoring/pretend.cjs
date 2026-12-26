@@ -4,7 +4,8 @@
 // server and its client. All else is as it is, the last step too, which puts
 // the page together.
 //   node tools/authoring/pretend.cjs GAME COMMAND...   gives COMMAND the page of a copy of it with an
-//     edited goal, its tiles, and the list, goal and count that were edited (PlayCheck.cs)
+//     edited goal and an edited sound, its tiles, the list, the goal and how many lists there are, and the
+//     file of that sound and the first clip that it names, with where that is (PlayCheck.cs)
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
@@ -43,13 +44,14 @@ function pretend(folder, seen = []) {
 module.exports = {pretend, digest}
 
 if (require.main === module) {
-  const {openProject} = require('../../project/open.cjs')
+  const {openProject, soundsOf} = require('../../project/open.cjs')
   const {rulesOf} = require('../../project/check.cjs')
   const {copyProject, readDocument, saveProject} = require('../../project/save.cjs')
   const {playable} = require('../../project/play.cjs')
   const [game, command, ...args] = process.argv.slice(2), scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-pretend-')))
-  // As the start screen's Edit does it: a goal of the copy has to be met twice, that is
-  // saved, and the copy is opened again. A game without goals gets two lists of the engine's sample.
+  // As the start screen's Edit does it: a goal of the copy has to be met twice and a blow is
+  // quieter, that is saved, and the copy is opened again. A game without goals gets two lists
+  // of the engine's sample, and one without the sounds of a fight a blow.
   const edited = copy => {
     const lists = () => copy.documents.filter(d => d.document === 'goals').map(d => d.file)
     if (!lists().length) {
@@ -59,13 +61,23 @@ if (require.main === module) {
       write(manifest, JSON.stringify({...own, authored: [...own.authored, ...files]}))
       copy = openProject(copy.root)
     }
+    const blows = () => copy.documents.find(d => d.document === 'combat-sounds')?.file
+    if (!blows()) {
+      const manifest = path.join(copy.root, 'static-void.json'), own = JSON.parse(fs.readFileSync(manifest))
+      write(path.join(copy.root, 'data/blows.json'), JSON.stringify({format: 1, sounds: [{event: 'swing', weapon: '', clips: ['Fights/a blow, quite hard'], volume: .5, near: 1, far: 20}]}))
+      write(path.join(copy.root, 'sounds/Resources/Fights/a blow, quite hard.wav'), 'RIFF of a blow')
+      write(manifest, JSON.stringify({...own, authored: [...own.authored, 'data/blows.json']}))
+      copy = openProject(copy.root)
+    }
     // The last list that has one, so that it isn't the one that is there before anybody picks.
     const file = lists().filter(f => JSON.parse(readDocument(copy, f)).goals.some(g => g.kind === 'event' && !(g.count > 1))).at(-1)
     const was = readDocument(copy, file), list = JSON.parse(was), goal = list.goals.find(g => g.kind === 'event' && !(g.count > 1))
     goal.count = 2
-    const {problems} = saveProject(copy, [{file, was, text: JSON.stringify(list, null, 2) + '\n'}], {trust: rulesOf(copy).hash})
+    const heard = blows(), loud = readDocument(copy, heard), quiet = JSON.parse(loud), [clip] = quiet.sounds[0].clips
+    quiet.sounds[0].volume = .25
+    const {problems} = saveProject(copy, [{file, was, text: JSON.stringify(list, null, 2) + '\n'}, {file: heard, was: loud, text: JSON.stringify(quiet, null, 2) + '\n'}], {trust: rulesOf(copy).hash})
     if (problems?.length) throw Error(problems.join('\n'))
-    return {project: openProject(copy.root), args: [list.title, goal.title, String(lists().length)]}
+    return {project: openProject(copy.root), args: [list.title, goal.title, String(lists().length), path.join(copy.root, heard), clip, path.join(copy.root, soundsOf(copy).get(clip).file)]}
   }
   let server
   const end = code => { server?.close(); fs.rmSync(scratch, {recursive: true, force: true}); process.exitCode = code }
@@ -74,12 +86,12 @@ if (require.main === module) {
     const {app} = playable(project, {...pretend(scratch), out: path.join(scratch, 'app'), trust: rulesOf(project).hash})
     const web = path.join(app, 'web')
     server = http.createServer((request, response) => {
-      // And the same page of a game without goals, of one with a list that isn't there, and of one that was edited since.
+      // And the same page of a game without goals and sounds, of one with a list and two clips that aren't there, and of one that was edited since.
       const [, , other, name] = new URL(request.url, 'http://x').pathname.match(/^(\/(bare|gone|later))?(\/.*)$/), file = path.join(web, name)
       if (!fs.existsSync(file)) { response.writeHead(404); return response.end('not here') }
       if (!other || !name.endsWith('/game.json')) return response.end(fs.readFileSync(file))
-      const {goals, ...listing} = JSON.parse(fs.readFileSync(file))
-      response.end(JSON.stringify({bare: listing, gone: {...listing, goals: [...goals, 'nowhere.json']}, later: {...listing, goals, version: 'later'}}[other]))
+      const {goals, ...listing} = JSON.parse(fs.readFileSync(file)), {clips, movementSounds, combatSounds, gearSounds, useSounds, ...bare} = listing
+      response.end(JSON.stringify({bare, gone: {...listing, goals: [...goals, 'nowhere.json'], clips: [{name: 'none', file: 'sounds/none.wav'}, {name: 'Old/no sound', file: 'tiles.json'}, {name: 'never'}, {name: 'nowhere', file: ''}, ...clips]}, later: {...listing, goals, version: 'later'}}[other]))
     }).listen(0, '127.0.0.1', () => spawn(command, [...args, `http://127.0.0.1:${server.address().port}/index.html`, project.paths.tiles, ...goal], {stdio: 'inherit'}).on('exit', end))
   } catch (error) { console.error(error); end(1) }
 }

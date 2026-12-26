@@ -218,6 +218,12 @@ async function plays(win, dir, health = 3) {
   assert.equal(listing.tiles, 'tiles.json')
   assert.deepEqual(listing.goals, fs.existsSync(goals) ? ['goals-1.json'] : undefined)
   if (listing.goals) assert.equal(await (await own(win, 'project/goals-1.json')).text(), fs.readFileSync(goals, 'utf8'))
+  const steps = path.join(dir, 'data/steps.json')
+  assert.deepEqual(listing.clips, fs.existsSync(steps) ? [{name: 'Feet/a step', file: 'sounds/1.wav'}] : undefined)
+  if (listing.clips) {
+    assert.equal(await (await own(win, 'project/' + listing.movementSounds)).text(), fs.readFileSync(steps, 'utf8'))
+    assert(fs.readFileSync(path.join(dir, 'Resources/Feet/a step.wav')).equals(Buffer.from(await (await own(win, 'project/sounds/1.wav')).arrayBuffer())))
+  }
   assert.deepEqual(await (await fetch(`http://${server}/game`)).json(), {hash: createHash('sha256').update(tiles).digest('hex'), health})
   // Its own server, and nothing else: not even the editor's files.
   assert.deepEqual([`ws://${server}/v1`, win.link, 'http://127.0.0.1:1/', 'https://example.com/'].map(url => win.webContents.passes(url)), [true, false, false, false])
@@ -234,8 +240,11 @@ test('Load in the start screen: it asks before the rules run, plays the game as 
   const goals = (d, count) => fs.writeFileSync(path.join(d, 'data/goals.json'), JSON.stringify({...list, goals: [{...list.goals[0], count}]}))
   const dir = game(d => {
     goals(d)
+    fs.writeFileSync(path.join(d, 'data/steps.json'), JSON.stringify({format: 1, stride: 1, sounds: [{event: 'step', clips: ['Feet/a step'], volume: .5, near: 1, far: 9}]}))
+    fs.mkdirSync(path.join(d, 'Resources/Feet'), {recursive: true})
+    fs.writeFileSync(path.join(d, 'Resources/Feet/a step.wav'), Buffer.from([82, 73, 70, 70, 0, 255, 128, 13, 10]))
     const file = path.join(d, 'static-void.json'), manifest = JSON.parse(fs.readFileSync(file))
-    fs.writeFileSync(file, JSON.stringify({...manifest, authored: [...manifest.authored, 'data/goals.json']}))
+    fs.writeFileSync(file, JSON.stringify({...manifest, authored: [...manifest.authored, 'data/goals.json', 'data/steps.json']}))
   }), before = print(dir), e = await started([], electron({trusts: [0, 1, 1]})), win = e.windows[0], worlds = path.join(process.env.STATIC_VOID_HOME, 'worlds')
   const no = await ask(win, 'POST', '/load', {path: dir})
   assert.equal(no.status, 409)

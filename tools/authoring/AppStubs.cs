@@ -243,6 +243,7 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero => default(Vector3);
+        public static float Distance(Vector3 a, Vector3 b) => (float)Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
         public static Vector3 one => new Vector3(1, 1, 1);
         public static Vector3 up => new Vector3(0, 1, 0);
         public static Vector3 down => new Vector3(0, -1, 0);
@@ -371,6 +372,7 @@ namespace UnityEngine
     public enum CameraClearFlags { SolidColor }
     public sealed class Camera : Behaviour
     {
+        public static Camera main => GameObject.All.Where(o => o.tag == "MainCamera").Select(o => o.GetComponent<Camera>()).FirstOrDefault(c => c);
         public CameraClearFlags clearFlags;
         public Color backgroundColor;
         public float fieldOfView = 60, nearClipPlane = .3f, farClipPlane = 1000, aspect = 1;
@@ -447,6 +449,20 @@ namespace UnityEngine
     public enum FontStyle { Normal, Bold }
     public enum TextAnchor { UpperLeft, UpperCenter, UpperRight, MiddleLeft, MiddleCenter, MiddleRight }
     public sealed class Font : Object { }
+    /// A clip that was asked for is the bytes it came as.
+    public sealed class AudioClip : Object { public byte[] bytes; }
+    public enum AudioType { UNKNOWN, MPEG, OGGVORBIS, WAV }
+    public enum AudioRolloffMode { Linear }
+    public sealed class AudioListener : Behaviour { }
+    public sealed class AudioSource : Behaviour
+    {
+        public AudioClip clip;
+        public float volume, minDistance, maxDistance, spatialBlend, dopplerLevel;
+        public bool loop, playOnAwake, isPlaying;
+        public AudioRolloffMode rolloffMode;
+        public void Play() => isPlaying = true;
+        public void Stop() => isPlaying = false;
+    }
     public sealed class GUIContent { public string text = ""; }
     public sealed class GUIStyleState { public Color textColor; }
     public sealed class GUIStyle
@@ -575,14 +591,32 @@ namespace UnityEngine
 namespace UnityEngine.Rendering { public enum IndexFormat { UInt16, UInt32 } }
 namespace UnityEngine.Networking
 {
-    public sealed class DownloadHandlerBuffer { public string text = ""; }
+    public abstract class DownloadHandler { public string text => System.Text.Encoding.UTF8.GetString(bytes); internal byte[] bytes = new byte[0]; }
+    public sealed class DownloadHandlerBuffer : DownloadHandler { }
+    /// Takes what begins as a sound of that sort does, as Unity only finds out by decoding it.
+    public sealed class DownloadHandlerAudioClip : DownloadHandler
+    {
+        internal AudioType sort;
+        public static AudioClip GetContent(UnityWebRequest from)
+        {
+            var got = (DownloadHandlerAudioClip)from.downloadHandler;
+            string starts = got.sort == AudioType.WAV ? "RIFF" : got.sort == AudioType.OGGVORBIS ? "OggS" : "ID3";
+            return got.text.StartsWith(starts, StringComparison.Ordinal) ? new AudioClip { bytes = got.bytes } : null;
+        }
+    }
+    public static class UnityWebRequestMultimedia
+    {
+        public static UnityWebRequest GetAudioClip(string url, AudioType sort) => new UnityWebRequest(url, "GET") { downloadHandler = new DownloadHandlerAudioClip { sort = sort } };
+    }
     public sealed class UploadHandlerRaw { internal byte[] data; public string contentType; public UploadHandlerRaw(byte[] data) { this.data = data; } }
     /// Really asks. The answer is there a frame later.
     public sealed class UnityWebRequest : IDisposable
     {
         public enum Result { InProgress, Success, ConnectionError, ProtocolError, DataProcessingError }
         readonly HttpWebRequest ask;
-        public DownloadHandlerBuffer downloadHandler;
+        public DownloadHandler downloadHandler;
+        public string url => ask.RequestUri.ToString();
+        public bool isDone => result != Result.InProgress;
         public UploadHandlerRaw uploadHandler;
         public Result result { get; private set; }
         public long responseCode { get; private set; }
@@ -600,7 +634,7 @@ namespace UnityEngine.Networking
                 }
                 WebResponse answer;
                 try { answer = ask.GetResponse(); } catch (WebException e) when (e.Response != null) { answer = e.Response; }
-                using (answer) using (var from = new StreamReader(answer.GetResponseStream(), Encoding.UTF8)) downloadHandler.text = from.ReadToEnd();
+                using (answer) using (var from = answer.GetResponseStream()) using (var all = new MemoryStream()) { from.CopyTo(all); downloadHandler.bytes = all.ToArray(); }
                 responseCode = (long)((HttpWebResponse)answer).StatusCode;
                 result = responseCode < 400 ? Result.Success : Result.ProtocolError;
             }

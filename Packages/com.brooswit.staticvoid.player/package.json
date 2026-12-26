@@ -7,7 +7,9 @@
   "author": {"name": "brooswit-uberdoodad"},
   "dependencies": {
     "com.brooswit.staticvoid": "0.1.0-preview.1",
+    "com.unity.modules.audio": "1.0.0",
     "com.unity.modules.imgui": "1.0.0",
-    "com.unity.modules.unitywebrequest": "1.0.0"
+    "com.unity.modules.unitywebrequest": "1.0.0",
+    "com.unity.modules.unitywebrequestaudio": "1.0.0"
   }
 }

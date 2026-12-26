@@ -33,6 +33,8 @@ namespace StaticVoid.Authoring
     {
         public ResourceType Type;
         public string File, Name;
+        /// As it is now. Null once it is gone.
+        public ResourceRecord Record;
         /// "new", "gone", or which of its fields are other than they were.
         public string What;
     }
@@ -51,6 +53,8 @@ namespace StaticVoid.Authoring
         readonly List<OpenFile> files = new List<OpenFile>();
         readonly List<Generated> generated = new List<Generated>();
         readonly HashSet<string> authored = new HashSet<string>();
+        readonly Dictionary<string, string[]> assets = new Dictionary<string, string[]>();
+        readonly Dictionary<string, Dictionary<string, string>> unusable = new Dictionary<string, Dictionary<string, string>>();
         readonly string manifest;
         readonly List<Step> done = new List<Step>(), undone = new List<Step>();
         /// Raised by one with every change, undone ones as well.
@@ -64,6 +68,8 @@ namespace StaticVoid.Authoring
             Name = FieldType.Text(d, "name");
             manifest = FieldType.Text(d, "manifest");
             if (d["authored"] != null) authored.UnionWith(FieldType.Texts(d["authored"]));
+            if (d["assets"] != null) foreach (var m in d["assets"].Members) assets[m.Key] = FieldType.Texts(m.Value);
+            if (d["unusable"] != null) foreach (var m in d["unusable"].Members) unusable[m.Key] = m.Value.Members.ToDictionary(x => x.Key, x => x.Value.Text);
             var types = d["types"];
             foreach (var m in types["documents"].Members)
                 documents[FieldType.Text(m.Value, "id")] = new DocumentType { Id = FieldType.Text(m.Value, "id"), Label = FieldType.Text(m.Value, "label"), ReadOnly = FieldType.Text(m.Value, "readOnly"), Format = FieldType.Text(m.Value, "format"), Whole = FieldType.Yes(m.Value, "whole") };
@@ -85,6 +91,13 @@ namespace StaticVoid.Authoring
         }
 
         public string TextOf(string file) => files.Find(f => f.Name == file)?.Json.Text;
+        /// What data says for a file may be in other letters: Unity finds Feet/tap as feet/TAP too.
+        public static bool Alike(string one, string other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
+        /// The files of a kind that the game can load by name, by those names. Null: nobody has looked.
+        public IReadOnlyList<string> Assets(string kind) => assets.TryGetValue(kind, out var all) ? all : null;
+        /// Of what else there is of a kind, by name, why nothing should name it.
+        public IReadOnlyDictionary<string, string> Unusable(string kind) => unusable.TryGetValue(kind, out var all) ? all : None;
+        static readonly Dictionary<string, string> None = new Dictionary<string, string>();
         public ResourceType TypeOf(string id) => Types.FirstOrDefault(t => t.Id == id);
 
         // ---- records
@@ -260,11 +273,14 @@ namespace StaticVoid.Authoring
         {
             Free(r, null);
             if (r.Type.Shape == "record") throw new InvalidOperationException("The game needs these.");
-            if (WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
-            var used = UsedBy(r);
-            if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             var json = File(r).Json;
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
+            if (holder.Members.Count <= r.Type.Min) throw new InvalidOperationException("There must be at least " + Said(r.Type.Min) + " of these.");
+            // One that nothing goes by is only needed for what it is.
+            if (r.Type.Many && Untouched.Within(new FieldType { Kind = "record", Fields = r.Type.Fields }, r.Node) is string stays) throw new InvalidOperationException(stays);
+            if (!r.Type.Many && WasThere(r)) throw new InvalidOperationException("It can't be taken out: nothing here can tell what still needs it.");
+            var used = UsedBy(r);
+            if (used.Count > 0) throw new InvalidOperationException(r.Name + " is used by " + Few(used.Select(u => u.Type.Label.ToLowerInvariant() + " " + u.Name)) + ".");
             Do(r, "Delete " + r.Name, json.Remove(holder, holder.IndexOf(r.Path[r.Path.Length - 1])), null);
         }
         /// Whether the file had it when it was last saved. What only the game's
@@ -341,11 +357,19 @@ namespace StaticVoid.Authoring
         {
             var f = FieldAt(r.Type, path);
             others = f == null ? new string[0] : f.Other;
-            if (f != null && f.Kind == "ref") return TypeOf(f.To);
+            if (f != null && f.Kind == "ref")
+            {
+                var to = TypeOf(f.To);
+                if (to != null && f.By.Length > 0)
+                    others = others.Concat(f.By.SelectMany(by => Records(to).Select(o => Said(o, by))).Where(v => !string.IsNullOrEmpty(v)).Distinct().OrderBy(v => v, StringComparer.Ordinal)).Distinct().ToArray();
+                return to;
+            }
             foreach (var x in r.Type.References)
                 if (x.At.Length == path.Length && !x.At.Contains("#") && x.At.Zip(path, (a, b) => a == "*" || a == b).All(same => same)) { others = x.Other; return TypeOf(x.To); }
             return null;
         }
+        static string Said(ResourceRecord r, string field) => r.Node.Kind == JsonKind.Object ? r.Node[field]?.Text : null;
+        bool There(FieldType f, string key) => f.Other.Contains(key) || !(TypeOf(f.To) is ResourceType to) || Records(to).Any(r => r.Key == key || f.By.Any(by => Said(r, by) == key));
         /// Records that hold this one's key where a key of its kind belongs.
         public List<ResourceRecord> UsedBy(ResourceRecord r)
         {
@@ -414,15 +438,21 @@ namespace StaticVoid.Authoring
             if (r.Type.Shape == "list" && r.Type.Key != "" && !r.Type.Many && Records(r.Type).Count(o => o.File == r.File && o.Path.Take(o.Path.Length - 1).SequenceEqual(r.Path.Take(r.Path.Length - 1)) && o.Key == r.Key) > 1)
                 say(new[] { r.Type.Key }, "Another " + r.Type.Label.ToLowerInvariant() + " has this too.");
             if (r.Type.Shape == "list" && int.Parse(r.Path[r.Path.Length - 1], CultureInfo.InvariantCulture) == r.Type.Max) say(new string[0], Most(r.Type));
-            foreach (var k in KeysIn(r))
+            if (r.Type.Once.Length > 0 && r.Node.Kind == JsonKind.Object && Records(r.Type).Any(o => o.File == r.File && !o.Is(r) && o.Node.Kind == JsonKind.Object && r.Type.Once.All(k => Read(o.Node[k]) == Read(r.Node[k]))))
+                say(new[] { r.Type.Once[0] }, r.Type.OnceSays);
+            foreach (var x in r.Type.References)
+                foreach (var k in Follow(r.Node, x.At, 0, new string[0]))
             {
-                var to = TypeOf(k.to);
+                var to = TypeOf(x.To);
                 // An empty one says "any" or "none".
-                if (to != null && !string.IsNullOrEmpty(k.key) && Find(k.to, k.key) == null) say(k.path, "There is no " + to.Label.ToLowerInvariant() + " " + k.key + ".");
+                if (to != null && !x.Other.Contains(k.key) && !string.IsNullOrEmpty(k.key) && Find(x.To, k.key) == null) say(k.path, "There is no " + to.Label.ToLowerInvariant() + " " + k.key + ".");
             }
             foreach (var rule in Rules) if (rule.Type == r.Type.Id) rule.Look(this, r, say);
             return all;
         }
+        // As the game reads it: a field that isn't there is nothing, which is 0 or empty.
+        static string Read(JsonNode n) => n == null || !n.Holds && (n.Text == "" || n.Text == "false" && n.Kind == JsonKind.Bool || n.Kind == JsonKind.Null) ? ""
+            : n.TryNumber(out double v) ? v == 0 ? "" : v.ToString("R", CultureInfo.InvariantCulture) : n.Kind + " " + n.Text;
         /// Every problem in the files.
         public List<Problem> Problems() => Types.SelectMany(t => Records(t)).SelectMany(r => Problems(r)).ToList();
 
@@ -430,7 +460,7 @@ namespace StaticVoid.Authoring
         public sealed class Rule { public string Type; public Action<ProjectData, ResourceRecord, Action<string[], string>> Look; }
         public readonly List<Rule> Rules = new List<Rule>();
 
-        static void Look(JsonNode node, FieldType[] fields, string[] path, Action<string[], string> say)
+        void Look(JsonNode node, FieldType[] fields, string[] path, Action<string[], string> say)
         {
             if (node.Kind != JsonKind.Object) { say(path, "This must have fields."); return; }
             foreach (var f in fields)
@@ -442,14 +472,20 @@ namespace StaticVoid.Authoring
                 {
                     if (!Applies(f, node)) say(at, "This is only for " + Form.Spoken(f.WhenKey).ToLowerInvariant() + " " + string.Join(" or ", f.WhenValues) + ".");
                     Look(value, f, at, say);
+                    var over = f.Over == "" ? null : fields.FirstOrDefault(x => x.Key == f.Over);
+                    if (over != null && node[over.Key] != null && WrongIn(f, value) == null && WrongIn(over, node[over.Key]) == null &&
+                        value.TryNumber(out double most) && node[over.Key].TryNumber(out double least) && (float)most <= (float)least)
+                        say(at, "This must be more than \"" + over.Label + "\", which is " + Said(least) + ".");
                 }
             }
         }
-        static void Look(JsonNode value, FieldType f, string[] at, Action<string[], string> say)
+        void Look(JsonNode value, FieldType f, string[] at, Action<string[], string> say)
         {
             var what = WrongIn(f, value);
             if (what != null) { say(at, what); return; }
             if (f.Kind == "record") Look(value, f.Fields, at, say);
+            else if (f.Kind == "ref" && !There(f, value.Text)) say(at, value.Text == "" ? "This can't be empty." : "There is no " + f.To.Replace('-', ' ') + " " + (value.Kind == JsonKind.Null ? "null" : value.Text) + ".");
+            else if (f.Kind == "asset" && value.Text != "" && Assets(f.Asset)?.Any(o => Alike(o, value.Text)) == false) say(at, Unusable(f.Asset).Where(o => Alike(o.Key, value.Text)).Select(o => o.Value).FirstOrDefault() ?? "The game has no " + f.Asset + " " + value.Text + " in a folder called Resources.");
             else if (f.Kind == "list")
             {
                 if (f.Min != null && value.Members.Count < f.Min) say(at, "There must be at least " + Said(f.Min) + ".");
@@ -481,6 +517,7 @@ namespace StaticVoid.Authoring
                 case "bool": return value.Kind == JsonKind.Bool ? null : "This must be yes or no.";
                 case "list": return value.Kind == JsonKind.Array ? null : "This must be a list.";
                 case "record": return value.Kind == JsonKind.Object ? null : "This must have fields.";
+                case "ref": return value.Holds ? "This must be one name or number." : null;
                 default: return null;
             }
         }
@@ -511,20 +548,46 @@ namespace StaticVoid.Authoring
                     var before = new List<ResourceRecord>();
                     Collect(type, f.Name, was.Root, before);
                     var after = Records(type).Where(r => r.File == f.Name).ToList();
+                    if (type.Many)
+                    {
+                        // Nothing says which is which but how they are: first those that are as they
+                        // were, then those most like one that was.
+                        Func<ResourceRecord, ResourceRecord, bool>[] like =
+                        {
+                            (o, r) => was.Raw(o.Node) == f.Json.Raw(r.Node), (o, r) => o.Is(r) && o.Name == r.Name, (o, r) => o.Name == r.Name, (o, r) => o.Is(r), (o, r) => o.Key == r.Key,
+                        };
+                        foreach (var alike in like)
+                            foreach (var r in after.ToList())
+                            {
+                                var o = before.Find(x => alike(x, r));
+                                if (o == null) continue;
+                                before.Remove(o);
+                                after.Remove(r);
+                                var fields = Differ(was, o.Node, f.Json, r.Node, null);
+                                if (fields.Count > 0) all.Add(Told(type, r, fields));
+                            }
+                        all.AddRange(after.Select(r => new RecordChange { Type = type, File = f.Name, Name = r.Name, Record = r, What = "new" }));
+                        all.AddRange(before.Select(o => new RecordChange { Type = type, File = f.Name, Name = o.Name, What = "gone" }));
+                        continue;
+                    }
                     var old = Numbered(before);
                     var now = Numbered(after);
                     foreach (var r in now)
-                        if (!old.TryGetValue(r.Key, out var o)) all.Add(new RecordChange { Type = type, File = f.Name, Name = r.Value.Name, What = "new" });
+                        if (!old.TryGetValue(r.Key, out var o)) all.Add(new RecordChange { Type = type, File = f.Name, Name = r.Value.Name, Record = r.Value, What = "new" });
                         else if (was.Raw(o.Node) != f.Json.Raw(r.Value.Node))
                         {
                             var fields = Differ(was, o.Node, f.Json, r.Value.Node, type.Shape == "record" ? type.Keys : null);
-                            if (fields.Count > 0) all.Add(new RecordChange { Type = type, File = f.Name, Name = r.Value.Name, What = string.Join(", ", fields.Select(k => type.Fields?.FirstOrDefault(x => x.Key == k)?.Label ?? Form.Spoken(k))) });
+                            if (fields.Count > 0) all.Add(Told(type, r.Value, fields));
                         }
                     foreach (var o in old) if (!now.ContainsKey(o.Key)) all.Add(new RecordChange { Type = type, File = f.Name, Name = o.Value.Name, What = "gone" });
                 }
             }
             return all;
         }
+        static RecordChange Told(ResourceType type, ResourceRecord r, List<string> fields) => new RecordChange
+        {
+            Type = type, File = r.File, Name = r.Name, Record = r, What = string.Join(", ", fields.Select(k => type.Fields?.FirstOrDefault(x => x.Key == k)?.Label ?? Form.Spoken(k))),
+        };
         // By what they hang under and their key, and by which it is where several have one.
         static Dictionary<string, ResourceRecord> Numbered(List<ResourceRecord> list)
         {
