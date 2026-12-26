@@ -354,7 +354,7 @@ test('a kind that nothing can check is not saved, and its file stays as it is', 
   }), p = openProject(dir), before = print(dir)
   const no = (file, change, words, as) => { assert.throws(() => save(p, file, change, as), e => { assert.equal(e.code, 'no-validator', e.message); assert.match(e.message, words); return true }, file); assert.equal(print(dir), before) }
   // As the editor is told, by the engine's own word and not the game's.
-  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town-building', 'deposit', 'tileset', 'tileset-tile']
+  const can = ['tile', 'goal-list', 'goal', 'movement-sound', 'movement-sound-settings', 'combat-sound', 'gear-sound', 'use-sound', 'item', 'equipment-slot', 'condition', 'gathering-spot', 'trader', 'field-look', 'key-binding', 'inventory-settings', 'world-settings', 'spawn-list', 'structure', 'ridable', 'placed-ridable', 'town-unit', 'called-unit', 'study', 'town-building', 'deposit', 'town-structure', 'town-block', 'tileset', 'tileset-tile']
   assert.deepEqual(p.types.types.filter(t => t.saves).map(t => t.id).sort(), [...can].sort())
   assert.deepEqual(Object.keys(kept.validators), can)
   const tried = new Set(can)
@@ -545,7 +545,7 @@ const placed = (world, type, value) => {
 
 test('what a world is made of is saved only if the server could make it', () => {
   const file = 'data/world.json'
-  for (const {kind, good, bad, in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json'), require('./cases/folk.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
+  for (const {kind, good, bad, in: home, document, beside} of [require('./cases/world.json'), require('./cases/town.json'), require('./cases/folk.json'), require('./cases/plans.json')].flatMap(({kinds, ...rest}) => kinds.map(k => ({...rest, ...k})))) {
     const type = registry.types.find(t => t.id === kind), of = {...type, at: type.at.map(k => k === '*' ? home : k)}, covered = new Set(), one = type.shape === 'record'
     // As the file has them: its one record, each by its name, or in a row.
     const whole = records => placed(document, of, one ? Object.values(records)[0] : type.shape === 'map' ? records : Object.values(records))

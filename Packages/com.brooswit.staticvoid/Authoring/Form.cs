@@ -88,7 +88,7 @@ namespace StaticVoid.Authoring
                     var of = f.Kind == "list" && f.Of != null ? f.Of : Guess("", e.node);
                     int i = int.Parse(e.step, CultureInfo.InvariantCulture);
                     bool named = i < f.Names.Length;
-                    row.Rows.Add(Row(project, record, of, named ? f.Names[i] : "#" + (i + 1), e.node, path.Append(e.step).ToArray(), problems, !named));
+                    row.Rows.Add(Row(project, record, of, named ? f.Names[i] : "#" + (i + 1), e.node, path.Append(e.step).ToArray(), problems, !named || f.Min != f.Max));
                 }
             }
             return row;
@@ -172,7 +172,7 @@ namespace StaticVoid.Authoring
                 if (f.Of != null)
                 {
                     // The first choice that isn't there yet.
-                    if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(JsonText.Quote).FirstOrDefault();
+                    if (f.Of.Kind == "choice") return f.Of.Options.Where(o => list.Members.All(m => m.Value.Text != o)).Select(f.Of.Written).FirstOrDefault();
                     if (f.Of.Kind == "asset" && project.Assets(f.Of.Asset) is IReadOnlyList<string> some) return some.Where(o => list.Members.All(m => !ProjectData.Alike(m.Value.Text, o))).Select(JsonText.Quote).FirstOrDefault();
                     return Fresh(project, f.Of, null, of);
                 }
@@ -192,7 +192,7 @@ namespace StaticVoid.Authoring
                     double n = f.Min != null ? Math.Max(0, f.Min.Value) : f.Above != null ? f.Above.Value + 1 : 0;
                     return (f.Kind == "int" ? Math.Ceiling(n) : n).ToString(CultureInfo.InvariantCulture);
                 case "colour": return f.AsText ? "\"#808080\"" : "8421504";
-                case "choice": return f.Options.Length > 0 ? JsonText.Quote(f.Options[0]) : null;
+                case "choice": return f.Options.Length > 0 ? f.Written(f.Options[0]) : null;
                 case "asset": return f.Filled && project.Assets(f.Asset) is IReadOnlyList<string> files ? files.Take(1).Select(JsonText.Quote).FirstOrDefault() : "\"\"";
                 case "text": return "\"\"";
                 case "bool": return "true";

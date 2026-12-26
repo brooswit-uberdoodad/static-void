@@ -86,7 +86,7 @@ namespace StaticVoid.Authoring
             if (r.Type.Shape != "record")
             {
                 if (own && C.Button("delete", ref bar, "Delete", true, locked == null)) { C.Drop(); Try(() => Data.Delete(r)); }
-                if (C.Button("duplicate", ref bar, "Duplicate", true, locked == null)) { C.Leave(); ResourceRecord to = null; if (Try(() => to = Data.Duplicate(r))) Go(to); }
+                if (r.Type.KeyTo == "" && C.Button("duplicate", ref bar, "Duplicate", true, locked == null)) { C.Leave(); ResourceRecord to = null; if (Try(() => to = Data.Duplicate(r))) Go(to); }
             }
             string name = NameOf(r), type = r.Type.Label;
             bool same = name == type;
@@ -208,7 +208,7 @@ namespace StaticVoid.Authoring
         // Rows of signs are for the picture beside the form.
         static bool IsDrawn(FormRow row) => row.Field.DrawnSize != "" && row.Value.Kind == JsonKind.Array;
         // Few values out of a few: all of them, to press.
-        static bool Chips(FormRow row) => row.Value.Kind == JsonKind.Array && row.Field.Of?.Kind == "choice" && row.Value.Members.All(m => m.Value.Kind == JsonKind.String && row.Field.Of.Options.Contains(m.Value.Text));
+        static bool Chips(FormRow row) => row.Value.Kind == JsonKind.Array && row.Field.Of?.Kind == "choice" && row.Value.Members.All(m => m.Value.Kind == (row.Field.Of.AsNumber ? JsonKind.Number : JsonKind.String) && row.Field.Of.Options.Contains(m.Value.Text));
 
         /// A list or a part with fields of its own: a line for it, and its rows further in.
         float Group(FormRow row, string id, float x, float y, float w, string above)
@@ -230,7 +230,7 @@ namespace StaticVoid.Authoring
             if (!entry) C.Line(words, row.Label + (list ? " (" + n + ")" : ""), Look.Text, Look.Ink, Align.Left, true);
             else if (C.Shows(head))
             {
-                var number = words.Left(34, out words);
+                var number = words.Left(Math.Max(34, C.S.Wide(row.Label, Look.Text) + 14), out words);
                 C.Line(number, row.Label, Look.Text, row.Problem != null || row.Rows.Any(Wrong) ? Look.Bad : Look.Dim);
                 if ((Colours(row.Value).Cast<int?>().FirstOrDefault() ?? Shown(row)) is int rgb) { C.S.Fill(new Box(words.X, y + 7, 14, 14), rgb); words = new Box(words.X + 22, y, words.W - 22, 28); }
                 if (shut) C.Line(words, Short(row), Look.Small, Look.Dim);
@@ -302,7 +302,7 @@ namespace StaticVoid.Authoring
         }
         // The entries after one that is gone have other numbers now.
         void Gone(string[] path) { string list = Id(path.Take(path.Length - 1).ToArray()) + "/"; open.RemoveWhere(o => o.StartsWith(list, StringComparison.Ordinal)); picked = null; }
-        string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + r.Value.Text));
+        string Short(FormRow row) => string.Join(", ", row.Rows.Where(r => r.Value != null && r.Field.Kind != "colour" && !r.Value.Holds).Select(r => To(r) is ResourceRecord to && to.Title != "" ? to.Title : r.Label.ToLowerInvariant() + " " + (r.Field.Kind == "choice" ? r.Field.Say(r.Value.Text) : r.Value.Text)));
         // What an entry looks like where that is up to the record it names.
         int? Shown(FormRow row) => row.Rows.Where(r => r.Value != null).Select(To).Where(r => r != null).Select(r => Swatch(r, out int rgb) ? rgb : (int?)null).FirstOrDefault(c => c != null);
         ResourceRecord To(FormRow row) => row.To == null || row.Value.Holds ? null : Data.Choices(Record, row.Field, row.To).FirstOrDefault(r => ProjectData.Calls(row.Field, r) == row.Value.Text);
@@ -359,8 +359,8 @@ namespace StaticVoid.Authoring
                 case "bool": Options(row, id, box, f.Only ? new[] { "true" } : new[] { "true", "false" }, new[] { "Yes", "No" }, o => o); return 0;
                 case "choice":
                     var names = f.Options.Select(f.Say).ToArray();
-                    if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, JsonText.Quote); return 0; }
-                    if (C.Button("choose " + id, box, f.Say(v.Text) + "  ▼")) { C.Leave(); if (row.Path.Length == 1 && Record.Type.OnceUnsaid != "" && f.Key == Record.Type.Once[0]) PickFree(row); else PickFrom(row.Label, f.Options.ToList(), f.Say, o => "", o => null, t => f.Options.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, JsonText.Quote(o))); }
+                    if (f.Options.Length <= 5 && names.Sum(n => C.S.Wide(n, Look.Text) + 22) <= box.W) { Options(row, id, box, f.Options, names, f.Written); return 0; }
+                    if (C.Button("choose " + id, box, f.Say(v.Text) + "  ▼")) { C.Leave(); if (row.Path.Length == 1 && Record.Type.OnceUnsaid != "" && f.Key == Record.Type.Once[0]) PickFree(row); else PickFrom(row.Label, f.Options.ToList(), f.Say, o => "", o => null, t => f.Options.Where(o => f.Say(o).IndexOf(t.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList(), o => o == v.Text, o => Change(row.Path, f.Written(o))); }
                     return 0;
                 case "asset":
                     if (Data.Assets(f.Asset) == null) goto default;
@@ -431,7 +431,7 @@ namespace StaticVoid.Authoring
                 {
                     C.Leave();
                     picked = id;
-                    if (i < 0) Try(() => Data.AddTo(Record, row.Path, JsonText.Quote(o))); else Try(() => Data.Remove(Record, row.Path.Append(i.ToString(CultureInfo.InvariantCulture)).ToArray()));
+                    if (i < 0) Try(() => Data.AddTo(Record, row.Path, row.Field.Of.Written(o))); else Try(() => Data.Remove(Record, row.Path.Append(i.ToString(CultureInfo.InvariantCulture)).ToArray()));
                 }
                 x += w + 4;
             }
@@ -440,7 +440,8 @@ namespace StaticVoid.Authoring
         static string Empty(FormRow row) => row.Field.None == "" ? "None" : row.Field.None;
         void Reference(FormRow row, string id, Box box)
         {
-            var to = To(row);
+            // What several of them have in common is no one of them to go to.
+            var to = row.Field.What != "" ? null : To(row);
             var go = to == null ? new Box(box.Right, box.Y, 0, box.H) : box.Cut(44, out box);
             if (to != null) box = new Box(box.X, box.Y, box.W - 4, box.H);
             string name = to != null ? NameOf(to) : row.Value.Text == "" ? Empty(row) : row.Others.Contains(row.Value.Text) ? row.Field.Say(row.Value.Text) : row.Value.Text;

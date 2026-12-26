@@ -111,6 +111,7 @@ static class EditorCheck
             Studies(link, game);
             Units(link, game);
             Folk(link, game);
+            Plans(link, game);
             Elsewhere(link, game);
             Together(link, game);
             Meanwhile(link, game, tile);
@@ -400,6 +401,9 @@ static class EditorCheck
     }
 
     /// A goal for playtesters, where a game has any: written anew, saved, and there again.
+    /** Picks a kind of data, wherever in their list it is. */
+    static void Kind(Page p, string name) { p.Press(p.Reach(name, new Box(100, 500, 1, 1))); }
+
     static void Goals(Link link, string game)
     {
         var e = new EditorScreen(link);
@@ -407,10 +411,10 @@ static class EditorCheck
         var r = e.Data.Records(e.Data.TypeOf("goal")).FirstOrDefault(x => e.Data.Locked(x) == null && x.Node["prompt"]?.Text.Length > 60);
         if (r == null) return;
         string was = Now(link, r.File), title = r.Node["title"].Text;
-        p.Press("Goal list"); p.Press(p.Row(0));
+        Kind(p, "Goal list"); p.Press(p.Row(0));
         That(p.Sees("Milestone") && p.Sees("Version") && !p.Sees("Delete") && !p.Sees("Duplicate"), "a list of goals: " + p.All());
         Picture(p, game, "9-goals");
-        p.Press("Playtest goal");
+        Kind(p, "Playtest goal");
         Find(e, p, r);
         That(p.Sees("How it is met") && p.Sees("What to do") && !p.Sees("Delete"), "a goal's form: " + p.All());
         That(p.Sees(r.Node["prompt"].Text), "what is too long for its field is shown whole: " + p.All());
@@ -434,7 +438,7 @@ static class EditorCheck
         File.WriteAllText(file, broken);
         e = new EditorScreen(link);
         p = Window(e, link);
-        p.Press("Goal list"); p.Press("Playtest goal");
+        Kind(p, "Goal list"); Kind(p, "Playtest goal");
         Find(e, p, e.Data.Find("goal", r.Key, r.File));
         p.Press(p.Beside("Title")[0]);
         p.Type(title);
@@ -472,7 +476,7 @@ static class EditorCheck
             p = Window(e, link);
         }
         var kind = e.Data.TypeOf("combat-sound");
-        p.Press("Combat sound"); p.Press(p.Row(0));
+        Kind(p, "Combat sound"); p.Press(p.Row(0));
         string file = e.Record.File, was = Now(link, file), happens = e.Record.Key;
         int n = e.Data.Records(kind).Count;
         That(p.Sees("Weapon") && p.Sees("Clips (*") && p.Sees("Full volume within") && p.Sees("Duplicate") && p.Sees("Delete"), "a sound's form: " + p.All());
@@ -531,7 +535,7 @@ static class EditorCheck
         // There again, and it can go, though it was saved.
         e = new EditorScreen(link);
         p = Window(e, link);
-        p.Press("Combat sound"); p.Press(p.Row(1));
+        Kind(p, "Combat sound"); p.Press(p.Row(1));
         That(Of(e, "weapon") == weapon && Of(e, "clips", "0") == other && e.Data.Problems().Count == 0, "it is there again");
         Picture(p, game, "9-sound-new");
         p.Press("Delete");
@@ -658,7 +662,7 @@ static class EditorCheck
         string was = Now(link, file);
         var e = new EditorScreen(link);
         var p = Window(e, link);
-        p.Press("Default key");
+        Kind(p, "Default key");
         foreach (var one in some ? new[] { "Quick slot 1", "Inventory" } : new string[0]) { p.Press(one); Wait(p); p.Press("Delete"); Wait(p); }
         That(e.Record == null && p.Sees("There are none yet.") && p.Sees("Nothing here yet"), "none: " + p.All());
         Picture(p, game, "10-none-yet");
@@ -699,7 +703,7 @@ static class EditorCheck
         // Opened again, it is there, and it can go though it was there.
         e = new EditorScreen(link);
         p = Window(e, link);
-        p.Press("Default key"); p.Press("Inventory", 0); Wait(p);
+        Kind(p, "Default key"); p.Press("Inventory", 0); Wait(p);
         That(Of(e, "key") == "Tab", "as it was saved: " + p.All());
         p.Press("Delete"); Wait(p);
         That(e.Data.Records(e.Data.TypeOf("key-binding")).Count == 0 && p.Sees("There are none yet."), "none again: " + p.All());
@@ -773,7 +777,7 @@ static class EditorCheck
         p = Window(e, link);
         That(e.Data.Find("ridable", "pony") != null && all("ridable").Count == had + 1, "it is there when it is opened again");
         // Where one stands, picked from those that there are.
-        p.Press("Placed mount");
+        Kind(p, "Placed mount");
         p.Press("New placed mount", all("placed-ridable").Count == 0 ? 1 : 0); Wait(p);
         That(e.Record.Type.Id == "placed-ridable", "one that stands somewhere: " + p.All());
         Picture(p, game, "11-placed");
@@ -831,6 +835,62 @@ static class EditorCheck
         e.Go(e.Data.Records(e.Data.TypeOf("deposit")).First(r => r.Node["again"] != null)); Wait(p);
         That(p.Sees("Looks like") && p.Sees("Grows back after"), "something to dig: " + p.All());
         Picture(p, game, "15-deposit");
+    }
+    /// What a town's buildings are built from: a plan by its floors, and the price of a block.
+    static void Plans(Link link, string game)
+    {
+        var e = new EditorScreen(link);
+        var p = Window(e, link);
+        var plan = e.Data.Records(e.Data.TypeOf("town-structure")).FirstOrDefault(r => e.Data.Locked(r) == null && r.Node["levels"].Members.Count > 1);
+        if (plan == null) return;
+        string file = plan.File, was = Now(link, file);
+        Action save = () =>
+        {
+            p.Hit(EditorKey.Save); Wait(p);
+            if (p.Sees("Run this game's rules?")) { p.Press("Trust them and save"); Wait(p); }
+        };
+        Func<int> changed = () => { string[] a = was.Split('\n'), b = Now(link, file).Split('\n'); return a.Length != b.Length ? -1 : Enumerable.Range(0, a.Length).Count(i => a[i] != b[i]); };
+        e.Go(plan); Wait(p);
+        That(p.Sees("Tileset") && p.Sees("Width") && p.Sees("Ground floor") && p.Sees("Floor 2"), "a plan: " + p.All());
+        Picture(p, game, "16-plan");
+
+        // Groups are picked by name, each of them once.
+        p.Press("Ground floor"); Wait(p);
+        p.Reach("Walls", p.Find("Tileset"));
+        string group = plan.Node["levels"].Members[0].Value["groups"].Members[0].Value.Text;
+        p.Press(group + "*"); Wait(p);
+        int of = e.Data.Records(e.Data.TypeOf("town-tile")).Count(r => r.Node["group"]?.Text == group);
+        That(of < 2 || p.Sees(of + " town tiles"), "which tiles it is: " + p.All());
+        Picture(p, game, "16-groups");
+        p.Hit(EditorKey.Escape); Wait(p);
+
+        // A door that nothing fits is found by laying the plan out, before anything is saved.
+        e.Data.Set(e.Record, new[] { "openings", "0", "socket" }, "\"moat\""); Wait(p);
+        That(e.Data.Problems(e.Record).Count == 0, "which only the rules can tell");
+        save();
+        That(p.Sees("*Town structure " + plan.Key + "*can't be laid out*") && changed() == 0, "so nothing is saved: " + p.All());
+        Picture(p, game, "16-no-layout");
+        while (e.Data.CanUndo != null) e.Data.Undo();
+        Wait(p);
+
+        // The price of a block, beside the block.
+        var block = e.Data.Records(e.Data.TypeOf("town-block")).First();
+        e.Go(block); Wait(p);
+        That(p.Sees("What it is for") && p.Sees("Tile: *") && p.Sees("Hits it takes") && !p.Sees("Duplicate"), "a price and what it is for: " + p.All());
+        Picture(p, game, "16-block");
+        e.Data.Set(e.Record, new[] { "hits" }, (int.Parse(Of(e, "hits") ?? "1") + 1).ToString()); Wait(p);
+        save();
+        That(p.Sees("Saved *") && changed() == 1, "one line of the file: " + p.All());
+        File.WriteAllText(link.Root + "/" + file, was);
+        e = new EditorScreen(link);
+        p = Window(e, link);
+        e.Go(e.Data.Records(e.Data.TypeOf("town-block")).First()); Wait(p);
+        p.Press("New building block"); Wait(p);
+        Picture(p, game, "16-new-block");
+        int had = e.Data.Records(e.Data.TypeOf("town-block")).Count;
+        p.Hit(EditorKey.Enter); Wait(p);
+        That(e.Record.Type.Id == "town-block" && e.Data.Records(e.Data.TypeOf("town-block")).Count == had + 1 && p.Sees("What it is for"), "one more, for a tile that had none: " + p.All());
+        Picture(p, game, "16-made-block");
     }
     static void Units(Link link, string game)
     {

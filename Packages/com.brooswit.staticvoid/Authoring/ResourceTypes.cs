@@ -18,6 +18,8 @@ namespace StaticVoid.Authoring
         public string Fixed = "";
         /// The field by which a reference calls a record, where that isn't its key.
         public string As = "";
+        /// What to call that then, where it isn't a record of its own: several tiles make up a group.
+        public string What = "";
         /// Other fields of the same record that it can't be there with.
         public string[] Not = { };
         /// A yes that is taken out for a no.
@@ -46,6 +48,10 @@ namespace StaticVoid.Authoring
         public string Say(string option) => Said.TryGetValue(option, out var name) ? name : Form.Spoken(option);
         /// A colour that the data has as "#a0c040", and not as a number.
         public bool AsText;
+        /// A choice that the data has as a number, and not as text.
+        public bool AsNumber;
+        /// One of the Options as the data has it.
+        public string Written(string option) => AsNumber ? option : JsonText.Quote(option);
         /// Beside the keys of its kind, what else a reference may say.
         public string[] Other = { };
         /// Other kinds of record, beside To, that a reference may be to.
@@ -74,7 +80,7 @@ namespace StaticVoid.Authoring
             var f = new FieldType
             {
                 Key = Text(n, "key"), Kind = Text(n, "kind"), Label = Text(n, "label"), Help = Text(n, "help"), To = Text(n, "to"),
-                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text",
+                View = Text(n, "view"), Asset = Text(n, "asset"), Over = Text(n, "over"), None = Text(n, "none"), Pattern = Text(n, "pattern"), Says = Text(n, "says"), Fixed = Text(n, "fixed"), As = Text(n, "as"), What = Text(n, "what"), Only = Yes(n, "only"), Not = Texts(n["not"]), Step = Number(n, "step"), Required = Yes(n, "required"), Long = Yes(n, "long"), Filled = Yes(n, "filled"), AsText = Text(n, "written") == "text", AsNumber = Text(n, "written") == "number",
                 Min = Number(n, "min"), Max = Number(n, "max"), Above = Number(n, "above"), Options = Texts(n["options"]), Other = Texts(n["other"]), Or = Texts(n["or"]), By = Texts(n["by"]),
                 Of = n["of"] == null ? null : Read(n["of"]), Keys = n["keys"] == null ? null : Read(n["keys"]), Fields = All(n["fields"]),
             };
@@ -117,6 +123,8 @@ namespace StaticVoid.Authoring
     {
         /// Note: what to know of a record of KeyTo that has one of these.
         public string Id, Label, Document, Shape, Key, Title, View, KeyTo, Note;
+        /// What a record of KeyTo needs for one of these to go by it, or "".
+        public string KeyHas;
         public string[] At, Keys;
         /// How many there can be in one place, and have to be, where that has an end.
         public double? Max, Min;
@@ -172,7 +180,7 @@ namespace StaticVoid.Authoring
         static ResourceType Each(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), With = FieldType.Text(n, "with"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), KeyHas = FieldType.Text(n, "keyHas"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), With = FieldType.Text(n, "with"), Spare = FieldType.Yes(n, "spare"), Saves = FieldType.Yes(n, "saves"), Max = FieldType.Number(n, "max"), Min = FieldType.Number(n, "min"),
             Once = FieldType.Texts(n["once"]?["fields"]), OnceSays = n["once"] == null ? "" : FieldType.Text(n["once"], "says"), OnceUnsaid = n["once"] == null ? "" : FieldType.Text(n["once"], "unsaid"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]), Name = Called(n["name"]),
             References = n["refs"] == null ? new Reference[0]

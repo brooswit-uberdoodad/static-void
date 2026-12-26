@@ -14,12 +14,11 @@ const MANIFEST = 'static-void.json', PIN = 'static-void-package.lock.json'
 const roles = ['tiles', 'rules', 'world']
 const skipped = new Set(['node_modules', 'library', 'temp', 'obj', 'logs', 'usersettings', 'build', 'builds'])
 const largest = 32 << 20
-/** Fields as they are to be read: a name in place of a record's fields, or of what a list is of, is one of the parts that several kinds share. */
-const whole = f => {
-  const part = (it, make) => typeof it !== 'string' ? it && make(it) : described.parts[it] ? make(described.parts[it]) : fail('bad-types', `There is no part called ${it}.`)
-  return {...f, ...f.fields && {fields: part(f.fields, l => l.map(whole))}, ...f.of && {of: part(f.of, whole)}}
-}
-const wholeTypes = types => types.map(t => t.fields ? {...t, fields: t.fields.map(whole)} : t)
+/** Fields as they are to be read: a name in place of a record's fields, among them, or of what a list is of, is one of the parts that several kinds share. */
+const part = it => typeof it !== 'string' ? it : described.parts[it] ?? fail('bad-types', `There is no part called ${it}.`)
+const wholeFields = list => part(list).flatMap(part).map(whole)
+const whole = f => ({...f, ...f.fields && {fields: wholeFields(f.fields)}, ...f.of && {of: whole(part(f.of))}})
+const wholeTypes = types => types.map(t => t.fields ? {...t, fields: wholeFields(t.fields)} : t)
 const registry = {documents: described.documents, types: wholeTypes(described.types)}
 // What Unity takes as a sound, and what of that a game can be played with here: Unity
 // only has the others in a build that was made with them.

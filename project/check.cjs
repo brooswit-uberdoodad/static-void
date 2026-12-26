@@ -1,8 +1,8 @@
 'use strict'
 // Whether the engine takes a game as it stands: its data and rules are put
 // through what the world server itself does with them as it starts, by the same
-// code, with no server or build. The error is the server's own, but for one thing
-// that the server says nothing of (fitting).
+// code, with no server or build. The error is the server's own, but for two things
+// that the server says nothing of (fitting, buildable).
 //
 // THIS RUNS THE GAME'S RULES. They are a program, and as they load they can do
 // whatever whoever runs the check can: read and write files, use the network.
@@ -90,6 +90,40 @@ function fitting(out) {
   }
 }
 
+/** Plans of buildings that nobody could ever put up. The server lays one out
+ * only once a town wants it, and one that can't be laid out, or that would fall
+ * in as it is built, just never comes. Here each is laid out as the server does
+ * it (seekingRaise in towns.ts), with a few seeds: one that works will do. */
+function buildable(out, seeds = 4, most = 60_000) {
+  const js = name => require(path.join(out, 'check', name + '.js'))
+  const {towns: def, shapeOf} = js('survey')
+  if (!def) return
+  const {seekingBlueprint} = js('mason'), {supportsBlueprint, cellarFloorCaps, weighty} = js('towns')
+  const began = Date.now()
+  for (const [name, whole] of Object.entries(def.structures)) for (const plan of whole.basement ? [{...whole, basement: undefined}, whole] : [whole]) {
+    const falls = b => weighty(def) ? def.towns.findIndex((_, town) => !supportsBlueprint(def, town, cellarFloorCaps(def, plan, b), shapeOf)) : -1
+    const what = `Town structure ${name}${plan.basement ? ', with its cellar,' : ''}`
+    let stands = false, weak
+    for (let seed = 1; seed <= seeds && !stands; seed++) {
+      // It gives its work bit by bit, so an enormous plan is given up on in time to say so.
+      const work = seekingBlueprint(def.tilesets[plan.tileset], plan, seed, shapeOf, 64, b => {
+        const town = falls(b)
+        if (town >= 0) weak = def.towns[town]
+        return town < 0
+      })
+      let step
+      do {
+        step = work.next()
+        if (Date.now() - began > most) throw Error(`${what} is too large to lay out: it takes longer than a minute.`)
+      } while (!step.done)
+      stands = !!step.value
+    }
+    if (stands) continue
+    if (weak) throw Error(`${what} would fall in as ${weak.label ?? weak.name} builds it: some of its blocks have nothing near enough under them that is strong enough.`)
+    throw Error(`${what} can't be laid out: no way was found to fit its doors, stairs and rooms together. It may need more tiles, fewer rooms, or other groups, sockets or stairs.`)
+  }
+}
+
 module.exports = {check, prepare, rulesOf}
 
 if (require.main === module) {
@@ -98,6 +132,7 @@ if (require.main === module) {
     try {
       require(path.join(server, 'test-module.cjs'))(out)
       fitting(out)
+      buildable(out)
       answer({ok: true})
     } catch (error) { answer({ok: false, problem: error.message}) }
   } else if (process.argv.length < 3 || process.argv.length > 4 || (process.argv[3] ?? '--trust-rules') !== '--trust-rules') {
