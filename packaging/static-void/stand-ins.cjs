@@ -12,7 +12,10 @@ const path = require('node:path')
 /** Runs in the player's page, with nothing of what is here. */
 async function play() {
   window.played = {}
-  const say = more => { Object.assign(window.played, more); document.body.innerText = 'In place of the player:\n' + JSON.stringify(window.played, null, 2) }
+  // Over the page, which stays: its canvas is measured.
+  const over = document.body.appendChild(document.createElement('pre'))
+  over.style.cssText = 'position: fixed; left: 20px; top: 20px; margin: 0; color: #fff'
+  const say = more => { Object.assign(window.played, more); over.textContent = 'In place of the player:\n' + JSON.stringify(window.played, null, 2) }
   try {
     await window.StaticVoidNetworkReady
     const asked = new URLSearchParams(location.search), me = 'stand-in', bridge = window.StaticVoidSpacetimeBridge
