@@ -1,0 +1,92 @@
+{
+  "about": "As in world.json, in a world with two structures that a camp can stand on, and two that it can't. rules is what the game's rules have beside the least there can be: a swing that hits, and an item to swing, without which nobody can fight.",
+  "beside": {"tiles": {"format": 2, "definitions": [{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}, {"id": 5}]}, "items": {"items": [{"id": "ram", "name": "Ram"}], "equipmentSlots": []}},
+  "rules": "export function sweepHit(): number { return 1; }\nObject.assign(items.ram, {equipment: 'ram'});\n",
+  "document": {"format": 1, "seeds": [7, 11], "terrain": {"amplitude": 2, "scale": 30}, "spawn": {"clear": 3}, "structures": [{"id": 1, "name": "hollow", "root": true, "radius": 4, "landmark": {"min": 12, "max": 16}}, {"id": 2, "name": "mire", "root": true, "radius": 2, "landmark": {"min": 24, "max": 30}}, {"id": 3, "name": "shed", "radius": 1, "object": 1}, {"id": 4, "name": "mill", "root": true, "radius": 1, "oneIn": 3, "object": 1}]},
+  "kinds": [
+    {"kind": "camp", "good": {
+      "dell": {"name": "dell", "structure": "hollow", "enemies": ["fen"], "muster": [{"x": 0, "z": 1}, {"x": -4, "z": 4}], "wave": [{"creature": "grunt", "count": 3, "equipment": "ram", "gear": [{"kit0.mainHand": "ram"}], "health": 4, "pace": 0.8, "rest": 1.5, "skills": {"sprint": 2, "wallrun": 4}, "scavenge": 6}, {"creature": "runner", "count": 1, "equipment": "ram", "wallrun": 3}], "every": 90.5, "first": 0, "cap": 8},
+      "fen": {"name": "fen", "structure": "mire", "muster": [{"x": 0, "z": 0}], "wave": [{"creature": "sentry", "count": 3, "equipment": "ram"}], "every": 60, "cap": 1}
+    }, "bad": [
+      {"camp": "dell", "field": "name", "says": "This is needed."},
+      {"camp": "dell", "field": "name", "value": "Dell", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"camp": "dell", "field": "name", "value": "fen", "says": "Another camp has this too."},
+      {"camp": "dell", "field": "structure", "says": "This is needed."},
+      {"camp": "dell", "field": "structure", "value": "gorge", "says": "There is no structure gorge."},
+      {"camp": "dell", "field": "structure", "value": "shed", "says": "This must be a structure that stands by itself, once, near where players start."},
+      {"camp": "dell", "field": "structure", "value": "mill", "says": "This must be a structure that stands by itself, once, near where players start."},
+      {"camp": "dell", "field": "structure", "value": "mire", "says": "Another camp stands on the same structure."},
+      {"camp": "dell", "field": "enemies", "value": ["moor"], "at": "enemies/0", "says": "There is no camp moor."},
+      {"camp": "dell", "field": "enemies", "value": ["dell"], "at": "enemies/0", "says": "This can't be the camp itself."},
+      {"camp": "dell", "field": "enemies", "value": "fen", "says": "This must be a list."},
+      {"camp": "dell", "field": "muster", "says": "This is needed."},
+      {"camp": "dell", "field": "muster", "value": [], "says": "There must be at least 1."},
+      {"camp": "dell", "field": "muster", "value": [{"x": 1}], "at": "muster/0/z", "says": "This is needed."},
+      {"camp": "dell", "field": "muster", "value": [{"x": 1.5, "z": 0}], "at": "muster/0/x", "says": "This must be a whole number."},
+      {"camp": "dell", "field": "muster", "value": [{"x": 14, "z": 0}], "at": "muster/0/x", "says": "This must be 13 or less."},
+      {"camp": "dell", "field": "muster", "value": [{"x": 5, "z": 0}], "server": "has a muster cell outside its structure"},
+      {"camp": "dell", "field": "wave", "says": "This is needed."},
+      {"camp": "dell", "field": "wave", "value": [], "says": "There must be at least 1."},
+      {"camp": "dell", "field": "wave", "value": [{"count": 3, "equipment": "ram"}], "at": "wave/0/creature", "says": "This is needed."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "equipment": "ram"}], "at": "wave/0/count", "says": "This is needed."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3}], "at": "wave/0/equipment", "says": "This is needed."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "a b", "count": 3, "equipment": "ram"}], "at": "wave/0/creature", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 0, "equipment": "ram"}], "at": "wave/0/count", "says": "This must be 1 or more."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 33, "equipment": "ram"}], "at": "wave/0/count", "says": "This must be 32 or less."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "rum"}], "at": "wave/0/equipment", "says": "There is no item rum."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "gear": []}], "at": "wave/0/gear", "says": "There must be at least 1."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "gear": [{"kit0.mainHand": "rum"}]}], "at": "wave/0/gear/0/kit0.mainHand", "says": "There is no item rum."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "gear": [{"pack:0": "ram"}]}], "server": "has gear with nothing to fight with"},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "health": 0}], "at": "wave/0/health", "says": "This must be 1 or more."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "pace": 1.1}], "at": "wave/0/pace", "says": "This must be 1 or less."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "rest": 61}], "at": "wave/0/rest", "says": "This must be 60 or less."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "skills": {"sprint": 11}}], "at": "wave/0/skills/sprint", "says": "This must be 10 or less."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "skills": {"wallrun": 1}, "wallrun": 1}], "server": "has its wallrun twice"},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "scavenge": 17}], "at": "wave/0/scavenge", "says": "This must be 16 or less."},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 3, "equipment": "ram", "wallrun": 9}, {"creature": "grunt", "count": 1, "equipment": "ram"}], "server": "must have the same skills"},
+      {"camp": "dell", "field": "every", "says": "This is needed."},
+      {"camp": "dell", "field": "every", "value": 0.5, "says": "This must be 1 or more."},
+      {"camp": "dell", "field": "every", "value": 3601, "says": "This must be 3600 or less."},
+      {"camp": "dell", "field": "first", "value": -1, "says": "This must be 0 or more."},
+      {"camp": "dell", "field": "first", "value": 3601, "says": "This must be 3600 or less."},
+      {"camp": "dell", "field": "cap", "says": "This is needed."},
+      {"camp": "dell", "field": "cap", "value": 0, "says": "This must be 1 or more."},
+      {"camp": "dell", "field": "cap", "value": 33, "says": "This must be 32 or less."},
+      {"camp": "dell", "field": "cap", "value": 1.5, "says": "This must be a whole number."}
+    ], "fine": [
+      {"camp": "dell", "field": "enemies"},
+      {"camp": "dell", "field": "first"},
+      {"camp": "dell", "field": "enemies", "value": []},
+      {"camp": "dell", "field": "first", "value": 0.5},
+      {"camp": "dell", "field": "wave", "value": [{"creature": "grunt", "count": 32, "equipment": "ram"}]}
+    ]},
+    {"kind": "calling", "good": {
+      "grey wolf": {"kind": "grey wolf", "creature": "grey_wolf", "equipment": "ram", "health": 4, "pace": 0.9, "rest": 0.5, "skills": {"wallrun": 2, "kick": 1}},
+      "stump": {"kind": "stump", "creature": "stump", "equipment": "ram", "stays": true}
+    }, "bad": [
+      {"calling": "grey wolf", "field": "kind", "says": "This is needed."},
+      {"calling": "grey wolf", "field": "kind", "value": "Wolf", "says": "This must be small letters, digits, spaces, - and _, not begin with a space or a sign, and 32 of them at most."},
+      {"calling": "grey wolf", "field": "kind", "value": " wolf", "says": "This must be small letters, digits, spaces, - and _, not begin with a space or a sign, and 32 of them at most."},
+      {"calling": "grey wolf", "field": "kind", "value": "stump", "says": "Another called creature has this too."},
+      {"calling": "grey wolf", "field": "creature", "says": "This is needed."},
+      {"calling": "grey wolf", "field": "creature", "value": "grey wolf", "says": "This must be small letters, digits, - and _, and 32 of them at most."},
+      {"calling": "grey wolf", "field": "equipment", "says": "This is needed."},
+      {"calling": "grey wolf", "field": "equipment", "value": "rum", "says": "There is no item rum."},
+      {"calling": "grey wolf", "field": "equipment", "value": "", "says": "This can't be empty."},
+      {"calling": "grey wolf", "field": "health", "value": 0, "says": "This must be 1 or more."},
+      {"calling": "grey wolf", "field": "pace", "value": 0, "says": "This must be 0.1 or more."},
+      {"calling": "grey wolf", "field": "rest", "value": -1, "says": "This must be 0 or more."},
+      {"calling": "grey wolf", "field": "skills", "value": {"kick": 1.5}, "at": "skills/kick", "says": "This must be a whole number."},
+      {"calling": "grey wolf", "field": "wallrun", "value": 61, "says": "This must be 60 or less."},
+      {"calling": "grey wolf", "field": "wallrun", "value": 1, "server": "has its wallrun twice"},
+      {"calling": "grey wolf", "field": "stays", "value": "yes", "says": "This must be yes or no."}
+    ], "fine": [
+      {"calling": "grey wolf", "field": "health"},
+      {"calling": "grey wolf", "field": "pace"},
+      {"calling": "grey wolf", "field": "rest"},
+      {"calling": "grey wolf", "field": "skills"},
+      {"calling": "stump", "field": "stays", "value": false},
+      {"calling": "stump", "field": "wallrun", "value": 3}
+    ]}
+  ]
+}

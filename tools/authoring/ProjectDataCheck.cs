@@ -248,7 +248,7 @@ static class ProjectDataCheck
     {
         var told = Open(root, description);
         foreach (var type in told.Types) if (!type.Saves) foreach (var r in told.Records(type)) That(told.Locked(r) != null, type.Label + " can be changed, and not saved");
-        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town", "town-unit", "called-unit", "study", "town-rules", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
+        That(told.Types.Where(t => t.Saves).Select(t => t.Id).SequenceEqual(new[] { "tile", "world-settings", "tileset", "tileset-tile", "spawn-list", "structure", "camp", "calling", "ridable", "placed-ridable", "town-tileset", "town-wall-pattern", "town-tile", "town-link", "town-structure", "town-block", "town-building", "deposit", "town", "town-unit", "called-unit", "study", "town-rules", "item", "equipment-slot", "condition", "gathering-spot", "trader", "field-look", "key-binding", "inventory-settings", "movement-sound", "movement-sound-settings", "combat-sound", "gear-sound", "use-sound", "goal-list", "goal" }), "what can be saved");
         // The rest is as if all of it could be: every kind will.
         var p = Open(root, description.Replace("\"saves\":false", "\"saves\":true"));
         var problems = p.Problems();
