@@ -632,9 +632,22 @@ test('the host where games can be played: loads what is a game, and lists it', a
     assert.deepEqual((await ask(h, 'POST', '/load', {path: `"${dir}"`})).body, {})
     assert.deepEqual(played, [dir, dir])
     const now = (await ask(h, 'GET', '/recents')).body
-    assert.deepEqual([now.recents.map(g => [g.path, g.copy]), 'started' in now], [[[dir, false]], false])
+    assert.deepEqual([now.recents.map(g => [g.path, g.copy]), 'started' in now, now.at], [[[dir, false]], false, dir], 'whoever comes back finds it in place')
     assert.deepEqual(print(dir), before, 'its folder is as it was')
     assert.deepEqual((await ask(h, 'GET', '/game')).body, {none: true}, 'and it isn\'t open to edit')
+    // As the menu of the app has it: the game that was opened last, or why there is none.
+    await assert.rejects(h.load(), /Pick a game first/)
+    assert.match((await ask(h, 'GET', '/recents')).body.started, /Pick a game first/)
+    const other = copy()
+    all.open(other)
+    await h.load()
+    assert.deepEqual([played.at(-1), (await ask(h, 'GET', '/recents')).body.at, all.now()], [other, undefined, other])
+    // Another one that isn't open is what counts from then on, and leave has it ask again.
+    await h.load(dir)
+    assert.deepEqual([all.now(), (await ask(h, 'GET', '/recents')).body.at], [undefined, dir])
+    h.leave()
+    const left = (await ask(h, 'GET', '/recents')).body
+    assert.deepEqual(['at' in left, 'started' in left], [false, false])
   } finally { await h.close() }
 })
 
