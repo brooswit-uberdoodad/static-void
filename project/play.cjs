@@ -11,15 +11,12 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const {spawnSync} = require('node:child_process')
-const {createHash} = require('node:crypto')
 const {openProject, ProjectError} = require('./open.cjs')
-const {check, rulesOf} = require('./check.cjs')
-const {readDocument} = require('./save.cjs')
+const {rulesOf} = require('./check.cjs')
+const {snapshot} = require('./snapshot.cjs')
 
 const engine = path.join(__dirname, '..'), electron = 'electron@45.8.2'
 const fail = (code, message) => { throw new ProjectError(code, message) }
-// What the player installs besides the tiles (GamePlayer.cs), where a game has one file of it.
-const besides = ['characters', 'items']
 
 function run(command, args, env) {
   const {status, error} = spawnSync(command, args, {env: {...process.env, ...env}, stdio: ['ignore', 2, 2]})
@@ -30,7 +27,6 @@ function run(command, args, env) {
  * check. player: what tools/build-player.sh made. {hash, left}: the hash is the one
  * that server and player compare their tiles by, left says what isn't in it. */
 function playable(project, {player, out, trust, spacetime = process.env.SPACETIMEDB_283, step = run}) {
-  if (project.problems.length) fail('problems', `${project.problems[0].file}: ${project.problems[0].problem}`)
   if (!fs.existsSync(path.join(player, 'index.html'))) fail('no-player', `There is no player in ${player}. tools/build-player.sh makes one, once for all games.`)
   if (!spacetime) fail('no-server', 'Set SPACETIMEDB_283 to the folder with SpacetimeDB 2.8.3.')
   const target = path.resolve(out)
@@ -41,33 +37,15 @@ function playable(project, {player, out, trust, spacetime = process.env.SPACETIM
   // Everything goes by the files as they are now, whatever happens to them while it builds.
   const work = fs.mkdtempSync(path.join(parent, '.static-void-play-'))
   try {
-    const taken = name => path.join(work, name), data = {}, left = []
-    const take = (name, file) => {
-      const text = readDocument(project, file)
-      // The page would leave it out, and have other tiles than the server.
-      if (text.startsWith('\uFEFF')) fail('not-text', `${file} starts with a byte order mark.`)
-      fs.writeFileSync(taken(name + '.json'), text)
-    }
-    take('tiles', project.files.tiles)
-    take('world', project.files.world)
-    fs.writeFileSync(taken('rules.ts'), rulesOf(project).bytes)
-    for (const kind of besides) {
-      const files = project.documents.filter(d => d.document === kind).map(d => d.file)
-      if (files.length === 1) take(data[kind] = kind, files[0])
-      else if (files.length) left.push(`${kind}: ${files.join(', ')} (it takes one file)`)
-    }
-
-    const {ok, problem, hash} = check({...project, paths: {...project.paths, rules: taken('rules.ts')}}, {trust, instead: {tiles: taken('tiles.json'), world: taken('world.json')}})
-    if (!ok) fail('refused', `The engine doesn't take ${project.name}: ${problem}`)
-    if (hash !== createHash('sha256').update(fs.readFileSync(taken('tiles.json'))).digest('hex')) fail('build', 'The server would have other tiles than the game.')
+    const taken = name => path.join(work, name), {rules, world, tiles, left, checked} = snapshot(project, work), hash = checked(trust)
 
     step('bash', [path.join(engine, 'network/world/build.sh'), taken('server')],
-      {SPACETIMEDB_283: spacetime, STATIC_VOID_RULES: taken('rules.ts'), STATIC_VOID_WORLD: taken('world.json'), STATIC_VOID_CATALOG: taken('tiles.json')})
+      {SPACETIMEDB_283: spacetime, STATIC_VOID_RULES: rules, STATIC_VOID_WORLD: world, STATIC_VOID_CATALOG: tiles})
     step(process.execPath, [path.join(engine, 'tools/build-network-overlay.mjs'), taken('server'), taken('overlay')])
     step(process.execPath, [path.join(engine, 'tools/assemble-browser.mjs'), fs.realpathSync(player), taken('overlay'), taken('web')])
 
     // As packaging/desktop/build.sh lays an app out, to be started without packing it.
-    const made = taken('app'), beside = path.join(made, 'web/project')
+    const made = taken('app')
     fs.cpSync(path.join(engine, 'packaging/desktop/app'), made, {recursive: true})
     fs.cpSync(taken('web/game'), path.join(made, 'web'), {recursive: true})
     fs.copyFileSync(taken('server/dist/bundle.js'), path.join(made, 'module.js'))
@@ -76,9 +54,7 @@ function playable(project, {player, out, trust, spacetime = process.env.SPACETIM
       fs.copyFileSync(path.join(spacetime, name), path.join(made, 'spacetime', name))
       fs.chmodSync(path.join(made, 'spacetime', name), 0o755)
     }
-    fs.mkdirSync(beside)
-    for (const name of ['tiles', ...Object.keys(data)]) fs.copyFileSync(taken(name + '.json'), path.join(beside, name + '.json'))
-    fs.writeFileSync(path.join(beside, 'game.json'), JSON.stringify({format: 1, tiles: 'tiles.json', ...Object.fromEntries(Object.keys(data).map(k => [k, k + '.json']))}) + '\n')
+    fs.cpSync(taken('project'), path.join(made, 'web/project'), {recursive: true})
     // Its saved worlds go by this name, so they are never those of the game as it was released.
     fs.writeFileSync(path.join(made, 'package.json'), JSON.stringify({name: 'static-void-play', version: '1.0.0', private: true, main: 'main.cjs',
       productName: `Static Void plays ${project.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'a game'}`}, null, 2) + '\n')

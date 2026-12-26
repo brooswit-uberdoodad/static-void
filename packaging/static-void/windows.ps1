@@ -3,6 +3,7 @@
 # its windows have to be in English.
 #   -Do pick -Text FOLDER    in the folder window: types it and presses Select Folder
 #   -Do press -Text NAME     presses a button of the message that is up, and says what that says
+#   -Do key -Text KEYS       presses keys in the one window that the app has, as SendKeys writes them
 #   -Do close                closes the one window that the app has, as its X does
 #   -Do shoot -Text FILE     a picture of the screen
 param([Parameter(Mandatory)][int]$App, [Parameter(Mandatory)][string]$Do, [string]$Text, [int]$Seconds = 20)
@@ -10,7 +11,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type -Namespace StaticVoid -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessage(System.IntPtr window, uint message, System.IntPtr w, string text);'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessage(System.IntPtr window, uint message, System.IntPtr w, string text);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
 $auto = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
 
@@ -50,6 +53,8 @@ function Find-Button($dialog, $name) {
   }
 }
 
+function Find-Window { Wait-For { $all = @(Windows-OfApp); if ($all.Count -eq 1) { $all[0] } } 'one window of the app' }
+
 switch ($Do) {
   'pick' {
     $dialog = Wait-For { Find-Dialog } 'folder window'
@@ -62,13 +67,24 @@ switch ($Do) {
     $title
   }
   'press' {
-    $dialog = Wait-For { Find-Dialog } 'message'
-    $button = Wait-For { Find-Button $dialog $Text } "button $Text"
+    # The one before it can still be there.
+    $dialog, $button = Wait-For { $it = Find-Dialog; if ($it) { $its = Find-Button $it $Text; if ($its) { $it, $its } } } "message with a button $Text"
     @($dialog.FindAll($scope::Descendants, (Where-Is $auto::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text))) | ForEach-Object { $_.Current.Name }) -join "`n"
     Press $dialog $button
   }
+  'key' {
+    $window = Find-Window
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
+    [void](Wait-For {
+      if ([StaticVoid.Native]::GetForegroundWindow() -eq $handle) { return $true }
+      # What isn't in front may not put another there, unless a key was just pressed.
+      [System.Windows.Forms.SendKeys]::SendWait('%')
+      [void][StaticVoid.Native]::SetForegroundWindow($handle)
+    } 'window of the app in front')
+    [System.Windows.Forms.SendKeys]::SendWait($Text)
+  }
   'close' {
-    $window = Wait-For { $all = @(Windows-OfApp); if ($all.Count -eq 1) { $all[0] } } 'one window of the app'
+    $window = Find-Window
     [void][StaticVoid.Native]::PostMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
   }
   'shoot' {

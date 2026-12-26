@@ -39,17 +39,23 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
     return spawn(path.join(bin, exe(file)), args, {cwd: root, shell: false, windowsHide: true, stdio})
   }
 
+  /** The end of what a program says, in plain lines. */
+  function words(child, count) {
+    let said = ''
+    for (const stream of [child.stdout, child.stderr]) stream?.setEncoding('utf8').on('data', text => { said = (said + text).slice(-4000) })
+    return () => said.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map(line => line.trim()).filter(Boolean).slice(-count).join('\n')
+  }
+
   async function publish(port) {
     const marker = path.join(root, 'published')
     if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === version) return
     const child = run('spacetimedb-cli', ['--root-dir', path.join(root, 'cli'), 'publish', '--no-config',
       '--server', `http://127.0.0.1:${port}`, '--anonymous', '--yes=skip-login', '--delete-data=never',
       '--js-path', module, database], ['ignore', 'ignore', 'pipe'])
-    let said = ''
-    child.stderr?.setEncoding('utf8').on('data', text => { said = (said + text).slice(-4000) })
+    const said = words(child, 6)
     const code = await new Promise(resolve => { child.once('close', resolve); child.once('error', () => resolve(-1)) })
     // Among it is what is wrong with the module, if that is what it was.
-    const why = said.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map(line => line.trim()).filter(Boolean).slice(-6).join('\n')
+    const why = said()
     if (code !== 0) throw Error(`Could not set up the local world (publish exited ${code})${why && ':\n' + why}`)
     fs.writeFileSync(marker, version)
   }
@@ -72,11 +78,12 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
     prepare()
     const child = run('spacetimedb-standalone', ['start', '--listen-addr', `${bind}:${port}`,
       '--data-dir', path.join(root, 'data'), '--jwt-priv-key-path', path.join(root, 'private.pem'),
-      '--jwt-pub-key-path', path.join(root, 'public.pem'), '--non-interactive'])
-    let dead = false
+      '--jwt-pub-key-path', path.join(root, 'public.pem'), '--non-interactive'], ['ignore', 'pipe', 'pipe'])
+    const said = words(child, 8)
+    let dead = false, ran = true
     const exited = new Promise(resolve => {
-      child.once('exit', () => { dead = true; resolve() })
-      child.once('error', () => { dead = true; resolve() })
+      child.once('exit', code => { dead = `exit ${code}`; resolve() })
+      child.once('error', error => { dead = error.message; ran = false; resolve() })
     })
     const current = {bind, port, child, exited}
     running = current
@@ -89,7 +96,8 @@ function localServer({bin, module, worlds, database, spawn = require('node:child
         }
         await wait(100)
       }
-      throw Error(dead ? 'The local server stopped while starting' : 'The local server did not start')
+      const why = said()
+      throw Object.assign(Error(`${dead ? `The local server stopped while starting (${dead})` : 'The local server did not start'}${why && ':\n' + why}`), {stopped: !!dead && ran})
     })().catch(async error => {
       // Whatever went wrong, nothing stays behind, so that the next start is a new one.
       if (running === current) await stop()

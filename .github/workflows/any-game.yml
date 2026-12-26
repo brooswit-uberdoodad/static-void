@@ -3,11 +3,10 @@
 # secrets, deploys nothing and publishes only to servers on its own machine.
 name: One world server for every game
 on:
-  pull_request:
-    paths: ["network/**", "project/**", "packaging/desktop/app/server.cjs", "tools/build-network-overlay.mjs", ".github/workflows/any-game.yml"]
+  # From windows-app.yml, which puts it in the desktop app.
+  workflow_call:
   workflow_dispatch:
 permissions: {contents: read}
-concurrency: {group: "any-game-${{ github.ref }}", cancel-in-progress: true}
 jobs:
   play:
     runs-on: ubuntu-24.04
@@ -17,6 +16,7 @@ jobs:
       STATIC_VOID_SDK_ROOT: ${{ github.workspace }}/network/world/node_modules
     steps:
       - uses: actions/checkout@v6
+        with: {ref: "${{ github.event.pull_request.head.sha || github.sha }}", persist-credentials: false}
       - uses: actions/setup-node@v6
         with: {node-version: 22}
       - name: Tools of the build
@@ -44,3 +44,11 @@ jobs:
         run: |
           node tools/build-network-overlay.mjs "$RUNNER_TEMP/any" "$RUNNER_TEMP/overlay"
           node network/world/any-game-check.mjs "$RUNNER_TEMP/any" "$RUNNER_TEMP/overlay"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: any-game
+          path: |
+            ${{ runner.temp }}/any/dist/bundle.js
+            ${{ runner.temp }}/overlay
+          if-no-files-found: error
+          retention-days: 14

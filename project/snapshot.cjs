@@ -1,0 +1,53 @@
+'use strict'
+// A game's data as it is now, taken once: for playing it, whatever happens to
+// its files meanwhile. The player (Packages/com.brooswit.staticvoid.player) reads
+// it beside its page, in project/; the world server is made of the same.
+const fs = require('node:fs')
+const path = require('node:path')
+const {createHash} = require('node:crypto')
+const {ProjectError} = require('./open.cjs')
+const {check, rulesOf} = require('./check.cjs')
+const {readDocument} = require('./save.cjs')
+
+const fail = (code, message) => { throw new ProjectError(code, message) }
+// What the player installs besides the tiles (GamePlayer.cs), where a game has one file of it.
+const besides = ['characters', 'items']
+
+/** Takes an opened game into a folder that is there and empty: rules.ts and
+ * world.json, which with the tiles make its server, and in project/ what its
+ * player reads. Gives where rules, world and tiles are in it, rulesHash, left
+ * (what the player doesn't get), and checked(trust), which runs the rules. */
+function snapshot(project, folder) {
+  if (project.problems.length) fail('problems', `${project.problems[0].file}: ${project.problems[0].problem}`)
+  const read = file => {
+    const text = readDocument(project, file)
+    // The page would leave it out, and have other tiles than the server.
+    if (text.startsWith('\uFEFF')) fail('not-text', `${file} starts with a byte order mark.`)
+    return text
+  }
+  const own = rulesOf(project), at = name => path.join(folder, name), paths = {rules: at('rules.ts'), world: at('world.json'), tiles: at('project/tiles.json')}
+  const shown = {tiles: read(project.files.tiles)}, left = []
+  for (const kind of besides) {
+    const files = project.documents.filter(d => d.document === kind).map(d => d.file)
+    if (files.length === 1) shown[kind] = read(files[0])
+    else if (files.length) left.push(`${kind}: ${files.join(', ')} (it takes one file)`)
+  }
+  fs.writeFileSync(paths.rules, own.bytes)
+  fs.writeFileSync(paths.world, read(project.files.world))
+  fs.mkdirSync(at('project'))
+  for (const [kind, text] of Object.entries(shown)) fs.writeFileSync(at(`project/${kind}.json`), text)
+  fs.writeFileSync(at('project/game.json'), JSON.stringify({format: 1, ...Object.fromEntries(Object.keys(shown).map(kind => [kind, kind + '.json']))}) + '\n')
+  return {
+    ...paths, left, rulesHash: own.hash,
+    /** Throws unless the engine takes the game as it was taken. trust: as for check. The hash is the
+     * one that server and player compare their tiles by. */
+    checked(trust) {
+      const {ok, problem, hash} = check({...project, paths: {...project.paths, ...paths}}, {trust})
+      if (!ok) fail('refused', `The engine doesn't take ${project.name}: ${problem}`)
+      if (hash !== createHash('sha256').update(shown.tiles).digest('hex')) fail('build', 'The server would have other tiles than the game.')
+      return hash
+    },
+  }
+}
+
+module.exports = {snapshot}

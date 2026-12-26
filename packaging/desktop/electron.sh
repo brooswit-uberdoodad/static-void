@@ -10,9 +10,9 @@ native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '
 app=$1 title=$2 platform=$3 arch=$4 out=$(abspath "$5"); shift 5
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
-# Binaries run from the app folder, so no asar.
+# Programs run from the app folder, so not in one archive, which is what the packager does unless told.
 npx --yes @electron/packager@20 "$app" "$title" --platform="$platform" --arch="$arch" \
-  --electron-version="${ELECTRON_VERSION:-45.8.2}" --out "$work/dist" --overwrite "$@"
+  --electron-version="${ELECTRON_VERSION:-45.8.2}" --out "$work/dist" --overwrite --no-asar "$@"
 dir=$(cd "$work/dist" && ls -d */ | head -1); dir=${dir%/}
 rm -f "$out"
 case $platform in

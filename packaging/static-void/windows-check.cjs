@@ -6,9 +6,9 @@
 // The exe gets a new home folder and an environment of Windows' own, without the
 // Node that runs this. What is in the page is asked through Chromium's debugging port,
 // and what is Windows' own (the folder window, messages, closing) is done by
-// windows.ps1. With a build of the editor in the app it waits until that runs, but what a user
-// does inside it is for a person to try: the files are changed through what
-// the editor itself calls.
+// windows.ps1. With Unity's builds of the editor and the player in the app it waits until they
+// run, but what a user does inside them is for a person to try: files are changed
+// through what the editor itself calls, and only stand-ins.cjs says what it sees of a world.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const net = require('node:net')
@@ -48,7 +48,9 @@ async function page(target) {
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(Error('The page can\'t be reached')) })
   let last = 0
   socket.onmessage = ({data}) => { const {id, result, error} = JSON.parse(data); waiting.get(id)?.(error ? Promise.reject(Error(error.message)) : result); waiting.delete(id) }
-  const send = (method, params = {}) => new Promise(resolve => { waiting.set(++last, resolve); socket.send(JSON.stringify({id: last, method, params})) })
+  // It may be gone before it answers.
+  socket.onclose = () => { for (const answer of waiting.values()) answer(Promise.reject(Error('The page is gone'))) }
+  const send = (method, params = {}) => new Promise((resolve, reject) => { if (socket.readyState !== 1) return reject(Error('The page is gone')); waiting.set(++last, resolve); socket.send(JSON.stringify({id: last, method, params})) })
   const run = async code => {
     const {result, exceptionDetails} = await send('Runtime.evaluate', {expression: code, awaitPromise: true, returnByValue: true, userGesture: true})
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -62,7 +64,7 @@ async function page(target) {
     async picture(name) { fs.writeFileSync(path.join(pictures, name + '.png'), Buffer.from((await send('Page.captureScreenshot', {format: 'png'})).data, 'base64')) }}
 }
 
-const running = new Set()
+const running = new Map() // the app of each process
 /** Starts the exe with a command line exactly as written. */
 async function start(exe, line = '', {cwd = profile} = {}) {
   const port = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => resolve(port)) }) })
@@ -71,10 +73,10 @@ async function start(exe, line = '', {cwd = profile} = {}) {
   let said = ''
   for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { said += d })
   const ended = new Promise(resolve => { child.on('exit', code => { running.delete(child); resolve(code) }); child.on('error', error => { said += error; resolve(-1) }) })
-  running.add(child)
   const powershell = path.join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
   const app = {child, ended,
-    pages: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === 'page' && t.url.startsWith('http://127.0.0.1:')),
+    all: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`, {signal: AbortSignal.timeout(10000)})).json()).filter(t => t.type === 'page'),
+    pages: async () => (await app.all()).filter(t => t.url.startsWith('http://127.0.0.1:')),
     async page(at = () => true) {
       const target = await until('a window with a page', async () => (await app.pages()).find(at)).catch(error => { throw Error(`${error.message}\n${said}`) })
       const it = await page(target)
@@ -83,9 +85,23 @@ async function start(exe, line = '', {cwd = profile} = {}) {
         .catch(async error => { throw Error(`${error.message}: ${await it.run('document.body.innerText')}`) })
       return it
     },
+    /** The page that plays a game, once the player is in its world. */
+    async player() {
+      const target = await until('a window that plays', async () => {
+        const all = await app.all(), plays = all.find(t => t.url.startsWith('staticvoid://app/index.html')), asks = all.find(t => t.url.startsWith('http://127.0.0.1:'))
+        if (plays || !asks) return plays
+        const start = await page(asks), problem = await start.run('window.loadSaid') ?? (await start.ask('GET', '/recents')).body.started
+        return problem && {problem}
+      }, 120).catch(error => { throw Error(`${error.message}\n${said}`) })
+      if (target.problem) throw Error(`It isn't played: ${target.problem}\n${said}`)
+      const it = await page(target)
+      await until('the world', () => it.run('window.played ? played.health && played.chunks || played.problem : document.getElementById("unity-loading-bar")?.style.display === "none"'), 180)
+        .catch(async error => { throw Error(`${error.message}: ${await it.run('document.body.innerText')}\n${said}`) })
+      return it
+    },
     async windows(what, text = '') {
       const {stdout} = await promisify(execFile)(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'windows.ps1'), '-App', child.pid, '-Do', what, ...text ? ['-Text', text] : []])
-        .catch(async error => { await app.shoot('failed'); throw Error(`${what} ${text}: ${error.stderr || error.message}`) })
+        .catch(async error => { throw Error(`${what} ${text}: ${error.stderr || error.message}`) })
       return stdout.trim().replace(/\r/g, '')
     },
     shoot: name => promisify(execFile)(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'windows.ps1'), '-App', child.pid, '-Do', 'shoot', '-Text', path.join(pictures, name + '.png')]).catch(() => {}),
@@ -94,7 +110,16 @@ async function start(exe, line = '', {cwd = profile} = {}) {
       const code = await Promise.race([ended, wait(20000).then(() => 'still there')])
       assert.equal(code, 0, `it ended with ${code}\n${said}`)
     }}
+  running.set(child, app)
   return app
+}
+
+/** What Load in the start screen does. The page is gone once it plays. */
+const load = (it, dir) => it.run(`void fetch('/load', {method: 'POST', headers: {'x-static-void-key': location.hash.slice(1)}, body: ${JSON.stringify(JSON.stringify({path: dir}))}}).then(r => r.json()).then(b => { window.loadSaid = b.problem })`)
+/** Looks at a page that plays: the game's own tiles, on ground that is made of them, by its own rules. */
+async function plays(it, dir, health = 3) {
+  assert.equal(await it.run("fetch('project/tiles.json').then(r => r.text())"), fs.readFileSync(path.join(dir, 'data/tiles.json'), 'utf8'))
+  if (await it.run('window.played !== undefined')) assert.deepEqual(await it.run('played'), {health: [health], chunks: 9, ofItsTiles: true})
 }
 
 /** Makes one tile's colour another through the editor's own way of saving, and looks at the file. */
@@ -115,11 +140,17 @@ let passed = 0
 async function step(name, run, needs = () => true) {
   if (!needs()) return console.log(`SKIP ${name}: it goes on with what one before it didn't get to`)
   const from = Date.now(), took = () => `(${((Date.now() - from) / 1000).toFixed(1)} s)`
-  try { await run(); passed++; console.log(`PASS ${name} ${took()}`) } catch (error) {
+  try {
+    await Promise.race([run(), wait(240000).then(() => { throw Error('Not done within 4 minutes') })])
+    passed++; console.log(`PASS ${name} ${took()}`)
+  } catch (error) {
     // The others say something too.
     console.log(`FAIL ${name} ${took()}\n`, error)
     process.exitCode = 1
-    for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+    for (const [child, app] of running) {
+      await app.shoot('failed ' + name.replace(/[^a-z0-9]+/gi, ' ').slice(0, 40).trim())
+      spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+    }
   }
 }
 
@@ -134,14 +165,20 @@ async function step(name, run, needs = () => true) {
   const home = path.join(programs, fs.readdirSync(programs)[0]), exe = path.join(home, 'Static Void.exe')
   assert(fs.existsSync(exe), exe)
   const games = path.join(scratch, 'My Games'), game = path.join(games, 'pocket yard'), second = path.join(games, 'another yard')
-  for (const dir of [game, second]) fs.cpSync(path.join(__dirname, '../../project/examples/pocket-yard'), dir, {recursive: true})
+  const yard = (dir, change = text => text) => {
+    fs.cpSync(path.join(__dirname, '../../project/examples/pocket-yard'), dir, {recursive: true})
+    const rules = path.join(dir, 'rules.ts'), was = fs.readFileSync(rules, 'utf8'), now = change(was)
+    fs.writeFileSync(rules, now)
+    return dir
+  }
+  for (const dir of [game, second]) yard(dir)
   const before = print(game)
   let copy
 
   await step('started alone: Windows\' own folder window, a copy, one tile of it changed, and a close that asks first', async () => {
     const app = await start(exe), it = await app.page()
     assert.deepEqual((await it.ask('GET', '/game')).body, {none: true})
-    assert.deepEqual((await it.ask('GET', '/recents')).body, {recents: [], picks: true, loads: false})
+    assert.deepEqual((await it.ask('GET', '/recents')).body, {recents: [], picks: true, loads: true})
     await it.picture('1 start')
     const picking = it.ask('POST', '/pick', {})
     await wait(3000)
@@ -198,14 +235,83 @@ async function step(name, run, needs = () => true) {
     await app.close()
   })
 
+  const no = 'Don’t play', yes = 'Trust and play'
+  await step('Load in the start screen: Windows asks about its rules, it is played as it is, and Shift+F5 goes back', async () => {
+    const app = await start(exe)
+    let it = await app.page()
+    const refused = it.ask('POST', '/load', {path: game})
+    await wait(3000)
+    await app.shoot('5 trust')
+    assert.match(await app.windows('press', no), /Do you trust the rules of Pocket Yard\?[^]*rules\.ts/)
+    const {status, body} = await refused
+    assert.equal(status, 409)
+    assert.match(body.problem, /isn’t played, because that runs its rules/)
+    await load(it, game)
+    await app.windows('press', yes)
+    await plays(await app.player(), game)
+    await app.shoot('6 playing')
+    await app.windows('key', '+{F5}')
+    it = await app.page()
+    const {at, started} = (await it.ask('GET', '/recents')).body
+    assert.deepEqual([at, started], [game, undefined])
+    // Its rules were agreed to in this window, and its world is there already.
+    await load(it, game)
+    await plays(await app.player(), game)
+    await app.close()
+  })
+
+  await step('--load plays the changed copy, and a file beside the program a game with other rules', async () => {
+    let app = await start(exe, `"${copy}" --load`)
+    await app.windows('press', yes)
+    await plays(await app.player(), copy)
+    await app.close()
+    const other = yard(path.join(home, 'other rules'), text => text.replace('initialPlayerHealth = 3', 'initialPlayerHealth = 7'))
+    fs.writeFileSync(path.join(home, 'static-void.start.json'), '{"directory": "other rules", "mode": "load"}')
+    app = await start(exe, '', {cwd: games})
+    await app.windows('press', yes)
+    await plays(await app.player(), other, 7)
+    await app.close()
+    fs.rmSync(path.join(home, 'static-void.start.json'))
+  }, () => copy)
+
+  await step('F5 in the editor: unsaved changes are asked about, and Shift+F5 goes back to that game', async () => {
+    const app = await start(exe, `"${second}" --edit`)
+    let it = await app.page()
+    await it.click(20, 20)
+    await it.run('window.staticVoidEditorUnsaved = true')
+    await app.windows('key', '{F5}')
+    assert.match(await app.windows('press', 'Keep editing'), /Some changes aren’t saved/)
+    assert.equal((await it.ask('GET', '/game')).body.project.root, second)
+    await app.windows('key', '{F5}')
+    await app.windows('press', 'Leave without saving')
+    await app.windows('press', yes)
+    await plays(await app.player(), second)
+    await app.windows('key', '+{F5}')
+    it = await app.page()
+    assert.equal((await it.ask('GET', '/game')).body.project.root, second)
+    await app.close()
+  })
+
+  await step('rules that can\'t be played: it says why, plays nothing else, and changes nothing', async () => {
+    for (const [name, change, why, asked] of [['unreadable', text => text + '\nconst = 5\n', /rules can't be read/, false], ['throws', text => text + '\nthrow Error("not today")\n', /not today/, true]]) {
+      const dir = yard(path.join(games, name), change), was = print(dir), app = await start(exe, `"${dir}" --load`)
+      if (asked) await app.windows('press', yes)
+      const it = await app.page(), {at, started} = (await it.ask('GET', '/recents')).body
+      assert.match(started, why)
+      assert.deepEqual([at, print(dir)], [dir, was])
+      await it.picture('7 ' + name)
+      await app.close()
+    }
+  })
+
   await step('the game that was copied is as it was, and nothing of the app still runs', async () => {
     assert.equal(print(game), before)
-    const list = spawnSync(path.join(env.SystemRoot, 'System32/tasklist.exe'), ['/fi', 'imagename eq Static Void.exe'], {encoding: 'utf8'}).stdout
-    assert(!list.includes('Static Void'), list)
+    const list = spawnSync(path.join(env.SystemRoot, 'System32/tasklist.exe'), ['/fo', 'csv'], {encoding: 'utf8'}).stdout
+    assert(list.includes('tasklist.exe') && !/Static Void|spacetimedb/i.test(list), list)
   })
-  console.log(`${passed} of 5 passed`)
+  console.log(`${passed} of 9 passed`)
 })().catch(async error => { console.error(error); process.exitCode = 1 }).finally(async () => {
-  for (const child of running) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+  for (const child of running.keys()) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
   try { fs.rmSync(scratch, {recursive: true, force: true, maxRetries: 5, retryDelay: 500}) } catch { /* Windows still has one of its files */ }
   process.exit()
 })

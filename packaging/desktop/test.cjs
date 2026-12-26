@@ -25,7 +25,11 @@ const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.
         if (publishCode) child.stderr.write('Uploading\n\x1b[31mError: \x1b[0mthe rules are wrong\n')
         setImmediate(() => child.emit('close', publishCode))
       }
-      else if (early) setImmediate(() => child.emit('exit', 1))
+      else if (early) {
+        child.stderr = new PassThrough()
+        child.stderr.write('\x1b[31mError: \x1b[0mthe world is of a newer version\n')
+        setImmediate(() => setImmediate(() => child.emit('exit', 1)))
+      }
       else if (!never) setTimeout(() => { up = true }, 5)
       return child
     }
@@ -71,7 +75,7 @@ const {parseServer, gamePage, mayReach, contentPolicy} = require('./app/address.
   assert.deepEqual(await wrong.server.start('127.0.0.1'), {port: 3000, database: 'game'})
   assert.equal(wrong.server.bind, '127.0.0.1')
   await wrong.server.stop()
-  await assert.rejects(fixture({early: true}).server.start('127.0.0.1'), /stopped while starting/)
+  await assert.rejects(fixture({early: true}).server.start('127.0.0.1'), /stopped while starting \(exit 1\):\nError: the world is of a newer version$/)
   const slow = fixture({never: true})
   await assert.rejects(slow.server.start('127.0.0.1'), /did not start/)
   assert.equal(slow.server.bind, undefined)
