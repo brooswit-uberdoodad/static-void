@@ -101,7 +101,10 @@ export type Intent =
   /** Put one of its items away in the home it stands in, if it may use what is in there (residence.ts). work: that building's key. */
   | {act:'keep', item:bigint, work:string}
   /** Take something of its own back out of the home it stands in, into the backpack. */
-  | {act:'fetch', item:bigint};
+  | {act:'fetch', item:bigint}
+  /** Buy the home it stands in from the town that has no need of it, for no more gold than this (townsfolk.ts onSale). home: that
+   * building's key. Nobody of the server's comes to this by themselves: a town gives its people their homes. */
+  | {act:'buyHome', home:string, gold:number};
 
 /** What one of a town's people puts their hands to (townsfolk.ts): place or
  * mend a block of its town's (or take it out again, to get past), cut a tree,

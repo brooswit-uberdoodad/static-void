@@ -1426,5 +1426,25 @@
    "town string()",
    "owner string()"
   ]
+ },
+ "home_ground": {
+  "options": "{name:\"home_ground\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "worth f64()"
+  ]
+ },
+ "paid_for": {
+  "options": "{name:\"paid_for\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "war bool()",
+   "cost string()"
+  ]
  }
 }
